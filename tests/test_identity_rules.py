@@ -243,3 +243,16 @@ def test_cap_never_exceeded(tmp_path: Path) -> None:
     assert worst_case_usd(row["title"], row["text"], {}) < 0.04
     RuleBook(reader, meter, store, False).get_or_read(row["title"], row["text"], {}, "prism", MarketId("m2"))
     assert len(reader.calls) == 1 and meter.spent() <= 4.0
+
+
+def test_extra_fields_rejected() -> None:
+    """Gate 08 L1: a read with an extra key (e.g. a model-chosen match class) is a schema error."""
+    import json
+
+    from pydantic import ValidationError
+
+    from mercatrix.domain import RuleRead
+
+    good = recorded("prism_hbar_dec16").model_dump(mode="json")
+    with pytest.raises(ValidationError):
+        RuleRead.model_validate_json(json.dumps({**good, "match_class": "SAME"}))
