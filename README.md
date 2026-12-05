@@ -2,11 +2,74 @@
 
 The market-making agent that reads the rules before it quotes.
 
+Mercatrix is an open-source reference market maker for Prism. Run it yourself: start in PAPER on real markets with no money, then go LIVE. Use it as a starting point for your own strategy.
+
+Thin books are the main problem of new prediction venues. Archer's venue gives new makers an open reference bot. Mercatrix can be that for Prism: a market maker any new maker can run, that reads the rules before it quotes and proves every decision on Hedera.
+
 **Run status:** <!-- TODO(13): write "live on Hedera mainnet" here ONLY if the final run is LIVE with mainnet records; else keep PAPER. --> pending the live run. Until then, every result in this file comes from tests or PAPER mode.
 
 Labels on every surface: **EXPERIMENTAL** and **NOT_PROVEN_EDGE**. No trading edge is proven.
 
 Arbitrage between related markets assumes they settle on the same event. Mercatrix reads both rules first.
+
+## Quick start
+
+Dry run first: PAPER. PAPER uses live market books with simulated own orders and needs no key. The mode comes from the Policy file, not from a flag: `kit init` writes the PAPER template, and there is no `--paper` flag. You need Python 3.13 and [uv](https://docs.astral.sh/uv/). Details are in [Run your own (PAPER)](#run-your-own-paper).
+
+1. Install.
+
+   ```sh
+   uv sync --frozen
+   export PYTHONPATH=src
+   ```
+
+2. Write the PAPER Policy into `run/`.
+
+   ```sh
+   uv run python -m mercatrix.kit init --dir run
+   ```
+
+3. Point the agent at its files and a network.
+
+   ```sh
+   export POLICY_PATH=run/policy.toml STORE_PATH=run/store.db JSONL_PATH=run/records.jsonl
+   export HEDERA_NETWORK=testnet MIRROR_BASE_URL=https://testnet.mirrornode.hedera.com
+   export HEDERA_ACCOUNT_ID=0.0.1 EVM_ADDRESS=0x0000000000000000000000000000000000000000
+   ```
+
+4. Start the agent. It runs preflight, then the tick loop. Ctrl-C ends it. After you change the Policy file, run `kit start --commit-policy` once to write a new `config` record.
+
+   ```sh
+   uv run python -m mercatrix.kit start
+   ```
+
+5. In a second shell with the same env, read the newest status.
+
+   ```sh
+   uv run python -m mercatrix.kit status
+   ```
+
+6. Stop it. `--reason` is optional and is recorded with the request. After a runtime halt, `kit rearm` asks the agent to re-arm.
+
+   ```sh
+   uv run python -m mercatrix.kit stop --reason "end of dry run"
+   uv run python -m mercatrix.kit rearm
+   ```
+
+7. Go LIVE only after a PAPER run you trust. LIVE needs a LIVE Policy file, `HCS_TOPIC_ID`, the operator key and a USDC allowance. Both `ops` commands act on YOUR account. Replace `<market id>` with a Prism market id. See [Run your own (PAPER)](#run-your-own-paper) and [deploy/COOLIFY.md](deploy/COOLIFY.md).
+
+   ```sh
+   uv run python -m mercatrix.ops approve --usd 4 --yes
+   uv run python -m mercatrix.ops canary --market <market id> --yes
+   ```
+
+## How it works
+
+Each tick moves a market through these steps, in the same order as the pipeline row on the dashboard. The LLM appears twice and can only stop an order. Details: [How the agent decides](#how-the-agent-decides).
+
+```
+price sources -> rule check (LLM) -> fair price -> risk gate -> LLM review -> order -> HCS record
+```
 
 ## The problem
 
@@ -220,7 +283,9 @@ Venues pay makers to quote today (research notes, 2026-12-04, not re-checked). E
 
 Roadmap: other venues: not built.
 
-Next: a news reader for event markets. Latency bots can take a stale quote seconds after a headline. Mercatrix's next step is the defence: a fast news reader that only pulls or widens quotes on event markets.
+Next: a hosted version for people who do not use a terminal: sign in, pick markets, set limits, start in PAPER, then LIVE, with one Stop button. Today the kit serves operators; the hosted version serves anyone who wants to market make on Prism.
+
+After that: a news reader for event markets. Latency bots can take a stale quote seconds after a headline. Mercatrix's next step is the defence: a fast news reader that only pulls or widens quotes on event markets.
 
 ## AI use
 
