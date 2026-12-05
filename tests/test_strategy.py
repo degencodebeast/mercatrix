@@ -668,3 +668,9 @@ def test_no_live_order_rests_on_an_illegal_side(
              "BUY_NO": any(d.quote is not None and d.quote.ask is not None for d in probe)}
     if any(not sides[o.side] for o in own_orders):
         assert any(d.kind == DecisionKind.REPRICE and d.reprice_phase == "cancel" for d in out), kinds(out)
+
+
+def test_hedge_line_survives_escape_heavy_reason() -> None:
+    d = Decision(M, DecisionKind.HOLD, "c", '"\\' * 150, None, None, None, None, None, None, None)
+    out = strategy_mod._with_hedge(d, "Hedge: skipped, below minimum (USD 2)")
+    assert str(record(out)["why"]).endswith("Hedge: skipped, below minimum (USD 2)")

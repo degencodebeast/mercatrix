@@ -33,6 +33,7 @@ from mercatrix.records import (
     CL_MAX_BYTES,
     MAX_RECORD_BYTES,
     RECORD_KINDS,
+    WHY_MAX_BYTES,
     ConfigRecord,
     IdentityRecord,
     RecordTooLarge,
@@ -272,3 +273,38 @@ def test_clause_cap_utf8() -> None:
         assert len(raw) <= 120 and out.endswith("...") and long.startswith(out[:-3])
         assert len(raw) > 120 - 4 - 3 + 3  # at most one character short of the room
         raw[:-3].decode("utf-8")  # whole characters only
+
+
+ESCAPE_HEAVY = ['"' * 200, "\\" * 200, "line\n" * 60, "\x01" * 200, "tab\there\r\n" * 30,
+                'rule says "YES if \\"close\\" >= 60k"\n' * 10, "≥€\"\\" * 60, "\U0001f600\x02" * 50]
+
+
+def _field_bytes(v: str) -> int:
+    """Bytes the encoder writes for a string value (json, ensure_ascii=False), without the two quotes."""
+    return len(json.dumps(v, ensure_ascii=False).encode("utf-8")) - 2
+
+
+@pytest.mark.parametrize("text", ESCAPE_HEAVY, ids=[f"esc{i}" for i in range(len(ESCAPE_HEAVY))])
+def test_clause_cap_counts_json_escapes(text: str) -> None:
+    """M2: cl and why are capped on the ENCODED form (json escapes of quotes and backslashes count); control
+    characters become one space before the cut; a cut clause ends with "..." inside its limit."""
+    d = dataclasses.replace(_worst_decision(DecisionKind.HOLD), clause=text, reason=text)
+    rec = json.loads(encode(d, HASH, UAID, {"t": T0}))
+    for field, limit in (("cl", CL_MAX_BYTES), ("why", WHY_MAX_BYTES)):
+        out = rec[field]
+        assert _field_bytes(out) <= limit, (field, _field_bytes(out))
+        assert not any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in out)
+        clean = "".join(" " if ord(ch) < 0x20 or ord(ch) == 0x7F else ch for ch in text)
+        body = out[:-3] if field == "cl" and out != clean else out
+        assert clean.startswith(body)
+        assert _field_bytes(body) > limit - 3 - 12 or body == clean  # at most one escaped character short
+    assert rec["cl"].endswith("...")
+
+
+@pytest.mark.parametrize("text", ESCAPE_HEAVY, ids=[f"esc{i}" for i in range(len(ESCAPE_HEAVY))])
+def test_worst_hold_escape_heavy_under_1024(text: str) -> None:
+    """R6 with M2: the worst HOLD (rid, take, rv, 3 refs, rh) with escape-heavy cl AND why stays < 1024 B."""
+    d = dataclasses.replace(_worst_decision(DecisionKind.HOLD), clause=text, reason=text)
+    n = len(encode(d, HASH, UAID, dict(EXTRAS[DecisionKind.HOLD])))
+    print(f"escape-heavy worst HOLD {text[:6]!r}: {n} B")
+    assert n < MAX_RECORD_BYTES
