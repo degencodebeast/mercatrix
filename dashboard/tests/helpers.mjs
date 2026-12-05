@@ -34,7 +34,7 @@ export function fakeMirror(total, topic = "0.0.99", special = {}) {
 // A fake DOM that REFUSES any HTML parsing: setting innerHTML, outerHTML or insertAdjacentHTML throws.
 export function installFakeDom() {
   class FNode {}
-  class FText extends FNode { constructor(t) { super(); this.text = String(t); } }
+  class FText extends FNode { constructor(t) { super(); this.text = String(t); } get data() { return this.text; } set data(v) { this.text = String(v); } }
   class FEl extends FNode {
     constructor(tag) { super(); this.tag = tag; this.attrs = {}; this.children = []; this.listeners = {}; this.className = ""; }
     setAttribute(k, v) { this.attrs[k] = v; }

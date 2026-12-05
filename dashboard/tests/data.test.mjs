@@ -64,3 +64,21 @@ test("mode mismatch between config.js and the agent is reported", async () => {
   const d = await loadAll(PAPER, f, createCache());
   assert.match(d.errors.join(" "), /mode mismatch.*PAPER.*LIVE/);
 });
+
+// R2: the live counter is the topic's newest sequence number, from real reads only.
+test("count: LIVE = newest sequence number from the incremental reader; a new record at N+1 shows N+1 on the next poll", async () => {
+  const m = fakeMirror(10, "0.0.99");
+  const f = async (u) => (u.endsWith("/status") ? json({ ...REAL_STATUS, mode: "LIVE" }) : m.fetchFn(u));
+  const cache = createCache();
+  assert.equal((await loadAll(LIVE, f, cache)).count, 10);
+  assert.equal((await loadAll(LIVE, f, cache)).count, 10);
+  m.grow(1);
+  assert.equal((await loadAll(LIVE, f, cache)).count, 11);
+});
+
+test("count: PAPER = newest line number of the PAPER log; a failed read gives null, never a made-up number", async () => {
+  const f = async (u) => (u.endsWith("/records") ? json([{ seq: 4, rec: { k: "hold" } }, { seq: 5, rec: { k: "hold" } }]) : json(REAL_STATUS));
+  assert.equal((await loadAll(PAPER, f, createCache())).count, 5);
+  const bad = async (u) => (u.endsWith("/records") ? json({}, false, 500) : json(REAL_STATUS));
+  assert.equal((await loadAll(PAPER, bad, createCache())).count, null);
+});

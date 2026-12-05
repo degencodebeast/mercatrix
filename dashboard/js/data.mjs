@@ -49,7 +49,7 @@ export function mergeRows(held, fresh, max) {
 export async function loadAll(cfg, rawFetch = fetch, cache = createCache(), { timeoutMs = FETCH_TIMEOUT_MS } = {}) {
   const fetchFn = withTimeout(rawFetch, timeoutMs);
   const api = (cfg.API_BASE_URL ?? "").replace(/\/+$/, "");
-  const out = { mode: cfg.MODE, rows: [], status: null, starting: false, errors: [], truncated: false, behind: false, records_source: "" };
+  const out = { mode: cfg.MODE, rows: [], status: null, starting: false, errors: [], truncated: false, behind: false, records_source: "", count: null };
   const records = async () => {
     if (cfg.MODE === "LIVE") {
       if (!cfg.HCS_TOPIC_ID) throw new Error("LIVE needs HCS_TOPIC_ID in config.js");
@@ -81,6 +81,7 @@ export async function loadAll(cfg, rawFetch = fetch, cache = createCache(), { ti
   if (out.status && out.status.mode && out.status.mode !== cfg.MODE) {
     out.errors.push(`mode mismatch: this page is set to ${cfg.MODE} but the agent says ${out.status.mode}`);
   }
+  out.count = out.rows.length ? out.rows.at(-1).seq : rec.status === "fulfilled" ? 0 : null;
   return out;
 }
 

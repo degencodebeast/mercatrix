@@ -1,5 +1,6 @@
 /* Departure-board look (tokens from the chosen design). One accent. No shadows, radius 0-2px, no external font. */
 :root {
+  --flap-turn: 120ms;
   --page: #ECECE8; --paper: #FAFAF7; --ink: #15171A; --ink2: #4A4F55; --rule: #C4C6C1;
   --board: #17191C; --board-edge: #17191C; --board-rule: #2E3135; --board-sel: #2F3337; --tile: #2A2D31; --tile-edge: #2A2D31;
   --hinge: #0B0C0D; --flap-ch: #F3F2EC; --flap-accent: #FF9248; --flap-sub: #B9BDC2; --flap-dim: #959BA1;
@@ -56,6 +57,14 @@ h1, h2, h3, p { margin: 0; }
 .tile::before, .tile::after { content: ""; position: absolute; top: 50%; width: 3px; height: 2px; margin-top: -1px; background: var(--hinge); }
 .tile::before { left: 0; } .tile::after { right: 0; }
 .flap.acc .tile { color: var(--flap-accent); }
+.flap.neutral .tile { color: var(--flap-sub); }
+.tile.turn { animation: flap-turn var(--flap-turn) linear; }
+@keyframes flap-turn {
+  0% { transform: scaleY(1); }
+  50% { transform: scaleY(0); }
+  100% { transform: scaleY(1); }
+}
+@media (prefers-reduced-motion: reduce) { .tile.turn { animation: none; } }
 .flap.xs .tile { width: 12px; height: 18px; font-size: 12.5px; }
 .flap.s .tile { width: 15px; height: 22px; font-size: 15px; }
 .flap.m .tile { width: 21px; height: 31px; font-size: 21px; }

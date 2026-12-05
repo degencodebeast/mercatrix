@@ -94,3 +94,15 @@ test("first sight of a key, or an unchanged value, does not turn", () => {
 test("reduced-motion media query turns the animation off in the stylesheet", () => {
   assert.match(CSS, /@media \(prefers-reduced-motion: reduce\)\s*{[^}]*\.tile\.turn\s*{\s*animation:\s*none/s);
 });
+
+import { counterFlap } from "../js/dom.mjs";
+test("R2: the counter flap turns the changed digit when the count goes from N to N+1", () => {
+  resetFlapMemory();
+  globalThis.matchMedia = () => ({ matches: false });
+  setFlapScheduler(() => {});
+  assert.equal(hasTurn(counterFlap(216)), false);
+  const el = counterFlap(217);
+  assert.equal(hasTurn(el), true);
+  assert.equal(el.attrs["aria-label"], "217");
+  assert.equal(counterFlap(null).attrs["aria-label"], "unavailable");
+});
