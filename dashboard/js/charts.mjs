@@ -56,7 +56,7 @@ function spreadLabels(labels, min, max) {
 }
 
 // Timeline of one market: F with the u band, our bid and ask as step lines, one marker per Decision and per state.
-export function timelineSvg(points, venue, onPick) {
+export function timelineSvg(points, venue, onPick, selSeq = null) {
   const W = 1000, L = 44, R = 800, TOP = 44, H = 62, B = TOP + H, AX = B + 32;
   const n = points.length;
   const x = (i) => (n <= 1 ? (L + R) / 2 : L + (i * (R - L)) / (n - 1));
@@ -103,10 +103,12 @@ export function timelineSvg(points, venue, onPick) {
   points.forEach((p, i) => {
     const hot = p.kind === "state" ? true : ACCENT_KINDS.has(p.kind); // a Hold is neutral (v3)
     const label = `${p.kind === "state" ? `state to ${p.to}` : kindWord(p.kind)} #${p.seq}`;
-    const a = s("a", { href: `#receipt=${p.seq}`, "aria-label": label, style: "cursor:pointer" },
+    const sel = p.seq === selSeq;
+    const a = s("a", { href: `#receipt=${p.seq}`, "aria-label": label, ...(sel ? { "aria-current": "true" } : {}), style: "cursor:pointer" },
       s("title", {}, `${label}${p.code ? `, ${p.code}` : ""}`),
       s("line", { x1: x(i), x2: x(i), y1: 26, y2: B, "stroke-dasharray": "2 3", style: `stroke:${INK2};stroke-opacity:0.5` }),
-      s("rect", { x: x(i) - 9, y: 8, width: 18, height: 18, style: `fill:var(--board);stroke:${hot ? "var(--flap-accent)" : "var(--board-edge)"}` }),
+      sel ? s("line", { x1: x(i), x2: x(i), y1: 26, y2: B, "stroke-width": 3, style: `stroke:${ACC}` }) : null,
+      s("rect", { x: x(i) - 9, y: 8, width: 18, height: 18, "stroke-width": sel ? 3 : 1, style: `fill:var(--board);stroke:${sel ? ACC : hot ? "var(--flap-accent)" : "var(--board-edge)"}` }),
       s("text", { x: x(i), y: 21, "text-anchor": "middle", style: `fill:${hot ? "var(--flap-accent)" : "var(--flap-ch)"};font-weight:700` }, KIND_LETTER[p.kind] ?? "?"));
     if (onPick) a.addEventListener("click", () => onPick(p.seq));
     g.push(a);

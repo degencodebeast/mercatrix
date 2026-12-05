@@ -246,6 +246,25 @@ export function parseHash(hash) {
   return { view, arg: name === "rules" ? arg : null, receipt: null };
 }
 
+// Deep link: /board?rec=<seq>. Only a plain positive integer counts; anything else is ignored (the board opens as usual).
+export function parseRec(search) {
+  let v = null;
+  try { v = new URLSearchParams(String(search ?? "")).get("rec"); } catch { return null; }
+  return v !== null && /^[1-9]\d*$/.test(v) && Number.isSafeInteger(Number(v)) ? Number(v) : null;
+}
+
+// The selected decision: the wanted seq if it exists, else the newest. `missing` is true when a seq was asked for and is not there.
+export function pickRecord(decisions, want) {
+  if (!decisions.length) return { selRec: null, missing: want !== null && want !== undefined };
+  const hit = want ? decisions.find((d) => d.seq === want) : null;
+  return { selRec: hit ?? decisions[decisions.length - 1], missing: Boolean(want) && !hit };
+}
+
+// A market row as the record saw it: fair price, band, our orders and pull come from the record. Other orders were not recorded.
+export function rowAtRecord(row, rec) {
+  return { ...row, fair: rec.f ?? null, u: rec.u ?? null, ourBid: rec.b ?? null, ourAsk: rec.a ?? null, pulled: rec.k === "pull", foreign: [], stale: false };
+}
+
 // L2: which views redraw their body on a poll. try and rules keep their page (the visitor may be typing or reading
 // a diff); the header still updates there. Everything else is a list or a read-only page that must follow new records.
 export const redrawsOnPoll = (view) => ["board", "audit", "receipts", "markets", "policy", "proof"].includes(view);

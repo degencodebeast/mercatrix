@@ -2,7 +2,7 @@
 import { h, flap, link, utc } from "./dom.mjs";
 import {
   ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, whySentence, plainReason, pipelineFor, clausePreview,
-  shortMarket, timelinePoints, hashscanBase,
+  shortMarket, timelinePoints, hashscanBase, rowAtRecord,
 } from "./model.mjs";
 import { ladderSvg, timelineSvg } from "./charts.mjs";
 
@@ -81,6 +81,7 @@ export function renderBoard(ctx) {
   if (ctx.data.starting) {
     root.append(h("div", { class: "banner" }, "The agent has not made its first tick. Nothing below is a live price."));
   }
+  if (ctx.recMissing) root.append(h("p", { class: "banner", role: "status" }, "no such record"));
   const selRow = ctx.selRec ? ctx.selRec.rec.m : ctx.rows[0]?.market;
   const board = h("div", { class: "board", "aria-label": "Markets" },
     h("div", { class: "board-head" }, ...["MARKET", "VENUE BID", "FAIR PRICE", "OUR BID / ASK", "DECISION", "TIME UTC", "RECORD", "TX"].map((t) => h("span", {}, t))));
@@ -113,6 +114,19 @@ function field(k, v, sub, linkEl) {
   return [h("dt", {}, k), h("dd", {}, v, sub ? h("span", { class: "sub" }, sub) : null, linkEl ?? null)];
 }
 
+const defaultCopy = (t) => navigator.clipboard.writeText(t);
+export const recordUrl = (ctx, seq) => `${ctx.baseUrl ?? ""}?rec=${seq}`;
+
+// "Copy link": writes the deep link for this record. The label is set as text only.
+function copyLink(ctx, seq) {
+  const status = h("span", { class: "small", role: "status" });
+  const btn = h("button", { type: "button", class: "copy-link", "aria-label": `Copy link to record #${seq}`,
+    onclick: async () => {
+      try { await (ctx.copyText ?? defaultCopy)(recordUrl(ctx, seq)); status.textContent = "Link copied"; } catch { status.textContent = `Copy failed: ${recordUrl(ctx, seq)}`; }
+    } }, "Copy link");
+  return h("div", { class: "copy" }, btn, status);
+}
+
 export function renderReceipt(ctx) {
   const d = ctx.selRec;
   const rec = d.rec;
@@ -142,7 +156,7 @@ export function renderReceipt(ctx) {
     h("div", { class: "rc-head" }, flap(kindWord(rec.k), { size: "m", accent: ACCENT_KINDS.has(rec.k), neutral: NEUTRAL_KINDS.has(rec.k) }),
       h("div", { class: "meta" }, h("span", { class: "label" }, `Decision receipt · ${ctx.cfg.MODE}`), h("span", { style: "font-size:16px;font-weight:600" }, title),
         h("span", { style: "font-size:13px;font-weight:600" }, headline(rec))),
-      h("div", { class: "right" }, h("div", { class: "seq" }, `#${d.seq}`), h("div", { class: "sub" }, `${rec.t ?? ""}`))),
+      h("div", { class: "right" }, h("div", { class: "seq" }, `#${d.seq}`), h("div", { class: "sub" }, `${rec.t ?? ""}`), copyLink(ctx, d.seq))),
     h("p", { class: "rc-why" }, whySentence(rec, title)),
     h("p", { class: "rc-code" }, `Log code: ${rec.code ?? "none"}. ${rec.why ?? ""}`),
     h("div", { class: "rc-sec" }, pipelineBlock(rec, d.seq)),
@@ -164,7 +178,7 @@ export function renderTimeline(ctx) {
   return h("section", { class: "sec tl", "aria-label": "Market timeline" },
     h("div", { class: "sec-head" }, h("h2", {}, `Timeline: ${row?.title ? ticker(row.title, rec.m) : shortMarket(rec.m)}`),
       h("span", { class: "small" }, "fair price and band, our bid and ask, one marker per decision (Q quote, R reprice, H hold, X refuse, P pull, T take, S state)")),
-    h("div", { class: "scroll" }, timelineSvg(pts, row, null)),
+    h("div", { class: "scroll" }, timelineSvg(pts, row, null, ctx.selRec.seq)),
     h("p", { class: "note" }, "The time axis is spaced by record, not to time scale."));
 }
 
@@ -180,13 +194,20 @@ export function renderFeed(ctx) {
 }
 
 export function renderLadders(ctx) {
+  const sel = ctx.selRec;
+  const newestOf = (m) => ctx.run.decisions.filter((x) => x.rec.m === m).pop();
   return (h("section", { class: "sec", "aria-label": "Decision ladders" },
     h("div", { class: "sec-head" }, h("h2", {}, "Decision ladder per market"), h("span", { class: "small" }, "F dashed, shaded band is the give-or-take, thick rails are our orders, dots are other orders (ring = seed)")),
-    h("div", { class: "ladders" }, ctx.rows.map((r) => h("div", { class: `ladder${r.stale ? " stale" : ""}` },
+    h("div", { class: "ladders" }, ctx.rows.map((row) => {
+      const past = sel && sel.rec.m === row.market && newestOf(row.market)?.seq !== sel.seq;
+      const r = past ? rowAtRecord(row, sel.rec) : row;
+      return h("div", { class: `ladder${r.stale ? " stale" : ""}` },
       h("h3", {}, ticker(r.title, r.market), h("span", { class: "small" }, r.title ?? shortMarket(r.market)), r.pulled ? h("span", { class: "pulled-badge" }, "PULLED") : null,
         r.last ? h("span", { class: ACCENT_KINDS.has(r.last.rec.k) ? "accent" : "" }, kindWord(r.last.rec.k)) : null),
       r.stale ? h("p", { class: "small accent" }, `As of ${r.asOf ?? "unknown time"} UTC, not current`) : null,
-      r.hasStatus || r.fair !== null ? ladderSvg(r) : h("p", { class: "small" }, "No price data for this market yet."))))));
+      past ? h("p", { class: "small accent" }, `At record #${sel.seq}, ${fmtTime(sel.rec.t)} UTC. Other orders were not recorded.`) : null,
+      r.hasStatus || r.fair !== null ? ladderSvg(r) : h("p", { class: "small" }, "No price data for this market yet."));
+    }))));
 }
 
 // All decisions of the run, newest first, across markets (the Receipts view).

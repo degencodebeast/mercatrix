@@ -2,7 +2,7 @@
 import { h, link, keepOpen, redrawKeeping } from "./dom.mjs";
 import { renderHeader } from "./header.mjs";
 import { createController } from "./controller.mjs";
-import { splitRun, boardRows, staleness, parseHash, redrawKey, needsRedraw } from "./model.mjs";
+import { splitRun, boardRows, parseRec, pickRecord, staleness, parseHash, redrawKey, needsRedraw } from "./model.mjs";
 import { renderBoard, renderLadders, renderReceiptsList } from "./views_board.mjs";
 import { renderVerify } from "./views_verify.mjs";
 import { renderAsk } from "./views_ask.mjs";
@@ -16,6 +16,7 @@ let data = null;
 let view = "board";
 let hashArg = null;
 let wantSeq = null;
+let wantRec = parseRec(globalThis.location?.search); // ?rec=<seq> deep link; the #receipt=<seq> hash wins; the first hashchange drops it
 let drawn = false;
 let lastKey = null;
 
@@ -41,10 +42,15 @@ function context() {
   const st = data.status ? staleness(data.status, Date.now()) : { stale: false, asOf: null };
   const rows = boardRows(data.status, run.decisions, st);
   let selRec = null;
-  if (view === "board" && run.decisions.length) {
-    selRec = run.decisions.find((d) => d.seq === wantSeq) ?? run.decisions[run.decisions.length - 1];
+  let recMissing = false;
+  if (view === "board") {
+    // #receipt=<seq> wins over ?rec=<seq>; an unknown #receipt falls back quietly, an unknown ?rec says "no such record"
+    const pick = pickRecord(run.decisions, wantSeq ?? wantRec);
+    selRec = pick.selRec;
+    recMissing = pick.missing && wantSeq === null;
   }
-  return { cfg, data, run, rows, selRec, stale: st };
+  const baseUrl = globalThis.location ? `${location.origin ?? ""}${location.pathname ?? ""}` : "";
+  return { cfg, data, run, rows, selRec, recMissing, stale: st, baseUrl };
 }
 
 const isStale = () => Boolean(data.status && staleness(data.status, Date.now()).stale);
@@ -94,7 +100,7 @@ const ctl = createController({
 });
 
 readHash();
-window.addEventListener("hashchange", async () => { readHash(); if (data) await render(); });
+window.addEventListener("hashchange", async () => { wantRec = null; if (location.search) history.replaceState(null, "", location.pathname + location.hash); readHash(); if (data) await render(); });
 setInterval(() => { const c = document.getElementById("clock"); if (c) c.textContent = new Date().toISOString().slice(11, 19); }, 1000);
 setInterval(() => ctl.refresh(), POLL_MS);
 setInterval(() => ctl.tick(), STALE_CHECK_MS); // F1: re-check staleness whatever the polls do
