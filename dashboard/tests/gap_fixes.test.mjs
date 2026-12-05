@@ -77,3 +77,10 @@ test("25-3: an unread answer (no match) shows no Match class at all", () => {
   const lines = paras(renderAnswer({ match: null, would: "refuse", fair: null, reasons: ["no_llm_key"], cached: false, label: "PAPER", diff: null }, [], false));
   assert.ok(lines.every((l) => !/Match class (SAME|ADJUSTABLE|DIFFERENT)/.test(l)));
 });
+
+// 25: at 390 px the timeline scrolls inside its box; after a draw it shows the NOW edge (the right end).
+test("25: after a draw the timeline boxes are scrolled to their right end", () => {
+  const boxes = [{ scrollWidth: 1000, scrollLeft: 0 }, { scrollWidth: 640, scrollLeft: 0 }];
+  D.scrollToNow({ querySelectorAll: (sel) => (sel === ".tl .scroll" ? boxes : []) });
+  assert.deepEqual(boxes.map((b) => b.scrollLeft), [1000, 640]);
+});
