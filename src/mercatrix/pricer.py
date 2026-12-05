@@ -41,6 +41,7 @@ ADJUSTABLE_BASIS_U = Prob(0.01)  # a listed ADJUSTABLE reference: basis between 
 ONE_SOURCE_U = Prob(0.02)  # F from one source only (R87 `src1`): no cross-check [I]
 U_WEIGHT_FLOOR = 0.005  # weight cap: a quote with u_i = 0 still has a finite weight [I]
 U_MAX = Prob(1.0)
+RH_HEX = 8  # rh entry: first 8 hex of a rule-text hash (R130, the R48 short-ref pattern)
 REFS_PER_RECORD = 3  # R130: references per record, used first, then rejected; `rn` gives the total
 HISTORY_MAX = 20_000  # F values kept per market: about 55 h at a 10 s tick [I]
 
@@ -132,13 +133,18 @@ def fair_price(
     )
 
 
+def _short_hash(h: str | None) -> str | None:
+    return h[:RH_HEX] if h else None
+
+
 def record_extras(ids: Sequence[IdentityResult], fair: FairPrice | None) -> dict[str, object]:
     """Record fields the Decision type does not hold (records.encode extras, R130):
     - `ref`: the USED references (F's sources), `rj`: the Rejected (DIFFERENT) references, each only as
       feeds.keys.record_ref(key) (R118), at most REFS_PER_RECORD in total, used first;
     - `rn`: the total count of used + rejected references, so a cut is never silent;
-    - `rh`: the rule-text hashes (first 8 hex) in the same split and order: {"v": venue text, "ref": [...],
-      "rj": [...]}, one entry per kept reference (null when that reference has no text, e.g. a Price model);
+    - `rh`: ONE flat list [venue, *ref, *rj] of rule-text hash prefixes (first 8 hex of the full hash, the R48
+      pattern); position maps each entry to its reference; null where there is no text (a Price model ref).
+      The identity_result event keeps the full hashes (R118), so a reader joins on the prefix;
     - `src1`: True when F has one source (R87).
     Keys with no value are left out."""
     sources = fair.sources if fair is not None else ()
@@ -158,11 +164,7 @@ def record_extras(ids: Sequence[IdentityResult], fair: FairPrice | None) -> dict
     if used or rejected:
         out["rn"] = len(used) + len(rejected)
         venue = next((r.venue_hash for r in ids if r.venue_hash), None)
-        rh: dict[str, object] = {"v": venue[:8]} if venue else {}
-        for name, keys in (("ref", kept_used), ("rj", kept_rj)):
-            if keys:
-                rh[name] = [h[:8] if (h := by_key[k].ref_hash) else None for k in keys]
-        out["rh"] = rh
+        out["rh"] = [_short_hash(venue)] + [_short_hash(by_key[k].ref_hash) for k in (*kept_used, *kept_rj)]
     if len(sources) == 1:
         out["src1"] = True
     return out

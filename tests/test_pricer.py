@@ -262,14 +262,14 @@ def test_record_extras_used_and_rejected() -> None:
     f = FairPrice(M, Prob(0.2), Prob(0.03), 0.001, (DERIBIT,), T0)
     ex = record_extras(ids, f)
     assert ex == {"ref": [record_ref(DERIBIT)], "rj": [record_ref(DIP)], "rn": 2,
-                  "rh": {"v": "a" * 8, "ref": ["c" * 8], "rj": ["b" * 8]}, "src1": True}
+                  "rh": ["a" * 8, "c" * 8, "b" * 8], "src1": True}
     assert all(key_text(k) not in json.dumps(ex) for k in (DIP, DERIBIT))  # never the full dated key
     assert record_extras([ident(None, MatchClass.DIFFERENT)], None) == {}
     # a usable reference with no quote is neither used nor rejected; a Price model ref has no text hash
     unquoted = ident(POLY, MatchClass.SAME, vh="a" * 64, rh="d" * 64)
     pm = FairPrice(M, Prob(0.4), Prob(0.03), 0.001, (HBAR,), T0)
     ex2 = record_extras([unquoted, ident(HBAR, MatchClass.ADJUSTABLE, vh="a" * 64)], pm)
-    assert ex2 == {"ref": [record_ref(HBAR)], "rn": 1, "rh": {"v": "a" * 8, "ref": [None]}, "src1": True}
+    assert ex2 == {"ref": [record_ref(HBAR)], "rn": 1, "rh": ["a" * 8, None], "src1": True}
     two = FairPrice(M, Prob(0.4), Prob(0.03), 0.001, (POLY, HBAR), T0)
     assert "src1" not in record_extras([unquoted, ident(HBAR, MatchClass.ADJUSTABLE)], two)
 
@@ -285,7 +285,7 @@ def test_record_ref_cap_and_count() -> None:
     assert ex["ref"] == [record_ref(POLY), record_ref(POLY2)]
     assert ex["rj"] == [record_ref(rj1)]
     assert ex["rn"] == 4
-    assert ex["rh"] == {"ref": ["3" * 8, "4" * 8], "rj": ["1" * 8]}
+    assert ex["rh"] == [None, "3" * 8, "4" * 8, "1" * 8]  # no venue hash in these results
     four = FairPrice(M, Prob(0.4), Prob(0.03), 0.001, (POLY, POLY2, rj1, rj2), T0)  # 4 used: 3 kept, no rj
     ids4 = [ident(k, MatchClass.SAME) for k in (POLY, POLY2, rj1, rj2)]
     ex4 = record_extras(ids4, four)
