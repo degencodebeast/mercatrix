@@ -3,8 +3,12 @@ Both write the bytes of mercatrix.records.encode. Lane 1."""
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, Protocol
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal, Protocol, cast
+
+from mercatrix.records import MAX_RECORD_BYTES, RecordTooLarge, decode
 
 if TYPE_CHECKING:
     from mercatrix.policy import Policy
@@ -30,11 +34,41 @@ class RecordLog(Protocol):
 _NOT_SENT = HcsReceipt(sequence=0, status="FAILED")
 
 
+_LINE_HEAD = b'{"seq":'
+_LINE_MID = b',"rec":'
+
+
+def read_paper_log(path: str) -> list[tuple[int, bytes]]:
+    """(seq, record bytes) per line of a PAPER log, in file order. A missing file is an empty log."""
+    try:
+        raw = Path(path).read_bytes()
+    except FileNotFoundError:
+        return []
+    out: list[tuple[int, bytes]] = []
+    for line in raw.splitlines():
+        if not line:
+            continue
+        mid = line.find(_LINE_MID)
+        if not line.startswith(_LINE_HEAD) or mid < 0 or not line.endswith(b"}"):
+            raise ValueError("not a PAPER log line")
+        out.append((int(line[len(_LINE_HEAD) : mid]), line[mid + len(_LINE_MID) : -1]))
+    return out
+
+
 class JsonlLog:
-    """PAPER: one JSONL line per record, local sequence. Stub: writes nothing."""
+    """PAPER (R102): one JSONL line per record, `{"seq":N,"rec":<record bytes>}`, with a local sequence
+    that continues across restarts. The record bytes are the HCS message bytes, verbatim, and pass the
+    same kind and size checks. No HCS write: this class holds no chain."""
 
     def __init__(self, path: str) -> None:
         self.path = path
+        lines = read_paper_log(path)
+        self._seq = lines[-1][0] if lines else 0
+        self._config_hash: str | None = None
+        for _, rec in lines:
+            fields = decode(rec).fields
+            if fields.get("k") == "config":
+                self._config_hash = cast(str, fields["ph"])
 
     def commit_policy(self, p: Policy, policy_hash_hex: str, run_id: str) -> HcsReceipt:
         return _NOT_SENT
@@ -43,13 +77,25 @@ class JsonlLog:
         return _NOT_SENT
 
     def submit(self, record: bytes, timeout_s: float) -> HcsReceipt:
-        return _NOT_SENT
+        """Raises UnknownRecordKind or RecordTooLarge (the HCS checks) before it writes."""
+        fields = decode(record).fields
+        if len(record) >= MAX_RECORD_BYTES:
+            raise RecordTooLarge(f"record encodes to {len(record)} bytes (limit < {MAX_RECORD_BYTES})")
+        seq = self._seq + 1
+        with open(self.path, "ab") as fh:
+            fh.write(_LINE_HEAD + str(seq).encode() + _LINE_MID + record + b"}\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        self._seq = seq
+        if fields.get("k") == "config":
+            self._config_hash = cast(str, fields["ph"])
+        return HcsReceipt(sequence=seq, status="SUCCESS")
 
     def latest_config_hash(self) -> str | None:
-        return None
+        return self._config_hash
 
     def last_sequence(self) -> int | None:
-        return None
+        return self._seq or None
 
 
 class HcsLog:
