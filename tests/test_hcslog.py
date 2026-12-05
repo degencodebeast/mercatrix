@@ -1,0 +1,197 @@
+"""Ticket 5: HcsLog (LIVE RecordLog), HCS-14 UAID, the Hold change filter. Fake chain only: no HCS write."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from conftest import PAPER_POLICY, REPO_ROOT
+
+from mercatrix import hcslog as hcslog_mod
+from mercatrix.domain import Decision, DecisionKind, MarketId, MatchClass, Prob, TxId, TxResult
+from mercatrix.hcslog import HcsLog, JsonlLog, base58, compute_uaid, make_record_log
+from mercatrix.policy import load_policy
+from mercatrix.records import RecordTooLarge, UnknownRecordKind, decode, encode, uaid_ref
+from mercatrix.venue.fake import FakeChain
+
+TOPIC = "0.0.7001"
+UAID = compute_uaid("0.0.4242", "testnet")
+HASH = "ab" * 32
+RUN = "01934f5e-7b3c-7abc-8def-0123456789ab"
+T0 = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
+
+
+def _hold(code: str = "no_edge", fair: float = 0.41, at: datetime = T0, market: str = "m1") -> bytes:
+    d = Decision(MarketId(market), DecisionKind.HOLD, code, "why", None, MatchClass.ADJUSTABLE, Prob(fair),
+                 Prob(0.03), None, None, None)
+    return encode(d, HASH, UAID, {"t": at, "ri": "89abcdef"})
+
+
+def _kinds(chain: FakeChain) -> list[str]:
+    return [decode(m).fields["k"] for m in chain.topics.get(TOPIC, [])]  # type: ignore[misc]
+
+
+def test_base58_vectors() -> None:
+    assert base58(b"hello world") == "StV1DL6CwTryKyV"
+    assert base58(b"\x00\x00a") == "112g"
+    assert base58(b"") == ""
+
+
+def test_uaid_recompute() -> None:
+    """R48: fixed inputs -> fixed UAID, equal to an independent stdlib recompute and to the repo script."""
+    canon = ('{"name":"mercatrix","nativeId":"hedera:testnet:0.0.4242","protocol":"hybrid","registry":"self",'
+             '"skills":[9,10],"version":"1.0.0"}')
+    digest = hashlib.sha384(canon.encode()).digest()
+    n, out = int.from_bytes(digest, "big"), ""
+    while n:
+        n, r = divmod(n, 58)
+        out = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"[r] + out
+    expected = f"uaid:aid:{out};uid=0;registry=self;proto=hybrid;nativeId=hedera:testnet:0.0.4242"
+    assert compute_uaid("0.0.4242", "testnet") == expected
+    assert 120 <= len(expected) <= 175
+    ran = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        [sys.executable, str(REPO_ROOT / "scripts" / "recompute_uaid.py"), "0.0.4242", "--network", "testnet"],
+        capture_output=True, text=True, check=True, cwd=REPO_ROOT,
+    )
+    assert ran.stdout.strip() == expected
+    assert compute_uaid("0.0.4242", "mainnet") != expected  # the network is inside the hash
+
+
+def test_uaid_short_ref() -> None:
+    """R48: a Decision `id` is the first 8 hex of sha256 of the UAID in the `identity` record."""
+    chain = FakeChain()
+    log = HcsLog(TOPIC, chain, UAID)
+    p, h = load_policy(str(PAPER_POLICY))
+    log.commit_policy(p, h, RUN)
+    log.commit_identity(UAID)
+    d = Decision(MarketId("m1"), DecisionKind.HOLD, "c", "w", None, None, None, None, None, None, None)
+    log.submit(encode(d, h, log.uaid, {"t": T0}), 1.0)
+    recs = [decode(m).fields for m in chain.topics[TOPIC]]
+    ident = next(r for r in recs if r["k"] == "identity")
+    assert ident["id"] == UAID
+    short = next(r for r in recs if r["k"] == "hold")["id"]
+    assert short == hashlib.sha256(str(ident["id"]).encode()).hexdigest()[:8] == uaid_ref(UAID)
+
+
+def test_config_first_then_identity() -> None:
+    chain = FakeChain()
+    log = HcsLog(TOPIC, chain, UAID)
+    p, h = load_policy(str(PAPER_POLICY))
+    with pytest.raises(RuntimeError):  # R47: identity before config
+        log.commit_identity(UAID)
+    assert chain.topics.get(TOPIC) is None
+    r1 = log.commit_policy(p, h, RUN)
+    r2 = log.commit_identity(UAID)
+    assert (r1.status, r1.sequence, r2.status, r2.sequence) == ("SUCCESS", 1, "SUCCESS", 2)
+    assert _kinds(chain) == ["config", "identity"]
+    cfg = decode(chain.topics[TOPIC][0]).fields
+    assert cfg["ph"] == h and cfg["run"] == RUN and cfg["id"] == uaid_ref(UAID)
+    assert log.latest_config_hash() == h and log.last_sequence() == 2
+
+
+def test_identity_not_written_after_failed_config() -> None:
+    chain = FakeChain(fail_writes=True)
+    log = HcsLog(TOPIC, chain, UAID)
+    p, h = load_policy(str(PAPER_POLICY))
+    assert log.commit_policy(p, h, RUN).status == "FAILED"
+    with pytest.raises(RuntimeError):
+        log.commit_identity(UAID)
+
+
+class _ScriptChain(FakeChain):
+    def __init__(self, script: list[object]) -> None:
+        super().__init__()
+        self.script = script
+        self.sent: list[bytes] = []
+
+    def hcs_submit(self, topic: str, message: bytes, timeout_s: float) -> tuple[TxResult, int | None]:
+        self.sent.append(message)
+        step = self.script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return step  # type: ignore[return-value]
+
+
+def test_hcs_receipt_checked() -> None:
+    """R49: the receipt status is read; FAILED and UNKNOWN are logged and counted, never raised."""
+    ok = (TxResult(TxId("0.0.1@1.1"), "SUCCESS"), 5)
+    failed = (TxResult(TxId(""), "FAILED"), None)
+    unknown = (TxResult(TxId("0.0.1@1.2"), "UNKNOWN"), None)
+    chain = _ScriptChain([ok, failed, unknown, TimeoutError("net"), (TxResult(TxId("x"), "SUCCESS"), None)])
+    log = HcsLog(TOPIC, chain, UAID)
+    got = [log.submit(_hold(c), 1.0) for c in ("a", "b", "c", "d", "e")]
+    assert [(g.status, g.sequence) for g in got] == [
+        ("SUCCESS", 5), ("FAILED", 0), ("UNKNOWN", 0), ("UNKNOWN", 0), ("UNKNOWN", 0)]  # no seq: not a success
+    assert (log.failed, log.unknown) == (1, 3)
+    assert log.last_sequence() == 5
+    assert len(chain.sent) == 5  # a failed write is not retried
+
+
+def test_hcs_submit_size_and_kind_checked() -> None:
+    chain = FakeChain()
+    log = HcsLog(TOPIC, chain, UAID)
+    with pytest.raises(RecordTooLarge):
+        log.submit(b'{"k":"hold","pad":"' + b"x" * 1100 + b'"}', 1.0)
+    with pytest.raises(UnknownRecordKind):
+        log.submit(b'{"k":"status"}', 1.0)
+    assert chain.topics.get(TOPIC) is None
+
+
+def test_hcs_log_state_from_topic_after_restart() -> None:
+    chain = FakeChain()
+    p, h = load_policy(str(PAPER_POLICY))
+    first = HcsLog(TOPIC, chain, UAID)
+    first.commit_policy(p, h, RUN)
+    first.submit(_hold(), 1.0)
+    again = HcsLog(TOPIC, chain, UAID)
+    assert again.latest_config_hash() == h
+    assert again.last_sequence() == 2
+    assert HcsLog("0.0.9", chain, UAID).latest_config_hash() is None
+    assert HcsLog("0.0.9", chain, UAID).last_sequence() is None
+
+
+def test_make_record_log_live_is_hcs(tmp_path: Path) -> None:
+    p, _ = load_policy(str(REPO_ROOT / "policy" / "policy.live.toml"))
+    log = make_record_log(p, FakeChain(), TOPIC, str(tmp_path / "x.jsonl"), UAID)
+    assert isinstance(log, HcsLog)
+    with pytest.raises(ValueError):
+        make_record_log(p, None, TOPIC, str(tmp_path / "x.jsonl"), UAID)
+    assert hcslog_mod.STUB is False
+
+
+@pytest.mark.parametrize("make", ["hcs", "jsonl"])
+def test_hold_change_by_code(make: str, tmp_path: Path) -> None:
+    """R50: a Hold logs on a change of (code, prices rounded to the cent, Trading state), or every 15 min;
+    F jitter of 0.1c with the same code logs nothing. Both logs share the rule."""
+    chain = FakeChain()
+    every = timedelta(minutes=15)
+    log: HcsLog | JsonlLog = (HcsLog(TOPIC, chain, UAID, hold_every=every) if make == "hcs"
+                              else JsonlLog(str(tmp_path / "j.jsonl"), UAID, hold_every=every))
+
+    def n() -> int:
+        return log.last_sequence() or 0
+
+    assert log.submit(_hold("a", 0.410), 1.0).sequence == 1
+    skipped = log.submit(_hold("a", 0.411, T0 + timedelta(seconds=10)), 1.0)  # F +0.1c, same code
+    assert skipped.status == "SUCCESS" and n() == 1
+    log.submit(_hold("b", 0.411, T0 + timedelta(seconds=20)), 1.0)  # code changed
+    assert n() == 2
+    log.submit(_hold("b", 0.436, T0 + timedelta(seconds=30)), 1.0)  # F moved 2.5c: rounded price changed
+    assert n() == 3
+    log.submit(_hold("b", 0.436, T0 + timedelta(minutes=16)), 1.0)  # 15 min since the last logged Hold
+    assert n() == 4
+    log.submit(_hold("b", 0.436, T0 + timedelta(minutes=17), market="m2"), 1.0)  # another market
+    assert n() == 5
+    other = Decision(MarketId("m1"), DecisionKind.REFUSE, "x", "w", None, None, None, None, None, None, None)
+    log.submit(encode(other, HASH, UAID, {"t": T0 + timedelta(minutes=17)}), 1.0)  # every other Decision logs
+    log.submit(_hold("b", 0.436, T0 + timedelta(minutes=17, seconds=5)), 1.0)  # a Hold after a Refuse: logs
+    assert n() == 7
+    st = json.loads(_hold("b", 0.436, T0 + timedelta(minutes=17, seconds=6)))
+    st["st"] = "REDUCING"  # Trading state changed
+    log.submit(json.dumps(st).encode(), 1.0)
+    assert n() == 8
