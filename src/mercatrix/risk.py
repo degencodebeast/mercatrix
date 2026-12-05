@@ -206,6 +206,8 @@ class RiskGate:
         it is older than this rearm (rearm_bound). Raises RearmRefused; nothing is written then."""
         if self._state != TradingState.HALTED:
             raise RearmRefused(f"state is {self._state.value}, not HALTED")
+        if self._cause == "store_missing":
+            raise RearmRefused("store_missing is not a runtime halt: restore the Store or start a new topic (README)")
         if not pre.ok:
             raise RearmRefused("preflight failed: " + ", ".join(c.name for c in pre.checks if c.result == "FAIL"))
         if own_resting > 0:
