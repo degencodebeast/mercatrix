@@ -92,8 +92,10 @@ from mercatrix.venue.signer import AllowlistSigner
 REVIEWED_KINDS = review_mod.REVIEWED_KINDS
 # R31: the references that price a market (their staleness Pulls it).
 PRICING_MATCHES = frozenset({MatchClass.SAME, MatchClass.ADJUSTABLE, MatchClass.NO_REFERENCE})
+Who = Literal["gate", "operator-cli", "stop-endpoint"]  # StateChange.who
 # R104: the stop request's source names the cause and who (web /stop or the CLI).
-STOP_SOURCES = {"web": ("stop_endpoint", "stop-endpoint"), "cli": ("operator_stop", "operator-cli")}
+STOP_SOURCES: dict[str, tuple[CauseTag, Who]] = {
+    "web": ("stop_endpoint", "stop-endpoint"), "cli": ("operator_stop", "operator-cli")}
 # Decisions the executor acts on; Hold and Refuse send nothing.
 ACTING_KINDS = frozenset({DecisionKind.QUOTE, DecisionKind.REPRICE, DecisionKind.PULL, DecisionKind.TAKE})
 
@@ -173,51 +175,16 @@ class Agent:
                 self._submit(change, {"ri": self.ri})
 
     def apply_requests(self, now: datetime) -> list[StateChange]:
-        """R104: the unapplied stop and rearm requests (no `request_applied` with their request_id), oldest first
-        (Store time; a stop before a rearm at the same time). Each effect and its `request_applied` go in one Store
-        transaction; a crash between them writes neither, so the request is applied on the next tick.
-        - stop: newer than the last applied rearm -> block-then-sweep (R39); already HALTED -> applied, no second
-          stop; older than the last applied rearm -> applied, no effect (R40).
-        - rearm: older than any stop_request -> applied and refused; else the gate's rearm rules (R38).
-        Returns the state changes the tick still has to record (the stop sends its own record, R39)."""
-        done = {str(e.data.get("request_id")) for e in self.store.events("request_applied")}
-        stops = list(self.store.events("stop_request"))
-        rearms = list(self.store.events("rearm"))
-        last_rearm = max((e.at for e in rearms), default=None)
-        newest_stop = max((e.at for e in stops), default=None)
-        todo = sorted(
-            ((e.at, 0 if e.kind == "stop_request" else 1, i, e)
-             for i, e in enumerate([*stops, *self.store.events("rearm_request")])
-             if str(e.data.get("request_id")) not in done),
-            key=lambda x: x[:3],
-        )
-        changes: list[StateChange] = []
-        for _, _, _, e in todo:
-            rid = str(e.data.get("request_id"))
+        """R104 (apply_request_events): stop -> block-then-sweep (R39); rearm -> the gate's rules (R38). Returns the
+        state changes the tick still has to record (the stop sends its own record, R39)."""
 
-            def applied(result: str, rid: str = rid, kind: str = e.kind) -> StoreEvent:
-                return StoreEvent("request_applied", now, {"request_id": rid, "request": kind, "result": result})
+        def stop(cause: CauseTag, detail: str, who: Who, extra: Sequence[StoreEvent]) -> None:
+            self.stop(cause, detail, who, now, extra)
 
-            if e.kind == "stop_request":
-                if last_rearm is not None and e.at < last_rearm:
-                    self.store.append(applied("ignored: older than the last rearm"))
-                elif self.risk.state()[0] == TradingState.HALTED:
-                    self.store.append(applied("already HALTED: no second stop"))
-                else:
-                    cause, who = STOP_SOURCES.get(str(e.data.get("source")), STOP_SOURCES["cli"])
-                    why = str(e.data.get("reason") or "stop requested")
-                    self.stop(cause, f"{why} (request {rid})", who, now, [applied("applied")])  # type: ignore[arg-type]
-                continue
-            if newest_stop is not None and e.at < newest_stop:
-                self.store.append(applied("refused: older than a stop request"))
-                continue
-            change = self._rearm(e, now, applied)
-            if change is not None:
-                changes.append(change)
-                last_rearm = now
-        return changes
+        return apply_request_events(self.store, self.risk, now, stop, self._rearm)
 
     def _rearm(self, e: StoreEvent, now: datetime, applied: Callable[[str], StoreEvent]) -> StateChange | None:
+        """R38 with the agent's inputs: the preflight report, the loss rebuilt now, the venue's own open intents."""
         portfolio = self.read.get_portfolio(self.rt.evm_address or "")
         try:
             if not portfolio.read_ok:
@@ -229,7 +196,7 @@ class Agent:
             self.store.append(applied(f"refused: {x}"))
             return None
 
-    def stop(self, cause: CauseTag, detail: str, who: Literal["gate", "operator-cli", "stop-endpoint"] = "gate",
+    def stop(self, cause: CauseTag, detail: str, who: Who = "gate",
              now: datetime | None = None, extra: Sequence[StoreEvent] = ()) -> int:
         """R39 block-then-sweep (executor.stop). Returns the own resting count left."""
         return executor_mod.stop(self.risk, self.read, self.ex, self._record_state, self.rt.evm_address or "", cause,
@@ -536,6 +503,58 @@ class Agent:
 def _acting(d: Decision) -> bool:
     """The executor acts on Quote, Reprice, Pull, Take, and on a Refuse or Hold that carries cancels (R134)."""
     return d.kind in ACTING_KINDS or d.reprice_phase == "cancel"
+
+
+def apply_request_events(
+    store: Store,
+    risk: RiskGate,
+    now: datetime,
+    stop: Callable[[CauseTag, str, Who, Sequence[StoreEvent]], None],
+    rearm: Callable[[StoreEvent, datetime, Callable[[str], StoreEvent]], StateChange | None],
+) -> list[StateChange]:
+    """R104: the unapplied stop and rearm requests (no `request_applied` with their request_id), oldest first
+    (Store time; a stop before a rearm at the same time). Each effect and its `request_applied` go in one Store
+    transaction (the `extra` of stop and the applied event rearm writes); a crash between them writes neither, so the
+    request is applied on the next tick.
+    - stop: older than the last applied rearm -> applied, no effect (R40); already HALTED -> applied, no second
+      stop; else stop(...) with the request_applied event.
+    - rearm: older than any stop_request, or at the same time -> applied and refused; else rearm(...) (it writes its
+      own result)."""
+    done = {str(e.data.get("request_id")) for e in store.events("request_applied")}
+    stops = list(store.events("stop_request"))
+    last_rearm = max((e.at for e in store.events("rearm")), default=None)
+    newest_stop = max((e.at for e in stops), default=None)
+    todo = sorted(
+        ((e.at, 0 if e.kind == "stop_request" else 1, i, e)
+         for i, e in enumerate([*stops, *store.events("rearm_request")])
+         if str(e.data.get("request_id")) not in done),
+        key=lambda x: x[:3],
+    )
+    changes: list[StateChange] = []
+    for _, _, _, e in todo:
+        rid = str(e.data.get("request_id"))
+
+        def applied(result: str, rid: str = rid, kind: str = e.kind) -> StoreEvent:
+            return StoreEvent("request_applied", now, {"request_id": rid, "request": kind, "result": result})
+
+        if e.kind == "stop_request":
+            if last_rearm is not None and e.at < last_rearm:
+                store.append(applied("ignored: older than the last rearm"))
+            elif risk.state()[0] == TradingState.HALTED:
+                store.append(applied("already HALTED: no second stop"))
+            else:
+                cause, who = STOP_SOURCES.get(str(e.data.get("source")), STOP_SOURCES["cli"])
+                why = str(e.data.get("reason") or "stop requested")
+                stop(cause, f"{why} (request {rid})", who, [applied("applied")])
+            continue
+        if newest_stop is not None and e.at <= newest_stop:  # a tie refuses: fail closed (no seq across kinds)
+            store.append(applied("refused: older than a stop request"))
+            continue
+        change = rearm(e, now, applied)
+        if change is not None:
+            changes.append(change)
+            last_rearm = now
+    return changes
 
 
 def _some(c: StateChange | None) -> list[StateChange]:
