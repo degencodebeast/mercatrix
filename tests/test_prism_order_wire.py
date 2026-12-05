@@ -4,8 +4,10 @@ byte, plus the signer's two off-chain kinds, the two-step cancel and the NO-posi
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 
 import pytest
+from ledger_helpers import M
 from wire_vectors import (
     ACCOUNT,
     ALLOW,
@@ -32,7 +34,7 @@ from wire_vectors import (
     vector_signer,
 )
 
-from mercatrix.domain import IntentId, Micros, Shares, Usd
+from mercatrix.domain import IntentId, MarketId, PrismKey, Shares, Usd
 from mercatrix.venue import prism_sig as ps
 from mercatrix.venue.chain import cancel_authorization_params
 from mercatrix.venue.prism_order_wire import PrismOrderWire
@@ -290,22 +292,34 @@ def test_challenge_and_verify_request_fields() -> None:
     assert decode_verify_request(v).challenge == LOGIN_CHALLENGE
 
 
-# --- NO position (gate 03 money finding) --------------------------------------------------------
+# --- NO position (gate 03 money finding; Q-03w-E: not provable offline) -------------------------
 
 
-def test_decode_portfolio_no_position_nonzero() -> None:
-    """Position {1 market_id, 2 evm_address, 3 yes, 4 no, 5 updated_at, 6 created_at} is the message definition
-    decoded from the venue's public front end (research 07, [E]); the NO field is 4. A portfolio built from that
-    full definition, with distinct non-zero YES and NO and the extra fields present, decodes both."""
-    from mercatrix.domain import MarketId
+def test_wrong_no_field_fails_closed(tmp_path: Path) -> None:
+    """The NO-position field number (4) is [H]: no offline source proves it. If the real field differs, a NO fill
+    reads as NO = 0. The ledger must then HALT (R128 reconcile_mismatch) and record no fill: no silent loss.
+    Here the NO shares sit in a field the decoder does not read (5)."""
+    from ledger_helpers import at, bo, new_ledger, place, state_of
+    from ledger_helpers import reconcile as reconcile_ledger
+
+    from mercatrix.domain import Book, OrderState, Portfolio
     from mercatrix.venue import prism_wire as w
 
-    pos = (w.enc_str(1, MARKET) + w.enc_str(2, EVM_ADDRESS) + w.enc_int(3, 7_000_000) + w.enc_int(4, 3_000_000)
-           + w.enc_bytes(5, w.enc_int(1, 1_765_000_000)) + w.enc_bytes(6, w.enc_int(1, 1_764_000_000)))
-    info = w.enc_bytes(1, pos) + w.enc_int(2, 400_000)  # PositionInfo {1 position, 2 price_usd}
-    payload = w.enc_bytes(1, w.enc_str(1, MARKET) + w.enc_bytes(2, info))
-    p = w.decode_portfolio(w.grpc_body(payload))
-    keys = {(k.market, k.outcome): v for k, v in p.positions.items()}
-    assert keys[(MarketId(MARKET), "YES")] == Shares(7_000_000)
-    assert keys[(MarketId(MARKET), "NO")] == Shares(3_000_000)
-    assert Micros(0) == 0
+    def portfolio(no_field: int) -> Portfolio:
+        pos = w.enc_str(1, MARKET) + w.enc_int(no_field, 2_000_000)
+        info = w.enc_bytes(1, pos)
+        return w.decode_portfolio(w.grpc_body(w.enc_bytes(1, w.enc_str(1, MARKET) + w.enc_bytes(2, info))))
+
+    assert portfolio(4).positions[PrismKey(MarketId(MARKET), "NO")] == Shares(2_000_000)  # the assumed field
+    wrong = portfolio(5)  # the venue used another number: NO reads 0
+    assert wrong.positions[PrismKey(MarketId(MARKET), "NO")] == Shares(0)
+
+    led, _ = new_ledger(tmp_path)
+    place(led, "i-no", side="BUY_NO", price=300_000, size=2.0)
+    reconcile_ledger(led, at(5), {M: (bo("i-no", side="BUY_NO", price=300_000, size=2.0),)}, positions={})
+    problems: list[tuple[str, str]] = []
+    for t in (15, 25):  # gone from the book; NO position still reads 0
+        snap = {M: Book(M, (), at(t))}
+        problems += list(led.reconcile(snap, wrong, at(t)))
+    assert [c for c, _ in problems] == ["reconcile_mismatch"] and "i-no" in problems[0][1]
+    assert state_of(led, "i-no") != OrderState.FILLED and list(led.fills()) == []
