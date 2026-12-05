@@ -1,5 +1,5 @@
 // /board: header on every view, then the view the hash names. Polls the agent every 10 s (the default tick).
-import { h, link, keepOpen, redrawKeeping } from "./dom.mjs";
+import { h, link, keepOpen, redrawKeeping, scrollToNow } from "./dom.mjs";
 import { renderHeader } from "./header.mjs";
 import { createController } from "./controller.mjs";
 import { splitRun, boardRows, parseRec, pickRecord, staleness, parseHash, redrawKey, needsRedraw } from "./model.mjs";
@@ -80,6 +80,7 @@ async function render() {
   const sameView = drawnView === view;
   drawnView = view;
   await redrawKeeping(app, async () => app.replaceChildren(hdr, body), sameView);
+  scrollToNow(app);
 }
 
 const startedAt = (d) => {

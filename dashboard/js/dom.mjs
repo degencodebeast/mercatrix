@@ -101,3 +101,8 @@ export async function redrawKeeping(root, redraw, sameView) {
   await keepOpen(root, redraw);
   if (y > 0) globalThis.window.scrollTo(0, y);
 }
+
+// The timeline keeps its drawn width and scrolls inside its box at 390 px: after a draw, show the NOW edge (the right end).
+export function scrollToNow(root) {
+  for (const box of root.querySelectorAll(".tl .scroll")) box.scrollLeft = box.scrollWidth;
+}
