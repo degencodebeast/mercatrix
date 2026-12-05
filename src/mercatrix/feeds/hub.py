@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -10,6 +11,8 @@ from typing import TYPE_CHECKING, Protocol
 import httpx
 
 from mercatrix.domain import RefKey, RefMarket, RefQuote, RefRequest, RefVenue
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from mercatrix.feeds.model import EwmaVol
@@ -42,6 +45,7 @@ class FeedHub:
     def __init__(self, feeds: Sequence[ReferenceFeed]) -> None:
         self._feeds = tuple(feeds)
         self._slots: dict[RefKey, _Slot] = {}
+        self._age_warned: set[str] = set()
 
     def markets(self) -> Sequence[RefMarket]:
         out: list[RefMarket] = []
@@ -83,12 +87,20 @@ class FeedHub:
         return slot is None or slot.failed or slot.quote is None
 
     def source_ages(self, now: datetime) -> dict[str, float]:
-        """Seconds since the last good read of each price source (venue), the freshest quote of that venue. Kept state only."""
+        """Seconds since the last good read of each price source (venue), the freshest quote of that venue. Kept state
+        only. A display field: it never raises. A slot whose read time cannot be used is skipped (logged once per venue)."""
         ages: dict[str, float] = {}
         for key, slot in self._slots.items():
-            if slot.quote is not None:
+            if slot.quote is None:
+                continue
+            try:
                 age = round(max(0.0, (now - slot.quote.read_at).total_seconds()), 1)
-                ages[key.venue] = min(age, ages.get(key.venue, age))
+            except (TypeError, ValueError, AttributeError):
+                if key.venue not in self._age_warned:
+                    self._age_warned.add(key.venue)
+                    log.warning("source age skipped: unusable read time for %s", key.venue)
+                continue
+            ages[key.venue] = min(age, ages.get(key.venue, age))
         return ages
 
     def latest(self, key: RefKey) -> RefQuote | None:
