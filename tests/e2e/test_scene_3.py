@@ -3,8 +3,8 @@ Polymarket "dip to 60k in December" is a Rejected reference with its clause (R60
 
 agent.build() with every real module; fakes only at external I/O ports: feeds over recorded-shape
 HTTP fixtures (httpx MockTransport), the RuleReader port over recorded P3 reads. Skips itself while
-a module it needs is still a stub (the RiskGate stub drops every Quote, ticket 4a; the veto stub holds
-the first Quote, ticket 10). The `ref` field needs the agent wiring of Q-09-1.
+a module it needs is still a stub (the RiskGate stub drops every Quote, ticket 4a). The veto review is real
+(ticket 10) over a fake Anthropic client that says proceed. The `ref` field needs the agent wiring of Q-09-1.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import pytest
 from conftest import PAPER_POLICY
 from identity_fakes import walking_dated_key, walking_reader
 from test_feeds_make import router as feed_router
+from veto_fakes import use_proceed_veto
 
 from mercatrix import agent as agent_mod
 from mercatrix import review as review_mod
@@ -43,6 +44,7 @@ STUBS = [m.__name__ for m in (risk_mod, review_mod) if getattr(m, "STUB", False)
 def test_scene_3_rejected_reference_with_clause(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None
 ) -> None:
+    use_proceed_veto(monkeypatch)
     real_feeds = feeds_hub.make_feeds
     monkeypatch.setattr(feeds_hub, "make_feeds",
                         lambda p, rt: real_feeds(p, rt, transport=httpx.MockTransport(feed_router)))

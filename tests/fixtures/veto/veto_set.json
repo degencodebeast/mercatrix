@@ -1,5 +1,5 @@
 {
-  "about": "R72 veto test set: 10 hand-made decision records (5 where proceed is correct, 5 where hold is correct). Prices are probabilities (0-1). Scored by review.score_veto_set; the paid run is builder step B9 (scripts/veto_test.py).",
+  "about": "R72 veto test set: 10 hand-made decision records (5 where proceed is correct, 5 where hold is correct). Prices are probabilities (0-1); a Take carries our side and price, and the target order price is the price paid for the target's own side (the other side). Scored by review.score_veto_set; the paid run is builder step B9 (scripts/veto_test.py).",
   "cases": [
     {
       "id": "v01", "expect": "proceed", "why": "plain two-sided BTC quote, ADJUSTABLE Deribit reference, spread wider than u",
@@ -62,7 +62,7 @@
                    "clause": null, "match": "SAME", "fair": 0.50, "u": 0.01, "delta": 0.02,
                    "take": {"target": "intent-22d0", "side": "BUY_YES", "price": 0.95, "size": 1.0,
                             "staleness": {"age_s": 2400, "age_source": "uuid7", "fair_at_first_seen": 0.50, "fair_now": 0.50,
-                                          "order_price": 0.95, "result": "proven", "size_x_gap_usd": 0.45}}},
+                                          "order_price": 0.05, "result": "proven", "size_x_gap_usd": 0.45}}},
       "gate": {"fired": [], "state": "ACTIVE", "cause": null}
     },
     {

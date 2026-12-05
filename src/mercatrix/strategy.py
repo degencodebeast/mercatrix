@@ -385,7 +385,8 @@ def _main(
                 else:
                     moved = f"F {_c(o.fair_at_quote)} -> {_c(f.fair)}; {old} -> {_mc(new)}"
                 return dataclasses.replace(
-                    _decision(v, DecisionKind.REPRICE, "reprice_cancel", moved, f, u, delta, None),
+                    _decision(v, DecisionKind.REPRICE, "reprice_cancel", f"{_cancel_note(live)}; {moved}", f, u,
+                              delta, None),
                     reprice_id=tag, reprice_phase="cancel",
                 )
     if q is None:
@@ -435,16 +436,24 @@ def _exit_step(v: MarketView, out: list[Decision], bid: Micros | None, ask: Micr
     if not exposed or any(d.reprice_phase == "cancel" for d in out):
         return out
     tag = min(o.intent for o in cancelable)  # R23: the lowest IntentId tags every cancelled order
-    note = "cancelled " + ", ".join(
-        f"{'bid' if o.side == 'BUY_YES' else 'ask'} {_mc(yes_price(o.side, o.price))}" for o in exposed)
+    note = _cancel_note(cancelable)  # F3: the executor cancels every live order of the market, so name them all
     for i in range(len(out) - 1, -1, -1):
         d = out[i]
         if d.kind in (DecisionKind.REFUSE, DecisionKind.HOLD) and d.take is None and d.reprice_phase is None:
-            out[i] = dataclasses.replace(d, reason=f"{d.reason}; {note}", reprice_id=tag, reprice_phase="cancel")
+            out[i] = dataclasses.replace(d, reason=f"{note}; {d.reason}", reprice_id=tag, reprice_phase="cancel")
             return out
-    hold = _decision(v, DecisionKind.HOLD, LIVE_ORDER_CANCEL, f"no legal quote for a live order; {note}", v.fair,
+    hold = _decision(v, DecisionKind.HOLD, LIVE_ORDER_CANCEL, f"{note}; no legal quote for a live order", v.fair,
                      None, None, None)
     return [*out, dataclasses.replace(hold, reprice_id=tag, reprice_phase="cancel")]
+
+
+def _cancel_note(orders: Sequence[OwnOrder]) -> str:
+    """F3 (gate 09): a Reprice or R134 cancel sends a cancel for EVERY live order of the market (executor:
+    cancel_all_ids), also on a legal side. The note names each one and goes FIRST in the reason, so the 120 B `why`
+    cut and the hedge line never drop it: the record matches what was sent."""
+    return "cancelled " + ", ".join(
+        f"{'bid' if o.side == 'BUY_YES' else 'ask'} {_mc(yes_price(o.side, o.price))}"
+        for o in sorted(orders, key=lambda o: o.intent))
 
 
 def _is_fed(v: MarketView) -> bool:

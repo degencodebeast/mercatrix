@@ -900,7 +900,7 @@ def test_cancel_record_names_all_cancelled() -> None:
     assert "bid 38c" in why and "ask 52c" in why
     # the same with the hedge line (HBAR) and a long reason: the cancelled orders survive the cut
     hb = STRAT.decide(view(fair(0.30, src=HBAR), (usable(HBAR),), own_orders=[bid, ask], inventory=0.6), P)
-    why_h = str(record([d for d in hb if d.reprice_phase == "cancel"][0])["why"])
+    why_h = str(record(next(d for d in hb if d.reprice_phase == "cancel"))["why"])
     assert "bid 38c" in why_h and "ask 52c" in why_h and why_h.endswith("Hedge: skipped, below minimum (USD 2)")
     # R134 exit step: only the ask side has no legal quote, the bid side is legal; both are cancelled and named
     hold = Decision(M, DecisionKind.HOLD, "would_cross", "z" * 200, None, None, None, None, None, None, None)

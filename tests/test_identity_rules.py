@@ -231,16 +231,16 @@ def test_cap_never_exceeded(tmp_path: Path) -> None:
     """Gate 08 M2: the cap check uses the worst case of THIS prompt (length and max_tokens), before the call."""
     store = _store(tmp_path)
     meter = SpendMeter(store, "agent", Usd(4.0))
-    meter.record(Usd(3.96))
+    meter.record(Usd(3.88))
     reader = FakeRuleReader()
-    long_text = "Resolves YES at 60,000. " * 8000  # about 190 kB: worst case far above the USD 0.04 left
-    assert worst_case_usd("t", long_text, {}) > 0.04
+    long_text = "Resolves YES at 60,000. " * 8000  # about 190 kB: worst case far above the USD 0.12 left
+    assert worst_case_usd("t", long_text, {}) > 0.12
     res = RuleBook(reader, meter, store, False).get_or_read("t", long_text, {}, "prism", MarketId("m1"))
     assert reader.calls == [] and res.problems == ("llm_cap",)
     assert meter.spent() <= 4.0
     # a short text whose worst case fits the remainder is read
     row = TEXTS["prism_btc_dec16"]
-    assert worst_case_usd(row["title"], row["text"], {}) < 0.04
+    assert worst_case_usd(row["title"], row["text"], {}) < 0.12  # 3 attempts (SDK max_retries 2), ticket 10
     RuleBook(reader, meter, store, False).get_or_read(row["title"], row["text"], {}, "prism", MarketId("m2"))
     assert len(reader.calls) == 1 and meter.spent() <= 4.0
 

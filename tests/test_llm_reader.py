@@ -25,14 +25,20 @@ GOOD = json.dumps(READS["meta"]["prism_btc_dec16"]["read"])
 
 @dataclass
 class FakeMessages:
+    """The SDK path the adapter uses: messages.with_raw_response.create(...).parse() (retries_taken known)."""
+
     reply: Any
     calls: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def with_raw_response(self) -> FakeMessages:
+        return self
 
     def create(self, **kw: Any) -> Any:
         self.calls.append(kw)
         if isinstance(self.reply, Exception):
             raise self.reply
-        return self.reply
+        return SimpleNamespace(parse=lambda: self.reply, retries_taken=0)
 
 
 def _resp(stop: str, text: str, tin: int = 2000, tout: int = 300) -> Any:
@@ -169,6 +175,10 @@ def test_rule_text_cannot_forge_metadata() -> None:
 
 class _TimeoutMessages:
     calls = 0
+
+    @property
+    def with_raw_response(self) -> _TimeoutMessages:
+        return self
 
     def create(self, **kw: Any) -> Any:
         type(self).calls += 1

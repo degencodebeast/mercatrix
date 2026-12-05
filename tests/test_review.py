@@ -92,6 +92,7 @@ def kind_d(kind: DecisionKind, phase: str | None = None) -> Decision:
 
 
 def store(tmp_path: Path) -> SqliteStore:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     return SqliteStore(str(tmp_path / "s.db"))
 
 
@@ -110,6 +111,7 @@ CTX: dict[str, object] = {"fired": [], "state": "ACTIVE", "cause": None}
 
 
 def _rt(tmp_path: Path) -> RuntimeConfig:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     return RuntimeConfig(
         role="agent", mode="PAPER", policy_path=str(PAPER_POLICY), store_path=str(tmp_path / "s.db"),
         jsonl_path=str(tmp_path / "r.jsonl"), hedera_network="testnet", account_id="0.0.1",
@@ -157,8 +159,10 @@ def test_veto_after_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_net
     assert [d.kind for d in out] == [DecisionKind.QUOTE]
     sent = msgs.calls[0]["messages"][0]["content"]
     assert "inventory_ok" in sent and WALKING_MARKET in sent  # the gate result and the market are in the input
-    rec = [r for r in _records(tmp_path / "a") if r["k"] != "config"][0]
-    assert rec["k"] == "quote" and rec["rv"] == {"v": "proceed", "c": "ok"}
+    rec = next(r for r in _records(tmp_path / "a") if r["k"] != "config")
+    assert rec["m"] == WALKING_MARKET and rec["rv"] == {"v": "proceed", "c": "ok"}
+    # sent as decided once the executor's stop check is real (4a); until then the executor holds every place
+    assert (rec["k"], rec["code"]) in (("quote", "quote"), ("hold", "stop_requested"))
     assert [e.data["verdict"] for e in ag.store.events("review")] == ["proceed"]
 
     monkeypatch.undo()
@@ -486,7 +490,7 @@ def test_pull_path_never_calls_veto(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     ag, msgs2 = _agent(tmp_path / "a", monkeypatch, ApproveAll, order)
     out = ag.tick(NOW)
     assert [d.kind for d in out] == [DecisionKind.PULL] and msgs2.calls == []
-    rec = [r for r in _records(tmp_path / "a") if r["k"] != "config"][0]
+    rec = next(r for r in _records(tmp_path / "a") if r["k"] != "config")
     assert rec["k"] == "pull" and "rv" not in rec
 
 
@@ -511,9 +515,10 @@ def test_veto_no_key_holds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_n
     ag.startup()
     out = ag.tick(NOW)
     assert [(d.kind, d.code) for d in out] == [(DecisionKind.HOLD, "veto_hold")]
-    rec = [r for r in _records(tmp_path / "a") if r["k"] != "config"][0]
+    rec = next(r for r in _records(tmp_path / "a") if r["k"] != "config")
     assert rec["k"] == "hold" and rec["rv"] == {"v": "hold", "c": "no_llm_key"}
-    assert list(ag.store.events("llm_spend")) == []
+    ev = [e.data for e in ag.store.events("review")]
+    assert [(e["verdict"], e["code"], e["usd"]) for e in ev] == [("hold", "no_llm_key", 0.0)]  # no call, no spend
 
 
 def test_review_real_not_stub() -> None:

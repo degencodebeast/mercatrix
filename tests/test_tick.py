@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from conftest import PAPER_POLICY
 from identity_fakes import walking_dated_key
+from veto_fakes import use_proceed_veto
 from walking_feeds import use_recorded_feeds
 
 import mercatrix.identity.check
@@ -277,6 +278,7 @@ def test_e2e_tick_real_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no
     """R91: build -> startup -> tick through whatever parts are real today; one PAPER tick writes `config`
     then one record, both served by GET /records. Every merge keeps this green."""
     use_recorded_feeds(monkeypatch)
+    use_proceed_veto(monkeypatch)
     from fastapi.testclient import TestClient
 
     from mercatrix.web import make_app
@@ -288,10 +290,13 @@ def test_e2e_tick_real_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no
     out = ag.tick(NOW)
     assert [d.market for d in out] == [WALKING_MARKET]
     recs = _records(tmp_path)
-    assert [r["k"] for r in recs] == ["config", out[0].kind.value]
+    assert [r["k"] for r in recs][:1] == ["config"] and len(recs) == 2
+    assert out[0].kind == DecisionKind.QUOTE  # the Decision after the veto review and the re-check
     assert recs[1]["m"] == WALKING_MARKET
-    # the real strategy's Quote reaches the log (as the veto stub's Hold until ticket 10)
-    assert (recs[1]["k"], recs[1]["code"]) == (("hold", "veto_hold") if getattr(review_mod, "STUB", False)
+    # the real strategy's Quote passes the real veto review (fake LLM client: proceed, R92) and reaches the log;
+    # until 4a the executor's stop check blocks every place, so the record says so
+    assert recs[1]["rv"] == {"v": "proceed", "c": "ok"}
+    assert (recs[1]["k"], recs[1]["code"]) == (("hold", "stop_requested") if getattr(risk_mod, "STUB", False)
                                                else ("quote", "quote"))
     assert recs[1]["mc"] == "ADJUSTABLE" and recs[1]["u"] > 0
     # R130: the record carries the reference fields from pricer.record_extras (Deribit used, dip-to-60k rejected)

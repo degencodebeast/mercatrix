@@ -77,6 +77,11 @@ class FeedHub:
                     slot.changed_at = q.read_at
                 slot.quote = q
 
+    def read_failed(self, key: RefKey) -> bool:
+        """The last poll of this key failed, or it was never read (the last good quote may still be there)."""
+        slot = self._slots.get(key)
+        return slot is None or slot.failed or slot.quote is None
+
     def latest(self, key: RefKey) -> RefQuote | None:
         slot = self._slots.get(key)
         return slot.quote if slot else None
