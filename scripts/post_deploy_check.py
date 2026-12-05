@@ -4,7 +4,7 @@
     python scripts/post_deploy_check.py https://api.example.com --mode PAPER \
         --cors-origin https://dash.example.com --dashboard-url https://dash.example.com
     python scripts/post_deploy_check.py https://api.example.com --mode LIVE --cors-origin ... \
-        --dashboard-url ... --topic-id 0.0.10978255 --mirror-base-url https://mainnet.mirrornode.hedera.com
+        --dashboard-url ... --topic-id 0.0.10978255 --mirror-base-url https://mainnet-public.mirrornode.hedera.com
 
 It sends GET requests and exactly one OPTIONS request (the CORS preflight). It never sends a write method, never
 reads a secret or a shell variable, and never places an order. Every value comes from an argument.
@@ -91,7 +91,7 @@ def run_checks(
     cors_origin: str,
     dashboard_url: str | None = None,
     topic_id: str | None = None,
-    mirror_base_url: str = "https://mainnet.mirrornode.hedera.com",
+    mirror_base_url: str = "https://mainnet-public.mirrornode.hedera.com",
     wait_s: float = 30.0,
     client: httpx.Client | None = None,
     sleep: Callable[[float], None] = time.sleep,
@@ -136,6 +136,10 @@ def run_checks(
 
     seq0, seq_why = _newest_seq(c, base) if mode == "PAPER" else (None, "")
     if mode == "PAPER":
+        rr, rwhy = _fetch(c, f"{base}/records")
+        rbody = _json(rr) if rr is not None else None
+        add("records route", rr is not None and rr.status_code == 200 and isinstance(rbody, list),
+            rwhy or f"HTTP {rr.status_code if rr is not None else '-'}")  # a broken web service in PAPER: FAIL
         add("records present", seq0 is not None, seq_why or f"newest seq {seq0}", info=True)
     else:
         r, why = _fetch(c, f"{base}/records")
@@ -198,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cors-origin", required=True, help="the dashboard origin set as CORS_ORIGIN")
     ap.add_argument("--dashboard-url", help="the dashboard URL; checks the page and its config.js")
     ap.add_argument("--topic-id", help="HCS topic id (LIVE)")
-    ap.add_argument("--mirror-base-url", default="https://mainnet.mirrornode.hedera.com")
+    ap.add_argument("--mirror-base-url", default="https://mainnet-public.mirrornode.hedera.com")
     ap.add_argument("--wait", type=float, default=30.0, help="seconds between the two movement samples")
     a = ap.parse_args(argv)
     if a.mode == "LIVE" and not a.topic_id:

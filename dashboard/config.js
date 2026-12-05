@@ -3,7 +3,7 @@
 window.MX_CONFIG = {
   API_BASE_URL: "",
   HCS_TOPIC_ID: "",
-  MIRROR_BASE_URL: "https://mainnet.mirrornode.hedera.com",
+  MIRROR_BASE_URL: "https://mainnet-public.mirrornode.hedera.com",
   MODE: "PAPER",
   REPO_URL: "",
   ENS_NAME: "",

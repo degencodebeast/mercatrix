@@ -15,7 +15,7 @@ if (mode === "LIVE" && !env.HCS_TOPIC_ID) {
 const cfg = {
   API_BASE_URL: (env.API_BASE_URL ?? "").replace(/\/+$/, ""),
   HCS_TOPIC_ID: env.HCS_TOPIC_ID ?? "",
-  MIRROR_BASE_URL: (env.MIRROR_BASE_URL ?? "https://mainnet.mirrornode.hedera.com").replace(/\/+$/, ""),
+  MIRROR_BASE_URL: (env.MIRROR_BASE_URL ?? "https://mainnet-public.mirrornode.hedera.com").replace(/\/+$/, ""),
   MODE: mode,
   REPO_URL: env.REPO_URL ?? "",
   ENS_NAME: env.ENS_NAME ?? "",

@@ -129,7 +129,8 @@ test("boardRows: /status market facts: cents from micros, seed flag at the best 
 
 test("hashscanBase: testnet mirror -> testnet HashScan", () => {
   assert.equal(hashscanBase("https://testnet.mirrornode.hedera.com"), "https://hashscan.io/testnet");
-  assert.equal(hashscanBase("https://mainnet.mirrornode.hedera.com"), "https://hashscan.io/mainnet");
+  assert.equal(hashscanBase("https://mainnet.mirrornode.hedera.com"), "https://hashscan.io/mainnet"); // an older URL form
+  assert.equal(hashscanBase("https://mainnet-public.mirrornode.hedera.com"), "https://hashscan.io/mainnet");
 });
 
 test("timelinePoints: one marker per Decision of the market and per state record, by seq", () => {

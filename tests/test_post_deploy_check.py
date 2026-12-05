@@ -128,7 +128,7 @@ def test_cors_header_sent_to_a_foreign_origin_fails() -> None:
     assert "cors foreign origin refused" in failed(results)
 
 
-@pytest.mark.parametrize("route", ["/status"])
+@pytest.mark.parametrize("route", ["/status", "/records"])
 def test_missing_route_fails(route: str) -> None:
     results = run(Instance(routes_missing=(route,)))
     assert failed(results)
@@ -201,13 +201,17 @@ def test_table_prints_pass_and_fail(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_records_lines_are_info_and_never_fail() -> None:
-    for inst in (Instance(frozen=True), Instance(routes_missing=("/records",))):
-        results = run(inst)
-        recs = [r for r in results if r.name.startswith("records")]
-        assert recs and all(r.info and r.ok for r in recs)
-        assert "status tick moves" in failed(results) or inst.frozen is False
-    good = run(Instance())
-    assert pdc.exit_code(good) == 0
+    results = run(Instance(frozen=True))  # the seq does not move: INFO, not FAIL
+    moves = [r for r in results if r.name == "records newest seq moves"]
+    assert moves and all(r.info and r.ok for r in moves)
+    assert pdc.exit_code(run(Instance())) == 0
+
+
+def test_live_records_404_is_info_and_keeps_exit_code() -> None:
+    results = run(Instance(mode="LIVE"), mode="LIVE", topic_id=TOPIC, mirror_base_url=MIRROR)
+    recs = [r for r in results if r.name.startswith("records")]
+    assert recs and all(r.info and r.ok for r in recs)
+    assert pdc.exit_code(results) == 0
 
 
 def test_info_lines_print_as_info(capsys: pytest.CaptureFixture[str]) -> None:

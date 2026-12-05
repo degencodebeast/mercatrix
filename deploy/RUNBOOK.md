@@ -238,13 +238,13 @@ Write this line first (fill the angle brackets; no value of a secret, no full pr
 |---|---|
 | `POLICY_PATH` | `/app/policy/policy.live.toml` |
 | `HEDERA_NETWORK` | `mainnet` |
-| `MIRROR_BASE_URL` | `https://mainnet.mirrornode.hedera.com` |
+| `MIRROR_BASE_URL` | `https://mainnet-public.mirrornode.hedera.com` |
 | `HEDERA_ACCOUNT_ID` | `0.0.10976519` |
-| `EVM_ADDRESS` | the EVM address of `0.0.10976519` (read it from `GET https://mainnet.mirrornode.hedera.com/api/v1/accounts/0.0.10976519`, field `evm_address`) |
+| `EVM_ADDRESS` | the EVM address of `0.0.10976519` (read it from `GET https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10976519`, field `evm_address`) |
 | `HCS_TOPIC_ID` | `0.0.10978255` |
 | `HEDERA_OPERATOR_KEY` | the MAINNET key of `0.0.10976519`. The builder types it in the Coolify secret store, on `agent` only. Never use the testnet operator key. |
 
-2. Change the Vercel variables: `MODE=LIVE`, `HCS_TOPIC_ID=0.0.10978255`, `MIRROR_BASE_URL=https://mainnet.mirrornode.hedera.com`. Redeploy the dashboard (the build needs a new run to write `config.js`).
+2. Change the Vercel variables: `MODE=LIVE`, `HCS_TOPIC_ID=0.0.10978255`, `MIRROR_BASE_URL=https://mainnet-public.mirrornode.hedera.com`. Redeploy the dashboard (the build needs a new run to write `config.js`).
 3. Redeploy `agent` and `web` in Coolify. No rebuild is needed: both Policy files are in the image (`COOLIFY.md`).
 4. The agent runs its preflight at start. Read the `agent` logs. A line that starts with FAIL names the failed check (secrets, key, hbar, usdc balance, allowance, topic). Fix that and redeploy. Do not work around it.
 5. Run the check in LIVE mode:
@@ -252,11 +252,11 @@ Write this line first (fill the angle brackets; no value of a secret, no full pr
 ```sh
 uv run python scripts/post_deploy_check.py https://<api-domain> --mode LIVE \
   --cors-origin https://<dashboard-domain> --dashboard-url https://<dashboard-domain> \
-  --topic-id 0.0.10978255 --mirror-base-url https://mainnet.mirrornode.hedera.com
+  --topic-id 0.0.10978255 --mirror-base-url https://mainnet-public.mirrornode.hedera.com
 ```
 
 Expected: `ALL PASS`. In LIVE, `GET /records` answers 404 on purpose (records are PAPER only), so that line shows as INFO
-(`records route PAPER only`). `mirror topic newest message` shows the newest sequence number on the topic.
+(`records route PAPER only`; expected, never a FAIL). `mirror topic newest message` shows the newest sequence number on the topic.
 
 6. Open the topic on HashScan for mainnet: `https://hashscan.io/mainnet/topic/0.0.10978255`. The first message is the `config` record.
 
@@ -296,10 +296,10 @@ use `curl` and `jq`. Write down each result.
 
 **1. HBAR balance of `0.0.10976519`.** The LIVE preflight fails below `hbar_fee_budget` = 5.0 HBAR
 (`policy/policy.live.toml:63`, check `hbar` in `src/mercatrix/preflight.py`). Needed: at least 25 HBAR before the LIVE switch. 25 HBAR [I]: controller value; the B6 canary measures the real cancel fee.
-Reasons: the preflight floor is 5.0; a cancel (ContractExecute) has a max fee of 5 HBAR paid at submit [I]; HCS writes cost HBAR too; the allowance costs up to 3 HBAR.
+Reasons: the preflight floor is 5.0; a cancel (ContractExecute) needs the payer to hold at least the cancel max fee (5 HBAR) when it submits [I]; HCS writes cost HBAR too; the allowance costs up to 3 HBAR.
 
 ```sh
-curl -s https://mainnet.mirrornode.hedera.com/api/v1/accounts/0.0.10976519 | jq '.balance.balance / 100000000'
+curl -s https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10976519 | jq '.balance.balance / 100000000'
 ```
 
 Pass: the number (HBAR) is 25 or more.
@@ -307,7 +307,7 @@ Pass: the number (HBAR) is 25 or more.
 **2. USDC balance of `0.0.10976519`.** About USD 4.40.
 
 ```sh
-curl -s 'https://mainnet.mirrornode.hedera.com/api/v1/accounts/0.0.10976519/tokens?token.id=0.0.456858' \
+curl -s 'https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10976519/tokens?token.id=0.0.456858' \
   | jq '.tokens[0].balance / 1000000'
 ```
 
@@ -317,7 +317,7 @@ Pass: the number is about 4.40 (USDC has 6 decimals, `MICROS_PER_UNIT` in `src/m
 **3. Allowance of USD 4 to the Prism contract.** From `ops approve --usd 4 --yes` (B4).
 
 ```sh
-curl -s 'https://mainnet.mirrornode.hedera.com/api/v1/accounts/0.0.10976519/allowances/tokens?spender.id=0.0.10942279&token.id=0.0.456858' \
+curl -s 'https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10976519/allowances/tokens?spender.id=0.0.10942279&token.id=0.0.456858' \
   | jq '[.allowances[].amount] | add / 1000000'
 ```
 
@@ -326,8 +326,8 @@ Pass: the number is 4 (the cap is `capital_cap_usd = 4.0`). Fail: `null`, 0, or 
 **4. Topic `0.0.10978255` submit key equals the account key.** The topic must be locked to the trading account.
 
 ```sh
-curl -s https://mainnet.mirrornode.hedera.com/api/v1/topics/0.0.10978255 | jq '.submit_key'
-curl -s https://mainnet.mirrornode.hedera.com/api/v1/accounts/0.0.10976519 | jq '.key'
+curl -s https://mainnet-public.mirrornode.hedera.com/api/v1/topics/0.0.10978255 | jq '.submit_key'
+curl -s https://mainnet-public.mirrornode.hedera.com/api/v1/accounts/0.0.10976519 | jq '.key'
 ```
 
 Pass: both print the same `_type` and the same `key` string. Fail: `submit_key` is `null` (anyone could write to the

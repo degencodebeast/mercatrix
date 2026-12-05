@@ -19,7 +19,7 @@ const rows = [
 const status = { trading_state: "ACTIVE", cause: null, at: "2026-12-05T14:00:15Z", capital_used_usd: 1, capital_cap_usd: 4, breaker_trips: 0, open_orders: 0, uaid: UAID, policy_hash: "f".repeat(64), markets: [] };
 const mkCtx = ({ data: dover, ...over } = {}) => {
   const data = { rows, status, starting: false, errors: [], count: 2, ...dover };
-  return { cfg: { MODE: "PAPER", API_BASE_URL: "", HCS_TOPIC_ID: "", MIRROR_BASE_URL: "https://mainnet.mirrornode.hedera.com", REPO_URL: "" }, data, run: splitRun(data.rows), rows: [], stale: staleness(data.status, NOW), ...over };
+  return { cfg: { MODE: "PAPER", API_BASE_URL: "", HCS_TOPIC_ID: "", MIRROR_BASE_URL: "https://mainnet-public.mirrornode.hedera.com", REPO_URL: "" }, data, run: splitRun(data.rows), rows: [], stale: staleness(data.status, NOW), ...over };
 };
 
 const all = (el, pred) => { const out = []; walk(el, (n) => { if (pred(n)) out.push(n); }); return out; };
