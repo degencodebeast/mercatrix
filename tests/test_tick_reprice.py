@@ -263,3 +263,28 @@ def test_tick_failed_portfolio_read_is_not_a_miss(tmp_path: Path, monkeypatch: p
     o = led.order(IntentId("i-c"))
     assert (o.state, o.missed_reads) == (OrderState.PENDING_CANCEL, 0)
     assert halts == []
+
+
+def test_known_intent_halts_through_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    """R16: a known intent id is refused (never sent) and the next Agent.tick halts the RiskGate once, cause
+    reconcile_mismatch, with the id in the detail."""
+    from mercatrix.ledger import IntentReused, PlaceRefused
+
+    ag = _agent(tmp_path, monkeypatch)
+    led = ag.ledger
+    led.reconcile({}, Portfolio((), {}, True), _t(-100))
+    led.before_send(IntentId("dup-1"), WALKING_MARKET, "BUY_YES", Micros(400_000), Shares(1_000_000), Prob(0.5),
+                    _t(-100))
+    led.on_submit(IntentId("dup-1"), SubmitResult(IntentId("dup-1"), None, "REJECTED"), _t(-100))  # FAILED
+    with pytest.raises(PlaceRefused) as err:
+        led.before_send(IntentId("dup-1"), WALKING_MARKET, "BUY_YES", Micros(400_000), Shares(1_000_000),
+                        Prob(0.5), _t(-50))
+    assert isinstance(err.value, IntentReused)
+    assert [e.data["intent"] for e in ag.store.events("order_create_pending")] == ["dup-1"]
+    halts = _spy_halts(ag, monkeypatch)
+    ag.read = OneBookRead(())  # type: ignore[assignment]
+    ag.tick(NOW)
+    assert [c for c, _ in halts] == ["reconcile_mismatch"] and "dup-1" in halts[0][1]
+    ag.read.at = _t(10)  # type: ignore[attr-defined]
+    ag.tick(_t(10))
+    assert len(halts) == 1  # reported once
