@@ -15,19 +15,20 @@ from pathlib import Path
 import httpx
 import pytest
 from conftest import PAPER_POLICY
-from identity_fakes import walking_reader
+from identity_fakes import walking_dated_key, walking_reader
 from test_feeds_make import router as feed_router
 
 from mercatrix import agent as agent_mod
 from mercatrix import strategy as strategy_mod
 from mercatrix.domain import DecisionKind, Usd
 from mercatrix.feeds import hub as feeds_hub
+from mercatrix.feeds.keys import key_text
 from mercatrix.feeds.polymarket import DIP_60K_SLUG
 from mercatrix.identity import rules as rules_mod
 from mercatrix.identity.rules import RuleBook, SpendMeter
 from mercatrix.runtime import RuntimeConfig
 from mercatrix.secrets import Secrets
-from mercatrix.walking_path import WALKING_MARKET, WALKING_REF_KEY
+from mercatrix.walking_path import WALKING_MARKET
 
 DIP_CLAUSE = "observation single_reading vs any_time_in_period (other event)"
 
@@ -57,7 +58,7 @@ def test_scene_3_rejected_reference_with_clause(
     ids = {e.data["ref"]: e.data for e in ag.store.events("identity_result") if e.data["market"] == WALKING_MARKET}
     dip = ids[f"polymarket|{DIP_60K_SLUG}|"]
     assert dip["match"] == "DIFFERENT" and dip["clause"] == DIP_CLAUSE
-    assert ids[f"deribit|{WALKING_REF_KEY.market}|{WALKING_REF_KEY.strike_or_bucket}"]["match"] == "ADJUSTABLE"
+    assert ids[key_text(walking_dated_key())]["match"] == "ADJUSTABLE"
     # the BTC Quote record carries the reference field
     recs = [json.loads(line) for line in Path(rt.jsonl_path).read_text().splitlines()]
     assert any(r.get("k") == "quote" and r.get("m") == WALKING_MARKET and "ref" in r for r in recs)

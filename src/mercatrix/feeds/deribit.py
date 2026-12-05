@@ -11,6 +11,7 @@ import httpx
 from mercatrix.domain import Prob, RefKey, RefMarket, RefQuote, RefRequest, RefVenue, Usd
 from mercatrix.feeds._http import request_json
 from mercatrix.feeds.hub import FeedError
+from mercatrix.feeds.keys import base_market
 from mercatrix.feeds.model import YEAR_S, digital_prob
 
 BASE_URL = "https://www.deribit.com"
@@ -93,7 +94,7 @@ class DeribitFeed:
     def quote(self, req: RefRequest) -> RefQuote:
         if self._rows is None or self._read_at is None:
             raise FeedError("deribit: no read yet")
-        row = self._rows.get(req.key.market)
+        row = self._rows.get(base_market(req.key))  # the key may carry the Prism target time (B1)
         if row is None:
             raise FeedError(f"deribit: no instrument {req.key.market}")
         iv, spot = row.get("mark_iv"), row.get("underlying_price")

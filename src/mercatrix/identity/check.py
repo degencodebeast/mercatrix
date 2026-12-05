@@ -29,7 +29,8 @@ from mercatrix.domain import (
     RefRequest,
     RuleRead,
 )
-from mercatrix.identity.rules import RuleBook, classify, key_text
+from mercatrix.feeds.keys import dated_key, key_text, record_ref, strike_text
+from mercatrix.identity.rules import RuleBook, classify
 from mercatrix.store import StoreEvent
 
 if TYPE_CHECKING:
@@ -63,11 +64,6 @@ def _ts(s: str | None) -> datetime | None:
     except ValueError:
         return None
     return t if t.tzinfo is not None else None
-
-
-def strike_text(x: float) -> str:
-    """The strike in a RefKey: up to 10 significant digits, no trailing zeros (60000, 0.05, 59999.99)."""
-    return f"{x:.10g}"
 
 
 def _failure(rr: ReadResult) -> tuple[str, ...] | None:
@@ -128,10 +124,12 @@ def identity_check(
         _log_changes(gate, book, store)
         return gate
     v = vr.read
+    target = _target_time(v)
     out: list[IdentityResult] = []
     for ref in _candidates(v, refs, book.max_gap_h):
-        if ref.venue.startswith("price_model:") and v.threshold is not None:  # _candidates checked it
-            key = RefKey(ref.venue, ref.key.market, strike_text(v.threshold))
+        if ref.venue.startswith("price_model:") and v.threshold is not None and target is not None:
+            # _candidates checked threshold and time; the key carries strike AND target time (B1)
+            key = dated_key(RefKey(ref.venue, ref.key.market, strike_text(v.threshold)), target)
             out.append(IdentityResult(
                 m.market, key, MatchClass.ADJUSTABLE,
                 ("price model: spot feed and EWMA volatility, ADJUSTABLE by rule",), v, None, vr.text_hash, None,
@@ -147,7 +145,9 @@ def identity_check(
         if rr.read.underlying != v.underlying:
             continue  # a market about something else is not a reference for this one
         cls, why = classify(v, rr.read, book.max_gap_h)
-        out.append(IdentityResult(m.market, ref.key, cls, tuple(why), v, rr.read, vr.text_hash, rr.text_hash))
+        # a model-priced option depends on the target time: dated key (B1); a listed market's price does not
+        key = dated_key(ref.key, target) if ref.venue == "deribit" and target is not None else ref.key
+        out.append(IdentityResult(m.market, key, cls, tuple(why), v, rr.read, vr.text_hash, rr.text_hash))
     if not out:
         out = [IdentityResult(m.market, None, MatchClass.DIFFERENT, (NO_REFERENCE,), v, None, vr.text_hash, None)]
     _log_changes(out, book, store)
@@ -162,6 +162,7 @@ def _log_changes(results: Sequence[IdentityResult], book: RuleBook, store: Store
         data: dict[str, object] = {
             "market": str(r.market),
             "ref": key_text(r.ref) if r.ref is not None else "",
+            "rr": record_ref(r.ref) if r.ref is not None else None,  # the record `ref` form (R6)
             "match": r.match.value,
             "clause": r.reasons[0] if r.reasons else None,
             "reasons": list(r.reasons),

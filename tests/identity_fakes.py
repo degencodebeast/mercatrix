@@ -96,3 +96,25 @@ def walking_reader() -> FakeRuleReader:
         kept = [q for q in r.evidence_quotes if normalize(q).lower() in hay]
         extra[(title, text)] = r.model_copy(update={"evidence_quotes": kept})
     return FakeRuleReader(extra=extra)
+
+
+def shifted_prism(day: int, market: str, text_id: str = "prism_btc_dec16") -> tuple[PrismMarket, RuleRead]:
+    """A Prism market like `text_id` (Dec 16) but on another December day: text, read and close time shifted."""
+    row = TEXTS[text_id]
+    old, new = "December 16", f"December {day}"
+    read = recorded(text_id, "meta" if text_id in READS["meta"] else "plain")
+    read = read.model_copy(update={
+        "observation_time_utc": f"2026-12-{day:02d}T18:00:00Z",
+        "evidence_quotes": [q.replace(old, new) for q in read.evidence_quotes],
+    })
+    m = PrismMarket(MarketId(market), row["title"].replace(old, new), row["text"].replace(old, new),
+                    datetime(2026, 12, day, 18, 0, tzinfo=UTC), Micros(10_000))
+    return m, read
+
+
+def walking_dated_key() -> RefKey:
+    """The Deribit reference of the walking-path market as identity_check keys it (with the Prism target time)."""
+    from mercatrix.feeds.keys import dated_key
+    from mercatrix.walking_path import WALKING_CLOSES_AT, WALKING_REF_KEY
+
+    return dated_key(WALKING_REF_KEY, WALKING_CLOSES_AT)

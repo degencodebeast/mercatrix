@@ -24,6 +24,7 @@ from mercatrix.domain import (
     TextHash,
     Usd,
 )
+from mercatrix.feeds.keys import key_text
 from mercatrix.llm import worst_case_usd
 from mercatrix.store import StoreEvent
 
@@ -55,13 +56,6 @@ def cache_key(title: str, text: str, venue_metadata: dict[str, str]) -> TextHash
     the rules, as the reader sees them. Venue and market key are NOT part of the key (R101)."""
     meta = json.dumps(sorted(venue_metadata.items()), separators=(",", ":"))
     return TextHash(hashlib.sha256((normalize(title + "\n\n" + text) + "\n" + meta).encode()).hexdigest())
-
-
-def key_text(key: MarketId | RefKey) -> str:
-    """Store form of a market key: a Prism market id, or venue|market|strike for a RefKey."""
-    if isinstance(key, RefKey):
-        return f"{key.venue}|{key.market}|{key.strike_or_bucket or ''}"
-    return str(key)
 
 
 def _ts(s: str | None) -> datetime | None:

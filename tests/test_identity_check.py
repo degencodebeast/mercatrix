@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
-from identity_fakes import BTC_CLOSE, TEXTS, FakeRuleReader, prism_market, ref_market, walking_reader
+from identity_fakes import BTC_CLOSE, TEXTS, FakeRuleReader, prism_market, ref_market, walking_dated_key, walking_reader
 from test_feeds_make import gamma_reply
 
 from mercatrix.domain import MatchClass, RefKey, RefMarket, RefQuote, RefRequest, Usd
@@ -18,12 +18,13 @@ from mercatrix.identity.check import MAX_REFS_PER_VENUE, identity_check, ref_req
 from mercatrix.identity.rules import RuleBook, SpendMeter, cache_key
 from mercatrix.pricer import fair_price
 from mercatrix.store import SqliteStore
-from mercatrix.walking_path import WALKING_REF_KEY, WALKING_REF_MARKET
+from mercatrix.walking_path import WALKING_REF_MARKET
 
 FEEDS_FX = Path(__file__).parent / "fixtures" / "feeds"
 DIP_SLUG = "will-bitcoin-dip-to-60k-in-december-2026"
 DIP_KEY = RefKey("polymarket", DIP_SLUG, None)
 DIP_END = datetime(2027, 1, 1, 5, 0, tzinfo=UTC)
+DATED = walking_dated_key()
 DIP_CLAUSE = "observation single_reading vs any_time_in_period (other event)"
 
 
@@ -58,15 +59,15 @@ def test_rejected_reference_not_refuse(tmp_path: Path) -> None:
     book, store, _ = book_for(tmp_path)
     res = identity_check(BTC, [WALKING_REF_MARKET, DIP], book, store)
     by_ref = {r.ref: r for r in res}
-    assert by_ref[WALKING_REF_KEY].match == MatchClass.ADJUSTABLE
+    assert by_ref[DATED].match == MatchClass.ADJUSTABLE
     assert by_ref[DIP_KEY].match == MatchClass.DIFFERENT
     assert by_ref[DIP_KEY].reasons[0] == DIP_CLAUSE
     assert refuse_code(res) is None
     reqs = ref_requests(res)
-    assert [r.key for r in reqs] == [WALKING_REF_KEY]
-    q = RefQuote(WALKING_REF_KEY, 0.37, Usd(900.0), BTC_CLOSE - timedelta(days=10), None, "local")  # type: ignore[arg-type]
+    assert [r.key for r in reqs] == [DATED]
+    q = RefQuote(DATED, 0.37, Usd(900.0), BTC_CLOSE - timedelta(days=10), None, "local")  # type: ignore[arg-type]
     f = fair_price(BTC.market, res, [q], None, BTC_CLOSE - timedelta(days=10))
-    assert f is not None and f.sources == (WALKING_REF_KEY,)
+    assert f is not None and f.sources == (DATED,)
     ev = {e.data["ref"]: e.data for e in store.events("identity_result")}
     assert ev["polymarket|" + DIP_SLUG + "|"]["match"] == "DIFFERENT"
     assert ev["polymarket|" + DIP_SLUG + "|"]["clause"] == DIP_CLAUSE
@@ -108,17 +109,17 @@ def test_price_model_ref_adjustable(tmp_path: Path) -> None:
     assert len(reader.calls) == 1  # the venue read only
     assert len(res) == 1
     assert res[0].match == MatchClass.ADJUSTABLE
-    assert res[0].ref == RefKey("price_model:HBAR", "HBAR-USD", "0.05")
+    assert res[0].ref == RefKey("price_model:HBAR", "HBAR-USD@2026-12-16T18:00Z", "0.05")
     assert res[0].ref_read is None and res[0].venue_hash is not None
     reqs = ref_requests(res)
-    assert reqs == [RefRequest(RefKey("price_model:HBAR", "HBAR-USD", "0.05"), BTC_CLOSE, 0.05)]
+    assert reqs == [RefRequest(RefKey("price_model:HBAR", "HBAR-USD@2026-12-16T18:00Z", "0.05"), BTC_CLOSE, 0.05)]
 
 
 def test_ref_requests_from_results(tmp_path: Path) -> None:
     """R118: one RefRequest per SAME/ADJUSTABLE result; strike and target time from the venue read."""
     book, _, _ = book_for(tmp_path)
     res = identity_check(BTC, [WALKING_REF_MARKET, DIP], book, None)
-    assert ref_requests(res) == [RefRequest(WALKING_REF_KEY, BTC_CLOSE, 60000.0)]
+    assert ref_requests(res) == [RefRequest(DATED, BTC_CLOSE, 60000.0)]
     # a decision market has no observation time: target = end of the reference period month
     fed = prism_market("prism_fed_dec", "01a1f016-9f98-720a-9e81-6c21eed12758", datetime(2026, 12, 9, tzinfo=UTC))
     kalshi = ref_market("kalshi_fed_h0", RefKey("kalshi", "KXFEDDECISION-26DEC-H0", None), None)
