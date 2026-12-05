@@ -5,6 +5,7 @@ import { createController } from "./controller.mjs";
 import { splitRun, boardRows, staleness, parseHash, redrawKey, needsRedraw } from "./model.mjs";
 import { renderBoard, renderLadders, renderReceiptsList } from "./views_board.mjs";
 import { renderVerify } from "./views_verify.mjs";
+import { renderAsk } from "./views_ask.mjs";
 import { renderTry, renderRules, renderAudit, renderProof, renderPolicy, renderProves } from "./views_panels.mjs";
 
 const cfg = window.MX_CONFIG;
@@ -63,7 +64,7 @@ async function render() {
   else if (view === "verify") content = await renderVerify(ctx);
   else if (view === "markets") content = renderLadders(ctx);
   else if (view === "receipts") content = renderReceiptsList(ctx);
-  else content = renderBoard(ctx);
+  else content = h("div", {}, renderBoard(ctx), renderAsk(ctx));
   body.append(content, h("footer", { class: "site" }, h("span", {}, "Built on Hedera"), cfg.REPO_URL ? link(cfg.REPO_URL, "Repo") : h("span", {}, "Repo link not set"),
     h("span", {}, "No edge is proven. This page shows decisions, not profit.")));
   const hdr = h("div", { class: "wrap" }, headerEl(ctx));

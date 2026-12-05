@@ -82,12 +82,13 @@ test("an empty question makes no call; the button is off while a call runs", asy
   await ask(root, "   ");
   assert.equal(calls.length, 0);
   let seenDisabled = null;
-  const slow = async () => { seenDisabled = button(root, "Ask").attrs.disabled; return reply(200, { answer: "a", cited_seqs: [], cannot_answer: false, kind: "answer" }); };
+  let root2 = null;
+  const slow = async () => { seenDisabled = button(root2, "Ask").disabled; return reply(200, { answer: "a", cited_seqs: [], cannot_answer: false, kind: "answer" }); };
   resetAsk();
-  const root2 = renderAsk(PAPER, slow);
+  root2 = renderAsk(PAPER, slow);
   await ask(root2, "q");
-  assert.notEqual(seenDisabled, null);
-  assert.equal(button(root2, "Ask").attrs.disabled, undefined);
+  assert.equal(seenDisabled, true);
+  assert.equal(button(root2, "Ask").disabled, false);
 });
 
 test("the same panel comes back on each board poll, so an answer is not wiped", async () => {
