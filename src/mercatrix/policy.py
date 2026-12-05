@@ -143,12 +143,13 @@ POLICY_RULES: dict[str, Rule] = {
     "hbar_fee_budget": _POS,
     "net_timeout_s": _POS,
     "hedge_min_usd": _POS,
-    "sigma_f_floor": _POS,  # R133
-    "u_age_rate_min": _POS,
-    "sigma_f_half_life_s": _POS,
-    "adjustable_basis_u": Rule(0.0, False, 0.5, False),
-    "one_source_u": Rule(0.0, False, 0.5, False),
-    "u_weight_floor": _PROB,
+    # R133 pricer fields (spec 7.10; gate-09 M3: a weight floor near 1e-150 underflows or overflows) [I bounds]
+    "sigma_f_floor": Rule(1e-6, True, 1.0, False),
+    "u_age_rate_min": Rule(0.0, True, 1.0, False),  # 0: no age term (a written choice)
+    "sigma_f_half_life_s": Rule(1.0, True, 86400.0, True),
+    "adjustable_basis_u": Rule(0.0, True, 0.5, False),  # 0: no basis add-on
+    "one_source_u": Rule(0.0, True, 0.5, False),
+    "u_weight_floor": Rule(1e-6, True, 0.5, True),
     "stale_resume_ticks": _COUNT,
     "stale_pulls_per_hour_trip": _COUNT,
     "reprice_min_ticks": _COUNT,
