@@ -556,7 +556,7 @@ class TryAnswer:
     u: Prob | None
     would: DecisionKind
     cached: bool
-    label: Literal["LIVE", "TEST INPUT"]
+    label: Literal["LIVE", "PAPER", "TEST INPUT"]
     diff: RuleDiff | None
 
 
