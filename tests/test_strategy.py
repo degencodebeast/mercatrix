@@ -674,3 +674,103 @@ def test_hedge_line_survives_escape_heavy_reason() -> None:
     d = Decision(M, DecisionKind.HOLD, "c", '"\\' * 150, None, None, None, None, None, None, None)
     out = strategy_mod._with_hedge(d, "Hedge: skipped, below minimum (USD 2)")
     assert str(record(out)["why"]).endswith("Hedge: skipped, below minimum (USD 2)")
+
+
+# --- R134: one exit step; no live order rests without a current legal quote -------------------
+
+
+def _cancel_of(out: Sequence[Decision]) -> list[Decision]:
+    return [d for d in out if d.reprice_phase == "cancel"]
+
+
+def test_refuse_cancels_live_orders() -> None:
+    """R134: a Refuse (here rejected_reference) carries the cancel of the live orders: one decision, one record."""
+    bid = own("i-a", "BUY_YES", 50, 0.52)
+    out = STRAT.decide(view(fair(0.40), (rejected(),), own_orders=[bid, own("i-b", "BUY_NO", 56, 0.52)]), P)
+    assert len(out) == 1
+    d = out[0]
+    assert (d.kind, d.code, d.reprice_phase, d.reprice_id) == (DecisionKind.REFUSE, "rejected_reference", "cancel",
+                                                              "i-a")
+    assert "cancel" in d.reason and d.quote is None
+    r = record(d)
+    assert (r["k"], r["rph"], r["rid"]) == ("refuse", "cancel", "i-a")
+    out2 = STRAT.decide(view(None, own_orders=[bid]), P)  # no finite F: Refuse no_usable_reference + cancel
+    assert [(d.kind, d.code, d.reprice_phase) for d in out2] == [(DecisionKind.REFUSE, "no_usable_reference",
+                                                                  "cancel")]
+
+
+def test_no_fair_price_cancels_live_orders() -> None:
+    out = STRAT.decide(view(fair(0.40, src=DIP), (usable(), rejected()), own_orders=[own("i-a", "BUY_YES", 38, 0.4)]),
+                       P)
+    assert [(d.kind, d.code, d.reprice_phase, d.reprice_id) for d in out] == [
+        (DecisionKind.HOLD, "no_fair_price", "cancel", "i-a")]
+
+
+def test_bad_tick_cancels_live_orders() -> None:
+    bad = dataclasses.replace(PRISM, tick=Micros(30_000))
+    out = STRAT.decide(view(fair(0.40), own_orders=[own("i-a", "BUY_YES", 38, 0.4)], market=bad), P)
+    assert [(d.kind, d.code, d.reprice_phase, d.reprice_id) for d in out] == [
+        (DecisionKind.HOLD, "bad_tick", "cancel", "i-a")]
+
+
+def test_no_cancel_without_live_orders() -> None:
+    for v in (view(fair(0.40), (rejected(),)), view(None), view(fair(0.4), market=dataclasses.replace(PRISM, tick=Micros(0)))):
+        assert _cancel_of(STRAT.decide(v, P)) == []
+
+
+def test_pending_cancel_not_cancelled_twice() -> None:
+    """R134(b): an order already PENDING_CANCEL gets no second cancel; the next live order carries the tag."""
+    pending = own("i-a", "BUY_YES", 50, 0.52, OrderState.PENDING_CANCEL)
+    out = STRAT.decide(view(None, own_orders=[pending]), P)
+    assert _cancel_of(out) == [] and [d.code for d in out] == ["no_usable_reference"]
+    out2 = STRAT.decide(view(None, own_orders=[pending, own("i-b", "BUY_NO", 56, 0.52)]), P)
+    assert [(d.reprice_phase, d.reprice_id) for d in out2] == [("cancel", "i-b")]
+
+
+def test_failed_cancel_in_exit_step_no_raise() -> None:
+    """R134(c): an order whose cancels failed before (cancel_sends at the resend limit, still OPEN) never makes the
+    exit step raise; it is cancelled again, and the ledger's cancel_not_working path (R106) owns the rest."""
+    stuck = dataclasses.replace(own("i-a", "BUY_YES", 50, 0.52), cancel_sends=P.cancel_resend_max,
+                                cancel_sent_at=NOW - timedelta(minutes=5))
+    out = STRAT.decide(view(None, own_orders=[stuck]), P)
+    assert [(d.kind, d.reprice_phase, d.reprice_id) for d in out] == [(DecisionKind.REFUSE, "cancel", "i-a")]
+
+
+fair_or_none = st.one_of(st.none(), st.floats(0.0, 1.0))
+
+
+@given(
+    f=fair_or_none, u=st.floats(0.0, 0.8), book=st.lists(orders, max_size=3),
+    mine=st.lists(st.tuples(st.sampled_from(["BUY_YES", "BUY_NO"]), st.integers(1, 99),
+                            st.sampled_from([OrderState.OPEN, OrderState.PARTIAL, OrderState.PENDING_CANCEL])),
+                  min_size=1, max_size=2, unique_by=lambda t: t[0]),
+    ident_kind=st.sampled_from(["usable", "rejected", "gate", "stale_source"]),
+    tick=st.sampled_from([10_000, 30_000, 0]),
+    repricing=st.sampled_from(["none", "ready", "cancel_pending"]),
+)
+def test_no_live_order_rests_without_legal_quote(
+    f: float | None, u: float, book: list[tuple[str, int, str, float, int]],
+    mine: list[tuple[str, int, OrderState]], ident_kind: str, tick: int, repricing: str,
+) -> None:
+    """R134 property: after decide(), on every path, a live order (not already PENDING_CANCEL) rests only on a
+    side that has a legal quote at the current F; else the market's decisions carry a cancel."""
+    foreign = [(border(f"i{i}", side, c, owner=who, remaining=size), NOW - timedelta(seconds=age))  # type: ignore[arg-type]
+               for i, (side, c, who, size, age) in enumerate(book)]
+    own_orders = [own(f"o{i}", side, c, 0.5, state) for i, (side, c, state) in enumerate(mine)]  # type: ignore[arg-type]
+    identity = {"usable": (usable(),), "rejected": (rejected(),),
+                "gate": (IdentityResult(M, None, MatchClass.DIFFERENT, ("llm_fail",), None, None, None, None),),
+                "stale_source": (usable(),)}[ident_kind]
+    fp = None if f is None else fair(f, u=u, src=DIP if ident_kind == "stale_source" else DERIBIT)
+    market = dataclasses.replace(PRISM, tick=Micros(tick))
+    out = STRAT.decide(view(fp, identity, foreign=foreign, own_orders=own_orders, repricing=repricing,  # type: ignore[arg-type]
+                            reprice_id="o9" if repricing != "none" else None, market=market), P)
+    probe = STRAT.decide(view(fp, identity, foreign=foreign, market=market), P)  # legal sides with no own orders
+    legal = {"BUY_YES": any(d.quote is not None and d.quote.bid is not None for d in probe),
+             "BUY_NO": any(d.quote is not None and d.quote.ask is not None for d in probe)}
+    exposed = [o for o in own_orders if o.state != OrderState.PENDING_CANCEL and not legal[o.side]]
+    if exposed:
+        assert _cancel_of(out), kinds(out)
+    assert len(_cancel_of(out)) <= 1  # one decision carries the cancel (R134 d)
+    for d in _cancel_of(out):
+        assert d.reprice_id is not None and d.reprice_id in {o.intent for o in own_orders
+                                                            if o.state != OrderState.PENDING_CANCEL}

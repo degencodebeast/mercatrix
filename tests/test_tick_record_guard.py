@@ -107,3 +107,26 @@ def test_record_error_never_crashes_tick(tmp_path: Path, monkeypatch: pytest.Mon
     assert all(len(json.dumps(r)) < 1024 for r in recs)
     assert len(list(ag.store.events("status"))) == 1  # type: ignore[attr-defined]
     ag.tick(NOW + timedelta(seconds=10))  # type: ignore[attr-defined]  # and the next tick runs too
+
+
+def test_refuse_with_cancel_reaches_executor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                            no_network: None) -> None:
+    """R134: a Refuse or Hold that carries cancels is acting: the risk gate (the stub included) keeps it, the
+    executor gets it, and the record is one decision with rph/rid."""
+    refuse = Decision(WALKING_MARKET, DecisionKind.REFUSE, "rejected_reference", "no usable reference; cancel",
+                      "clause", None, None, None, None, None, None, reprice_id=IntentId("i-a"), reprice_phase="cancel")
+    hold = Decision(WALKING_MARKET, DecisionKind.HOLD, "no_fair_price", "F not usable; cancel", None, None, None,
+                    None, None, None, None, reprice_id=IntentId("i-b"), reprice_phase="cancel")
+    plain = Decision(WALKING_MARKET, DecisionKind.HOLD, "resting", "rests", None, None, None, None, None, None, None)
+    use_recorded_feeds(monkeypatch)
+    ag = _build(tmp_path)  # the stub RiskGate: it drops new orders, never a cancel
+    ag.strategy = Scripted([refuse, hold, plain])  # type: ignore[assignment]
+    ex = SpyEx()
+    ag.ex = ex  # type: ignore[assignment]
+    ag.startup()
+    out = ag.tick(NOW)
+    assert ex.applied == [refuse, hold]
+    assert [d.code for d in out] == ["rejected_reference", "no_fair_price", "resting"]
+    recs = _records(tmp_path)[1:]
+    assert [(r["k"], r.get("rph"), r.get("rid")) for r in recs] == [("refuse", "cancel", "i-a"),
+                                                                    ("hold", "cancel", "i-b"), ("hold", None, None)]
