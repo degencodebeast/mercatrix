@@ -1,7 +1,22 @@
-"""Fair price F and u. Code only. Owner of F history. Lane 2, ticket 9."""
+"""Fair price F and its uncertainty u (R60, R87, R96, R117). Code only. Owner of F, u, sigma_F and the F
+history (spec 7.1). Lane 2, ticket 9.
+
+F comes from SAME and ADJUSTABLE references only (a Rejected reference adds nothing). Each quote gets its
+own u_i; F is the inverse-variance mean of the quotes (weight 1 / u_i^2). No weight uses depth: Price model
+quotes carry `depth_usd` 0.0 (R117), and a CLOB depth says nothing about which reference is right.
+
+u_i = model_u (None adds nothing) + basis term (ADJUSTABLE listed reference) + the age term. The age term
+has ONE formula, `_widen`, reached by `u_at_age` (RiskGate.loss_view, R96) and by `fair_price`, so the two
+never drift. u of F = the combined u_i + the disagreement between the quotes + the one-source term (R87).
+
+sigma_F is the EWMA of F's own moves per sqrt(second), from the previous F, floored by a prior.
+Every constant below is our own choice [I: uncalibrated]; the README says so.
+"""
 
 from __future__ import annotations
 
+import math
+from collections import deque
 from collections.abc import Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -12,47 +27,154 @@ from mercatrix.domain import (
     MarketId,
     MatchClass,
     Prob,
+    RefKey,
     RefQuote,
 )
+from mercatrix.feeds.keys import record_ref
 
 if TYPE_CHECKING:
     from mercatrix.policy import Policy
 
-STUB = True
-STUB_U = Prob(0.05)  # stub uncertainty [I]
+SIGMA_F_FLOOR = 0.02 / 60.0  # 2c per sqrt(hour), in probability per sqrt(second) [I]
+SIGMA_F_HALF_LIFE_S = 3600.0  # EWMA half-life of F's moves [I]
+ADJUSTABLE_BASIS_U = Prob(0.01)  # a listed ADJUSTABLE reference: basis between the two events [I]
+ONE_SOURCE_U = Prob(0.02)  # F from one source only (R87 `src1`): no cross-check [I]
+U_WEIGHT_FLOOR = 0.005  # weight cap: a quote with u_i = 0 still has a finite weight [I]
+U_MAX = Prob(1.0)
+HISTORY_MAX = 20_000  # F values kept per market: about 55 h at a 10 s tick [I]
+
+_USABLE = (MatchClass.SAME, MatchClass.ADJUSTABLE)
+
+
+def _clip(x: float, lo: float = 0.0, hi: float = U_MAX) -> Prob:
+    return Prob(min(hi, max(lo, x)))
+
+
+def _widen(u: float, sigma_f: float, age_s: float) -> Prob:
+    """The age term (R117, R96): u grows with sqrt(age), at the rate sigma_F (floored)."""
+    return _clip(u + max(sigma_f, SIGMA_F_FLOOR) * math.sqrt(max(age_s, 0.0)))
+
+
+def u_at_age(f: FairPrice, age_s: float, p: Policy) -> Prob:
+    """u of F after `age_s` seconds (R117, R96). The Policy is part of the contract; no Policy field
+    sets the rate today."""
+    return _widen(f.u, f.sigma_f, age_s)
+
+
+def _usable_refs(market: MarketId, ids: Sequence[IdentityResult]) -> dict[RefKey, IdentityResult]:
+    return {r.ref: r for r in ids if r.market == market and r.match in _USABLE and r.ref is not None}
+
+
+def _basis_u(r: IdentityResult) -> float:
+    """A listed ADJUSTABLE reference adds its basis; a Price model carries its own error in model_u."""
+    if r.match == MatchClass.ADJUSTABLE and r.ref is not None and not r.ref.venue.startswith("price_model:"):
+        return ADJUSTABLE_BASIS_U
+    return 0.0
+
+
+def _sigma_f(prev: FairPrice | None, fair: float, now: datetime) -> float:
+    """EWMA of (dF)^2 / dt over elapsed time (zero moves count). No previous F: the floor."""
+    if prev is None:
+        return SIGMA_F_FLOOR
+    dt = (now - prev.at).total_seconds()
+    if dt <= 0:
+        return max(prev.sigma_f, SIGMA_F_FLOOR)
+    lam = 0.5 ** (dt / SIGMA_F_HALF_LIFE_S)
+    var = lam * prev.sigma_f**2 + (1.0 - lam) * (fair - prev.fair) ** 2 / dt
+    return max(math.sqrt(var), SIGMA_F_FLOOR)
 
 
 def fair_price(
     market: MarketId, ids: Sequence[IdentityResult], quotes: Sequence[RefQuote], prev: FairPrice | None, now: datetime
 ) -> FairPrice | None:
-    """Stub: F = the first quote whose key a SAME/ADJUSTABLE result names. None -> Refuse."""
-    usable = {r.ref for r in ids if r.market == market and r.match in (MatchClass.SAME, MatchClass.ADJUSTABLE)}
+    """F for one market from the quotes of its SAME/ADJUSTABLE references. None: no usable quote."""
+    usable = _usable_refs(market, ids)
+    used: list[tuple[RefQuote, float]] = []
+    seen: set[RefKey] = set()
+    prior_sigma = prev.sigma_f if prev is not None else SIGMA_F_FLOOR
     for q in quotes:
-        if q.key in usable:
-            return FairPrice(market=market, fair=q.yes_prob, u=STUB_U, sigma_f=0.0, sources=(q.key,), at=now)
-    return None
+        r = usable.get(q.key)
+        if r is None or q.key in seen:
+            continue
+        seen.add(q.key)
+        base = (q.model_u or 0.0) + _basis_u(r)
+        age_s = (now - q.read_at).total_seconds()
+        used.append((q, _widen(base, prior_sigma, age_s)))
+    if not used:
+        return None
+    weights = [1.0 / max(u_i, U_WEIGHT_FLOOR) ** 2 for _, u_i in used]
+    total = sum(weights)
+    fair = _clip(sum(w * q.yes_prob for w, (q, _) in zip(weights, used, strict=True)) / total, 0.0, 1.0)
+    combined = 1.0 / math.sqrt(total) if len(used) > 1 else used[0][1]
+    disagreement = max(abs(q.yes_prob - fair) for q, _ in used)
+    u = combined + disagreement + (ONE_SOURCE_U if len(used) == 1 else 0.0)
+    return FairPrice(
+        market=market,
+        fair=fair,
+        u=_clip(u),
+        sigma_f=_sigma_f(prev, fair, now),
+        sources=tuple(q.key for q, _ in used),
+        at=now,
+    )
 
 
-def u_at_age(f: FairPrice, age_s: float, p: Policy) -> Prob:
-    """u of F after `age_s` seconds (the age term, R117, R96). Ticket 9. Stub: full uncertainty (1.0), so a
-    caller never narrows a quote from it."""
-    return Prob(1.0)
+def record_extras(ids: Sequence[IdentityResult], fair: FairPrice | None) -> dict[str, object]:
+    """Record fields the Decision type does not hold (records.encode extras): `ref` (R118: only
+    feeds.keys.record_ref; used references first, then Rejected ones), `rh` (first 8 hex of the rule text
+    hashes) and `src1` (F from one source, R87). Keys with no value are left out."""
+    used = set(fair.sources) if fair is not None else set()
+    keys = [r.ref for r in ids if r.ref is not None and r.ref in used]
+    keys += [r.ref for r in ids if r.ref is not None and r.ref not in used]
+    refs = list(dict.fromkeys(record_ref(k) for k in keys))
+    hashes = [h for r in ids for h in (r.venue_hash, r.ref_hash) if h]
+    rh = list(dict.fromkeys(h[:8] for h in hashes))
+    out: dict[str, object] = {}
+    if refs:
+        out["ref"] = refs
+    if rh:
+        out["rh"] = rh
+    if fair is not None and len(fair.sources) == 1:
+        out["src1"] = True
+    return out
 
 
 class PriceBook:
-    """Owner of the latest FairPrice per market. Stub: keeps the latest only, no history."""
+    """Owner of F per market: the latest value and a bounded history (F at a past time, for Take proofs)."""
 
-    def __init__(self) -> None:
-        self._latest: dict[MarketId, FairPrice] = {}
+    def __init__(self, max_len: int = HISTORY_MAX) -> None:
+        self._hist: dict[MarketId, deque[FairPrice]] = {}
+        self._max_len = max_len
 
     def update(self, f: FairPrice) -> None:
-        self._latest[f.market] = f
+        """Append F. A wall-clock step back (NTP, VM resume) drops the entries after f.at, so `at()` never
+        answers from a time that, on the new clock, has not happened yet."""
+        h = self._hist.setdefault(f.market, deque(maxlen=self._max_len))
+        while h and h[-1].at >= f.at:
+            h.pop()
+        h.append(f)
 
     def latest(self, market: MarketId) -> FairPrice | None:
-        return self._latest.get(market)
+        h = self._hist.get(market)
+        return h[-1] if h else None
+
+    def since(self, market: MarketId) -> datetime | None:
+        """Time of the oldest F kept for this market (None: no history)."""
+        h = self._hist.get(market)
+        return h[0].at if h else None
 
     def at(self, market: MarketId, t: datetime) -> FairPrice | None:
-        return None
+        """The F in force at time t: the last one at or before t. None before the history starts."""
+        h = self._hist.get(market)
+        if not h or t < h[0].at:
+            return None
+        lo, hi = 0, len(h)
+        while lo < hi:  # first index with at > t
+            mid = (lo + hi) // 2
+            if h[mid].at <= t:
+                lo = mid + 1
+            else:
+                hi = mid
+        return h[lo - 1]
 
 
 def make_pricer(p: Policy) -> PriceBook:

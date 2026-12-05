@@ -1,0 +1,274 @@
+"""Pricer (ticket 9): F from SAME/ADJUSTABLE references only, u terms, no depth weighting, F history,
+record extras (R60, R87, R96, R117, R118)."""
+
+from __future__ import annotations
+
+import json
+import math
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from conftest import PAPER_POLICY
+from hypothesis import given
+from hypothesis import strategies as st
+
+from mercatrix import pricer
+from mercatrix.domain import (
+    Decision,
+    DecisionKind,
+    FairPrice,
+    IdentityResult,
+    MarketId,
+    MatchClass,
+    Prob,
+    RefKey,
+    RefQuote,
+    TextHash,
+    Usd,
+)
+from mercatrix.feeds.keys import dated_key, key_text, record_ref
+from mercatrix.policy import load_policy
+from mercatrix.pricer import (
+    ADJUSTABLE_BASIS_U,
+    ONE_SOURCE_U,
+    SIGMA_F_FLOOR,
+    PriceBook,
+    fair_price,
+    record_extras,
+    u_at_age,
+)
+from mercatrix.records import encode
+
+P, _ = load_policy(str(PAPER_POLICY))
+T0 = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
+M = MarketId("m-hbar")
+TARGET = datetime(2026, 12, 16, 18, 0, tzinfo=UTC)
+HBAR = dated_key(RefKey("price_model:HBAR", "HBAR-USD", "0.25"), TARGET)
+DERIBIT = dated_key(RefKey("deribit", "BTC-18DEC26-60000-C", "60000"), TARGET)
+POLY = RefKey("polymarket", "fed-decision-in-december", None)
+POLY2 = RefKey("polymarket", "fed-second-market", None)
+DIP = RefKey("polymarket", "will-bitcoin-dip-to-60k-in-december-2026", None)
+
+
+def ident(key: RefKey | None, match: MatchClass, market: MarketId = M, why: str = "r",
+          vh: str | None = None, rh: str | None = None) -> IdentityResult:
+    return IdentityResult(market, key, match, (why,), None, None,
+                          TextHash(vh) if vh else None, TextHash(rh) if rh else None)
+
+
+def quote(key: RefKey, prob: float, depth: float = 500.0, age_s: float = 0.0, model_u: float | None = None
+          ) -> RefQuote:
+    return RefQuote(key, Prob(prob), Usd(depth), T0 - timedelta(seconds=age_s), None, "local",
+                    model_u=Prob(model_u) if model_u is not None else None)
+
+
+# --- R117: the two u parts --------------------------------------------------------------------
+
+
+def test_model_u_has_no_age_term() -> None:
+    """Same quote at age 0 and 600 s: model_u unchanged, total u from the pricer larger (R117)."""
+    q0 = quote(HBAR, 0.40, depth=0.0, age_s=0.0, model_u=0.03)
+    q600 = quote(HBAR, 0.40, depth=0.0, age_s=600.0, model_u=0.03)
+    ids = [ident(HBAR, MatchClass.ADJUSTABLE)]
+    f0 = fair_price(M, ids, [q0], None, T0)
+    f600 = fair_price(M, ids, [q600], None, T0)
+    assert f0 is not None and f600 is not None
+    assert q0.model_u == q600.model_u == 0.03
+    assert f600.u > f0.u
+    assert f0.u == pytest.approx(0.03 + ONE_SOURCE_U)  # age 0: model_u + one-source, no age term
+    assert f600.u == pytest.approx(0.03 + SIGMA_F_FLOOR * math.sqrt(600.0) + ONE_SOURCE_U)
+
+
+def test_model_u_none_adds_nothing() -> None:
+    """A Deribit quote (model_u None) at age 0: u has no model term; SAME adds no basis either."""
+    ids = [ident(DERIBIT, MatchClass.SAME, market=M)]
+    f = fair_price(M, ids, [quote(DERIBIT, 0.37)], None, T0)
+    assert f is not None and f.u == pytest.approx(ONE_SOURCE_U)
+    adj = fair_price(M, [ident(DERIBIT, MatchClass.ADJUSTABLE)], [quote(DERIBIT, 0.37)], None, T0)
+    assert adj is not None and adj.u == pytest.approx(ONE_SOURCE_U + ADJUSTABLE_BASIS_U)
+
+
+def test_u_at_age_same_formula_as_pricer() -> None:
+    """R96/R117: RiskGate's u(age) and the pricer's quote widening are one formula (no drift)."""
+    f = FairPrice(M, Prob(0.4), Prob(0.03), 0.002, (HBAR,), T0)
+    for age in (0.0, 1.0, 600.0, 3 * 3600.0):
+        assert u_at_age(f, age, P) == pytest.approx(min(1.0, 0.03 + 0.002 * math.sqrt(age)))
+    assert u_at_age(f, 0.0, P) == f.u
+    assert u_at_age(f, 10_800.0, P) > u_at_age(f, 600.0, P)
+    assert u_at_age(FairPrice(M, Prob(0.4), Prob(0.9), 0.5, (HBAR,), T0), 1e6, P) == 1.0
+    # a sigma below the floor ages at the floor rate
+    low = FairPrice(M, Prob(0.4), Prob(0.03), 0.0, (HBAR,), T0)
+    assert u_at_age(low, 900.0, P) == pytest.approx(0.03 + SIGMA_F_FLOOR * 30.0)
+
+
+# --- R117: no depth weighting ------------------------------------------------------------------
+
+
+def test_price_model_depth_zero_gives_f() -> None:
+    """A Price model quote with depth_usd 0.0 still gives F (no depth weighting)."""
+    f = fair_price(M, [ident(HBAR, MatchClass.ADJUSTABLE)], [quote(HBAR, 0.62, depth=0.0, model_u=0.04)], None, T0)
+    assert f is not None and f.fair == pytest.approx(0.62) and f.sources == (HBAR,)
+
+
+def test_depth_never_weights_f() -> None:
+    ids = [ident(POLY, MatchClass.SAME), ident(POLY2, MatchClass.SAME)]
+    a = fair_price(M, ids, [quote(POLY, 0.40, depth=0.0), quote(POLY2, 0.44, depth=0.0)], None, T0)
+    b = fair_price(M, ids, [quote(POLY, 0.40, depth=1e6), quote(POLY2, 0.44, depth=1.0)], None, T0)
+    assert a is not None and b is not None
+    assert a.fair == b.fair == pytest.approx(0.42)
+    assert a.u == b.u
+
+
+def test_lower_u_quote_weighs_more() -> None:
+    ids = [ident(POLY, MatchClass.SAME), ident(HBAR, MatchClass.ADJUSTABLE)]
+    f = fair_price(M, ids, [quote(POLY, 0.40, model_u=0.01), quote(HBAR, 0.50, model_u=0.04)], None, T0)
+    assert f is not None and 0.40 < f.fair < 0.45
+    assert set(f.sources) == {POLY, HBAR}
+
+
+# --- R60, R87: only usable references; one source is wider -------------------------------------
+
+
+def test_rejected_reference_adds_nothing() -> None:
+    ids = [ident(DERIBIT, MatchClass.ADJUSTABLE), ident(DIP, MatchClass.DIFFERENT, why="clause")]
+    f = fair_price(M, ids, [quote(DERIBIT, 0.20), quote(DIP, 0.90)], None, T0)
+    assert f is not None and f.fair == pytest.approx(0.20) and f.sources == (DERIBIT,)
+
+
+def test_no_usable_quote_gives_none() -> None:
+    assert fair_price(M, [ident(DIP, MatchClass.DIFFERENT)], [quote(DIP, 0.9)], None, T0) is None
+    assert fair_price(M, [ident(DERIBIT, MatchClass.SAME)], [], None, T0) is None
+    # a result for another market never prices this one
+    other = [ident(DERIBIT, MatchClass.SAME, market=MarketId("m-other"))]
+    assert fair_price(M, other, [quote(DERIBIT, 0.3)], None, T0) is None
+    assert fair_price(M, [ident(None, MatchClass.DIFFERENT)], [quote(DERIBIT, 0.3)], None, T0) is None
+
+
+def test_fed_one_source_wider_u() -> None:
+    """R87: Fed has one source (Polymarket CLOB, model_u = half spread): u is wider, and the record says src1."""
+    half_spread = 0.02
+    one = fair_price(M, [ident(POLY, MatchClass.SAME)], [quote(POLY, 0.50, model_u=half_spread)], None, T0)
+    two = fair_price(M, [ident(POLY, MatchClass.SAME), ident(POLY2, MatchClass.SAME)],
+                     [quote(POLY, 0.50, model_u=half_spread), quote(POLY2, 0.50, model_u=half_spread)], None, T0)
+    assert one is not None and two is not None
+    assert one.u >= half_spread + ONE_SOURCE_U  # still >= half the CLOB spread (R87)
+    assert one.u > two.u
+    assert record_extras([ident(POLY, MatchClass.SAME)], one).get("src1") is True
+    assert "src1" not in record_extras([], two)
+
+
+def test_disagreement_widens_u() -> None:
+    ids = [ident(POLY, MatchClass.SAME), ident(POLY2, MatchClass.SAME)]
+    near = fair_price(M, ids, [quote(POLY, 0.50), quote(POLY2, 0.51)], None, T0)
+    far = fair_price(M, ids, [quote(POLY, 0.40), quote(POLY2, 0.60)], None, T0)
+    assert near is not None and far is not None
+    assert far.u >= 0.10 and far.u > near.u
+
+
+def test_sigma_f_tracks_moves() -> None:
+    ids = [ident(DERIBIT, MatchClass.SAME)]
+    f1 = fair_price(M, ids, [quote(DERIBIT, 0.40)], None, T0)
+    assert f1 is not None and f1.sigma_f == SIGMA_F_FLOOR
+    still = fair_price(M, ids, [quote(DERIBIT, 0.40)], f1, T0 + timedelta(seconds=10))
+    jump = fair_price(M, ids, [quote(DERIBIT, 0.60)], f1, T0 + timedelta(seconds=10))
+    assert still is not None and jump is not None
+    assert still.sigma_f == SIGMA_F_FLOOR
+    assert jump.sigma_f > 5 * SIGMA_F_FLOOR
+
+
+money_prob = st.floats(min_value=0.0, max_value=1.0, allow_nan=False)
+
+
+@given(
+    st.lists(st.tuples(money_prob, st.floats(0.0, 1e6), st.floats(0.0, 7200.0),
+                       st.one_of(st.none(), st.floats(0.0, 0.5))), min_size=1, max_size=4),
+)
+def test_fair_price_bounds_property(rows: list[tuple[float, float, float, float | None]]) -> None:
+    """Money property: F lies between the lowest and highest usable quote; u is in [0, 1] and at least the
+    spread of the quotes around F; depth never changes F."""
+    keys = [RefKey("polymarket", f"m{i}", None) for i in range(len(rows))]
+    ids = [ident(k, MatchClass.SAME) for k in keys]
+    qs = [quote(k, prob, depth, age, mu) for k, (prob, depth, age, mu) in zip(keys, rows, strict=True)]
+    f = fair_price(M, ids, qs, None, T0)
+    assert f is not None
+    probs = [r[0] for r in rows]
+    assert min(probs) - 1e-12 <= f.fair <= max(probs) + 1e-12
+    assert 0.0 <= f.u <= 1.0
+    assert f.u >= min(1.0, max(abs(p - f.fair) for p in probs)) - 1e-12
+    flat = fair_price(M, ids, [quote(k, prob, 0.0, age, mu) for k, (prob, _, age, mu) in zip(keys, rows, strict=True)],
+                      None, T0)
+    assert flat is not None and flat.fair == f.fair and flat.u == f.u
+
+
+# --- PriceBook: owner of the F history ----------------------------------------------------------
+
+
+def _f(t: datetime, fair: float) -> FairPrice:
+    return FairPrice(M, Prob(fair), Prob(0.02), 0.001, (DERIBIT,), t)
+
+
+def test_price_book_history() -> None:
+    b = PriceBook()
+    assert b.latest(M) is None and b.since(M) is None and b.at(M, T0) is None
+    for i, fair in enumerate((0.30, 0.35, 0.41)):
+        b.update(_f(T0 + timedelta(seconds=10 * i), fair))
+    assert b.latest(M) is not None and b.latest(M).fair == 0.41  # type: ignore[union-attr]
+    assert b.since(M) == T0
+    assert b.at(M, T0 - timedelta(seconds=1)) is None  # before the history: unknown, never invented
+    assert b.at(M, T0).fair == 0.30  # type: ignore[union-attr]
+    assert b.at(M, T0 + timedelta(seconds=9)).fair == 0.30  # type: ignore[union-attr]
+    assert b.at(M, T0 + timedelta(seconds=10)).fair == 0.35  # type: ignore[union-attr]
+    assert b.at(M, T0 + timedelta(hours=5)).fair == 0.41  # type: ignore[union-attr]
+    assert b.at(MarketId("other"), T0) is None
+
+
+def test_price_book_clock_step_back() -> None:
+    """A wall-clock step back drops the F values after the new time; no crash."""
+    b = PriceBook()
+    b.update(_f(T0, 0.30))
+    b.update(_f(T0 + timedelta(seconds=20), 0.50))
+    b.update(_f(T0 + timedelta(seconds=10), 0.40))
+    assert b.latest(M).fair == 0.40  # type: ignore[union-attr]
+    assert b.at(M, T0 + timedelta(seconds=30)).fair == 0.40  # type: ignore[union-attr]
+    b.update(_f(T0 + timedelta(seconds=10), 0.45))  # same time: replaced
+    assert [b.at(M, T0).fair, b.latest(M).fair] == [0.30, 0.45]  # type: ignore[union-attr]
+
+
+def test_price_book_bounded() -> None:
+    b = PriceBook(max_len=3)
+    for i in range(5):
+        b.update(_f(T0 + timedelta(seconds=i), 0.1 * (i + 1)))
+    assert b.since(M) == T0 + timedelta(seconds=2)
+    assert b.at(M, T0) is None
+
+
+def test_make_pricer_and_no_stub() -> None:
+    assert isinstance(pricer.make_pricer(P), PriceBook)
+    assert not hasattr(pricer, "STUB")
+
+
+# --- R118: record refs only through feeds.keys.record_ref ---------------------------------------
+
+
+def test_record_extras_refs() -> None:
+    ids = [ident(DIP, MatchClass.DIFFERENT, why="clause", vh="a" * 64, rh="b" * 64),
+           ident(DERIBIT, MatchClass.ADJUSTABLE, vh="a" * 64, rh="c" * 64)]
+    f = FairPrice(M, Prob(0.2), Prob(0.03), 0.001, (DERIBIT,), T0)
+    ex = record_extras(ids, f)
+    assert ex["ref"] == [record_ref(DERIBIT), record_ref(DIP)]  # used first, then the Rejected one
+    assert ex["rh"] == ["a" * 8, "b" * 8, "c" * 8]
+    assert ex["src1"] is True
+    assert all(key_text(k) not in json.dumps(ex) for k in (DIP, DERIBIT))  # never the full dated key
+    assert record_extras([ident(None, MatchClass.DIFFERENT)], None) == {}
+
+
+def test_record_extras_fit_record() -> None:
+    """R6: a Quote record with the extras of several long dated refs stays under 1024 B."""
+    keys = [dated_key(RefKey("deribit", f"BTC-18DEC26-{60000 + i}-C", str(60000 + i)), TARGET) for i in range(3)]
+    keys += [dated_key(RefKey("price_model:SAUCE", "SAUCE-USD", "0.0123456789"), TARGET), DIP]
+    ids = [ident(k, MatchClass.ADJUSTABLE, vh="d" * 64, rh=f"{i}" * 64) for i, k in enumerate(keys)]
+    f = FairPrice(M, Prob(0.2), Prob(0.03), 0.001, tuple(keys[:1]), T0)
+    d = Decision(M, DecisionKind.QUOTE, "quote", "x" * 200, "y" * 300, MatchClass.ADJUSTABLE, Prob(0.2),
+                 Prob(0.03), Prob(0.04), None, None)
+    raw = encode(d, "f" * 64, "uaid:paper:x", {"t": T0, "ri": "01a21f39", **record_extras(ids, f)})
+    assert len(raw) < 1024
