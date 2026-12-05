@@ -156,44 +156,73 @@ def test_every_module_has_stub_flag_or_is_contract() -> None:
         assert getattr(mod, "STUB", None) is True, name
 
 
-def _imports_orders(source: str) -> bool:
-    """True if the source imports the Prism order client in any form (module, package-relative or from-list)."""
+def _order_paths(source: str) -> set[str]:
+    """Every way a module can reach the Prism order client (R7, R8): a static import of prism_orders in any form,
+    a dynamic import (importlib.import_module or __import__) of prism_orders or of a name we cannot read, a star
+    import from the venue package, and the make_venue factory (imported by name or called as an attribute)."""
+    found: set[str] = set()
     for node in ast.walk(ast.parse(source)):
-        names: list[str] = []
         if isinstance(node, ast.ImportFrom):
             mod = node.module or ""
-            names = [mod] + [f"{mod}.{a.name}" for a in node.names]
-        elif isinstance(node, ast.Import):
             names = [a.name for a in node.names]
-        if any(n == "prism_orders" or n.endswith(".prism_orders") or ".prism_orders." in n for n in names):
-            return True
-    return False
+            full = [mod] + [f"{mod}.{n}" for n in names]
+            if any(n == "prism_orders" or n.endswith(".prism_orders") or ".prism_orders." in n for n in full):
+                found.add("import")
+            if "*" in names and (mod.startswith("mercatrix.venue") or mod in ("venue", "") or node.level):
+                found.add("star")
+            if "make_venue" in names:
+                found.add("make_venue")
+        elif isinstance(node, ast.Import):
+            if any(a.name.endswith(".prism_orders") or ".prism_orders." in a.name for a in node.names):
+                found.add("import")
+        elif isinstance(node, ast.Call):
+            f = node.func
+            fname = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+            if fname in ("import_module", "__import__"):
+                arg = node.args[0] if node.args else None
+                if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)) or "prism_orders" in arg.value:
+                    found.add("dynamic")
+        elif isinstance(node, ast.Attribute) and node.attr == "make_venue":
+            found.add("make_venue")
+    return found
 
 
 ORDER_IMPORTERS = {"executor.py", "ops.py", "kit.py", "venue/__init__.py", "venue/prism_orders.py"}
+COMPOSITION_ROOT = "agent.py"  # R90: build() is the one composition root; it calls make_venue and nothing else
 
 
 def test_only_executor_imports_orders() -> None:
-    """R7: only executor, ops, kit and the venue package (make_venue) import prism_orders."""
+    """R7: only executor, ops, kit and the venue package reach the order client; the composition root may call
+    make_venue (to hand the client to make_executor) and nothing else."""
     src = REPO_ROOT / "src" / "mercatrix"
-    found = {p.relative_to(src).as_posix() for p in src.rglob("*.py") if _imports_orders(p.read_text())}
-    assert found <= ORDER_IMPORTERS, sorted(found - ORDER_IMPORTERS)
-    assert {"executor.py", "ops.py", "venue/__init__.py"} <= found  # the scan sees the real importers
+    found = {p.relative_to(src).as_posix(): _order_paths(p.read_text()) for p in src.rglob("*.py")}
+    bad = {f: forms for f, forms in found.items() if forms and f not in ORDER_IMPORTERS
+           and not (f == COMPOSITION_ROOT and forms == {"make_venue"})}
+    assert bad == {}
+    assert {"executor.py", "ops.py", "venue/__init__.py"} <= {f for f, forms in found.items() if "import" in forms}
 
 
-@pytest.mark.parametrize("source", [
-    "from mercatrix.venue import prism_orders",
-    "from mercatrix.venue.prism_orders import PrismOrdersClient",
-    "import mercatrix.venue.prism_orders",
-    "from .prism_orders import PrismOrders",
-    "from . import prism_orders",
+@pytest.mark.parametrize(("source", "form"), [
+    ("from mercatrix.venue import prism_orders", "import"),
+    ("from mercatrix.venue.prism_orders import PrismOrdersClient", "import"),
+    ("import mercatrix.venue.prism_orders", "import"),
+    ("from .prism_orders import PrismOrders", "import"),
+    ("from . import prism_orders", "import"),
+    ("import importlib\nimportlib.import_module('mercatrix.venue.prism_orders')", "dynamic"),
+    ("from importlib import import_module\nimport_module('mercatrix.venue.' + name)", "dynamic"),
+    ("__import__('mercatrix.venue.prism_orders')", "dynamic"),
+    ("from mercatrix.venue.prism_orders import *", "star"),
+    ("from mercatrix.venue import *", "star"),
+    ("from mercatrix.venue import make_venue", "make_venue"),
+    ("from mercatrix import venue\nvenue.make_venue(p, rt, s)", "make_venue"),
 ])
-def test_order_import_scan_catches_every_form(source: str) -> None:
-    assert _imports_orders(source)
+def test_order_import_scan_catches_every_form(source: str, form: str) -> None:
+    assert form in _order_paths(source)
 
 
 def test_order_import_scan_ignores_other_modules() -> None:
-    assert not _imports_orders("from mercatrix.venue import prism_read\nimport mercatrix.venue.prism_wire")
+    assert _order_paths("from mercatrix.venue import prism_read\nimport mercatrix.venue.prism_wire\n"
+                        "import importlib\nimportlib.import_module('mercatrix.feeds.hub')") == set()
 
 
 @pytest.mark.parametrize("name", ["mercatrix.store", "mercatrix.secrets", "mercatrix.runtime"])
