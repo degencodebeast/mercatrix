@@ -179,3 +179,12 @@ def test_signer_signs_only_exact_allowed_shapes(kind: str, target: str, body_tar
 
 
 SIGNER_KEY = PrivateKey.generate("ed25519").to_string_der()  # throwaway, module scope for the property test
+
+
+@pytest.mark.parametrize("key_type", ["ED25519", "ECDSA_SECP256K1"])
+def test_signer_key_forms(key_type: str) -> None:
+    """A DER key parses whatever the account key type; a raw 32-byte hex key uses the mirror node's key type."""
+    k = PrivateKey.generate("ed25519" if key_type == "ED25519" else "ecdsa")
+    for text in (k.to_string_der(), k.to_string_raw()):
+        s = AllowlistSigner(Secrets(role="agent", hedera_operator_key=text), ALLOW, CAP, key_type=key_type)  # type: ignore[arg-type]
+        assert s.public_key().to_bytes_raw() == k.public_key().to_bytes_raw()

@@ -72,11 +72,14 @@ class AllowlistSigner:
                 raise SignRefused("no operator key loaded (HEDERA_OPERATOR_KEY)")
             if self.key_type is None and self.key_type_source is not None:
                 self.key_type = self.key_type_source()  # a raw 32-byte hex key is ED25519 or ECDSA: ask the chain
+            raw = text.removeprefix("0x")
             try:
-                if self.key_type == "ECDSA_SECP256K1":
-                    self._key = PrivateKey.from_string_ecdsa(text.removeprefix("0x"))
+                if len(raw) > 64:  # DER carries its own key type
+                    self._key = PrivateKey.from_string_der(raw)
+                elif self.key_type == "ECDSA_SECP256K1":
+                    self._key = PrivateKey.from_string_ecdsa(raw)
                 elif self.key_type == "ED25519":
-                    self._key = PrivateKey.from_string_ed25519(text.removeprefix("0x"))
+                    self._key = PrivateKey.from_string_ed25519(raw)
                 else:
                     self._key = PrivateKey.from_string(text)
             except Exception:  # noqa: BLE001 - any parse error; the message must not carry key text

@@ -14,13 +14,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import httpx
 
     from mercatrix.policy import Policy
     from mercatrix.runtime import RuntimeConfig
     from mercatrix.secrets import Secrets
     from mercatrix.venue.book import BookTracker
-    from mercatrix.venue.chain import Chain
+    from mercatrix.venue.chain import Chain, HederaClient
     from mercatrix.venue.prism_orders import PrismOrders
     from mercatrix.venue.prism_read import PrismRead
     from mercatrix.venue.signer import AllowlistSigner, TxKind
@@ -32,6 +34,7 @@ def make_venue(
     secrets: Secrets,
     transport: httpx.BaseTransport | None = None,
     mirror_transport: httpx.BaseTransport | None = None,
+    hedera_client_factory: Callable[[], HederaClient] | None = None,
 ) -> tuple[PrismRead, PrismOrders, Chain, AllowlistSigner, BookTracker]:
     import httpx
 
@@ -65,7 +68,8 @@ def make_venue(
     else:
         wire = PendingOrderWire()
         hiero = HieroChain(rt.hedera_network, account, rt.mirror_base_url, p.usdc_token_id, p.prism_contract_id,
-                           p.capital_cap_usd, signer, p.net_timeout_s, transport=mirror_transport)
+                           p.capital_cap_usd, signer, p.net_timeout_s, transport=mirror_transport,
+                           client_factory=hedera_client_factory)  # None: the SDK Client for rt.hedera_network
         signer.key_type_source = hiero.key_type
         chain = hiero
     http = httpx.Client(base_url=PRISM_BASE_URL, timeout=p.net_timeout_s, transport=transport)

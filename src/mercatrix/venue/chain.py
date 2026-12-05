@@ -140,6 +140,29 @@ def usdc_base_units(amount: Usd) -> int:
 # --- the real adapter -----------------------------------------------------------------------
 
 
+class HederaClient(Protocol):
+    """The SDK seam (controller Q-03-4). `network.nodes` lets a transaction freeze; `submit` sends a frozen,
+    signed transaction and returns its receipt. Tests inject a fake that records the bodies offline."""
+
+    network: Any
+
+    def submit(self, tx: Any) -> Any: ...
+
+
+class SdkHederaClient:
+    """Production: hiero-sdk-python's Client for the RuntimeConfig network. Built at the first write only (the
+    SDK fetches the address book when it is built). It holds no key: every signature comes from the signer."""
+
+    def __init__(self, network: Literal["mainnet", "testnet"]) -> None:
+        from hiero_sdk_python import Client  # type: ignore[import-untyped]
+
+        self._client = Client.for_mainnet() if network == "mainnet" else Client.for_testnet()
+        self.network = self._client.network
+
+    def submit(self, tx: Any) -> Any:
+        return tx.execute(self._client)
+
+
 class MirrorError(RuntimeError):
     """A mirror node read failed (status or shape). Holds the path and status only."""
 
@@ -160,7 +183,7 @@ class HieroChain:
         signer: AllowlistSigner,
         timeout_s: float,
         transport: httpx.BaseTransport | None = None,
-        client_factory: Callable[[], Any] | None = None,
+        client_factory: Callable[[], HederaClient] | None = None,
     ) -> None:
         self.network = network
         self.account_id = account_id
@@ -171,7 +194,8 @@ class HieroChain:
         self.timeout_s = timeout_s
         self._http = httpx.Client(base_url=mirror_base_url.rstrip("/"), timeout=timeout_s, transport=transport)
         self._client_factory = client_factory
-        self._client: Any = None
+        self._client: HederaClient | None = None
+        self._last_receipt: Any = None
 
     # --- mirror reads (R111) ------------------------------------------------------------------
 
@@ -234,50 +258,38 @@ class HieroChain:
 
     # --- writes (sign only through the signer) ------------------------------------------------
 
-    def _sdk_client(self) -> Any:
+    def _hedera(self) -> HederaClient:
         if self._client is None:
-            from hiero_sdk_python import AccountId, Client  # type: ignore[import-untyped]
-
-            client = self._client_factory() if self._client_factory else (
-                Client.for_mainnet() if self.network == "mainnet" else Client.for_testnet()
-            )
-            client.set_operator_with(AccountId.from_string(self.account_id), self.signer.public_key(),
-                                     self._operator_sign)
-            self._client = client
+            self._client = self._client_factory() if self._client_factory else SdkHederaClient(self.network)
         return self._client
 
-    _pending: tuple[str, str, Usd | None] | None = None
+    def _run(self, tx: Any, kind: str, target: str, amount: Usd | None) -> TxResult:
+        """Payer = our account; freeze; sign through the signer (it checks the body bytes, R9); submit through
+        the client seam; check the receipt. A refused signature is FAILED and nothing is submitted. An exception
+        from submit is an UNKNOWN result: check the mirror node before any retry (never retry blind)."""
+        from hiero_sdk_python import AccountId, ResponseCode, TransactionId  # type: ignore[import-untyped]
 
-    def _operator_sign(self, body: bytes) -> bytes:
         from mercatrix.venue.signer import SignRefused, SignRequest
 
-        if self._pending is None:
-            raise SignRefused("no write in progress")
-        kind, target, amount = self._pending
-        return self.signer.sign(SignRequest(kind=kind, target=target, body=body, amount_usd=amount))  # type: ignore[arg-type]
+        client = self._hedera()
+        tx.set_transaction_id(TransactionId.generate(AccountId.from_string(self.account_id)))
+        tx.freeze_with(client)
+        tx_id = TxId(str(tx.transaction_id))
 
-    def _run(self, tx: Any, kind: str, target: str, amount: Usd | None) -> TxResult:
-        """Freeze, sign through the signer, execute, check the receipt. An exception after the send is an
-        UNKNOWN result: check the mirror node before any retry (never retry blind)."""
-        from hiero_sdk_python import ResponseCode  # type: ignore[import-untyped]
+        def sign(body: bytes) -> bytes:
+            return self.signer.sign(SignRequest(kind=kind, target=target, body=body, amount_usd=amount))  # type: ignore[arg-type]
 
-        from mercatrix.venue.signer import SignRefused
-
-        client = self._sdk_client()
-        self._pending = (kind, target, amount)
         try:
-            tx.freeze_with(client)
-            tx_id = TxId(str(tx.transaction_id))
-            try:
-                receipt = tx.execute(client)
-            except SignRefused:
-                return TxResult(tx=tx_id, status="FAILED")
-            except Exception:  # noqa: BLE001 - after the send any error is an unknown result
-                return TxResult(tx=tx_id, status="UNKNOWN")
-            ok = receipt.status == ResponseCode.SUCCESS
-            return TxResult(tx=tx_id, status="SUCCESS" if ok else "FAILED")
-        finally:
-            self._pending = None
+            tx.sign_with(self.signer.public_key(), sign)
+        except SignRefused:
+            return TxResult(tx=tx_id, status="FAILED")
+        try:
+            receipt = client.submit(tx)
+        except Exception:  # noqa: BLE001 - after the send any error is an unknown result
+            return TxResult(tx=tx_id, status="UNKNOWN")
+        self._last_receipt = receipt
+        ok = receipt.status == ResponseCode.SUCCESS
+        return TxResult(tx=tx_id, status="SUCCESS" if ok else "FAILED")
 
     def approve_usdc(self, amount: Usd) -> TxResult:
         """B4: USDC allowance to the Prism contract, amount == the capital cap (the signer checks it again)."""
@@ -304,8 +316,11 @@ class HieroChain:
         return _FAILED  # below the cut line: Take settlement is not built
 
     def hcs_submit(self, topic: str, message: bytes, timeout_s: float) -> tuple[TxResult, int | None]:
-        from hiero_sdk_python import TopicId, TopicMessageSubmitTransaction  # type: ignore[import-untyped]
+        from hiero_sdk_python import Hbar, TopicId, TopicMessageSubmitTransaction  # type: ignore[import-untyped]
 
         tx = TopicMessageSubmitTransaction().set_topic_id(TopicId.from_string(topic)).set_message(message)
+        tx.transaction_fee = Hbar(2)  # spec 7.3: set per transaction (the SDK default, made explicit)
+        self._last_receipt = None
         r = self._run(tx, "topic_message_submit", topic, None)
-        return r, None  # the sequence number is read back from the mirror node (ticket 5)
+        seq = getattr(self._last_receipt, "topic_sequence_number", None) if r.status == "SUCCESS" else None
+        return r, seq if isinstance(seq, int) and seq > 0 else None

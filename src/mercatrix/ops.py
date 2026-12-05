@@ -15,7 +15,7 @@ import argparse
 import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from mercatrix.domain import (
     MICROS_PER_UNIT,
@@ -50,7 +50,7 @@ class OpsRefused(Exception):
 
 def ops_approve(
     rt: RuntimeConfig, p: Policy, secrets: Secrets, usd: Usd, yes: bool, chain: Chain | None = None,
-    out: Callable[[str], None] = print,
+    out: Callable[[str], None] = print, **venue_kw: Any,
 ) -> TxResult:
     """B4: one USDC approve to the Prism contract. Refused without --yes, above the cap, or at zero."""
     if not yes:
@@ -62,7 +62,7 @@ def ops_approve(
     if chain is None:
         from mercatrix.venue import make_venue
 
-        _, _, chain, _, _ = make_venue(p, rt, secrets)
+        _, _, chain, _, _ = make_venue(p, rt, secrets, **venue_kw)  # tests: mirror_transport, hedera_client_factory
     r = chain.approve_usdc(usd)
     out(f"approve {r.status} tx {r.tx or '-'}")
     if r.tx:
