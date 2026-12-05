@@ -195,6 +195,9 @@ def encode(r: RecordFields, policy_hash_hex: str, uaid: str, extras: dict[str, o
     if clash:
         raise ValueError(f"extras may not set core record fields: {clash}")
     merged: dict[str, object] = {**core, **extras}
+    rv = merged.get("rv")
+    if isinstance(rv, dict) and isinstance(rv.get("c"), str):
+        merged["rv"] = {**rv, "c": cut_bytes(rv["c"], CODE_MAX_BYTES)}
     t = merged.get("t", default_t)
     if t is None:
         t = datetime.now(UTC)
