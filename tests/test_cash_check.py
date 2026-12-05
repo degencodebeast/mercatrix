@@ -209,16 +209,19 @@ def _boom() -> Usd:
 def test_blind_reads_after_a_rearm_turn_reduce_only_on_again(ag: Any) -> None:
     """F3: three failed reads turn reduce-only on; a rearm clears it; further failed reads turn it on again."""
     due = _tick_to_check(ag)
+    real = ag.chain.usdc_balance
     ag.chain.usdc_balance = _boom
     for i in range(3):
         ag.tick(due + timedelta(seconds=EVERY * i))
     assert ag.risk.reduce_only(MKT, ag.ledger.view())
-    ag.risk.halt("operator_stop", "x", now=due + timedelta(seconds=EVERY * 3))
-    ag.store.append(StoreEvent("rearm_request", due + timedelta(seconds=EVERY * 3 + 1), {"request_id": "r", "ack": "ok"}))
-    ag.tick(due + timedelta(seconds=EVERY * 3 + 2))
+    ag.chain.usdc_balance = real  # the rearm's preflight needs a readable balance
+    ag.risk.halt("operator_stop", "x", now=due + timedelta(seconds=EVERY * 2 + 10))
+    ag.store.append(StoreEvent("rearm_request", due + timedelta(seconds=EVERY * 2 + 11), {"request_id": "r", "ack": "ok"}))
+    ag.tick(due + timedelta(seconds=EVERY * 2 + 12))  # no check is due in this tick
     assert ag.risk.state() == (TradingState.ACTIVE, "rearm")
     assert not ag.risk.reduce_only(MKT, ag.ledger.view())  # F7: a rearm clears the cash reduce-only
-    ag.tick(due + timedelta(seconds=EVERY * 4 + 5))  # the next failed read: still blind, so reduce-only again
+    ag.chain.usdc_balance = _boom
+    ag.tick(due + timedelta(seconds=EVERY * 3))  # the next failed read: still blind, so reduce-only again
     assert ag.risk.reduce_only(MKT, ag.ledger.view())
 
 

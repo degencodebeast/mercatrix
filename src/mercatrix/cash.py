@@ -6,6 +6,7 @@ the agent only buys). The fold reads the Store only, so a restart or a crash can
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -19,6 +20,9 @@ if TYPE_CHECKING:
     from mercatrix.risk import RiskGate
     from mercatrix.store import Store
     from mercatrix.venue.chain import Chain
+
+
+log = logging.getLogger("mercatrix.warning")
 
 
 def _micros(x: object) -> int | None:
@@ -81,6 +85,12 @@ RUN_HOURS = 72.0  # R46: the run length the fee warning plans for [I: the hackat
 FEE_EVERY = 100  # R46: messages between fee reads
 
 
+def warn(store: Store, now: datetime, code: str, detail: str) -> None:
+    """A note for the Operator: one `warning` Store event and one WARNING log line (the Operator reads the logs)."""
+    store.append(StoreEvent("warning", now, {"code": code, "detail": detail}))
+    log.warning("%s: %s", code, detail)
+
+
 class CashCheck:
     """R131: every `cash_check_every_s` read the mirror-node USDC balance and compare it with the ledger's range.
 
@@ -94,6 +104,7 @@ class CashCheck:
         self._recheck = False
         self._mismatches = 0
         self._failed = 0
+        self._blind_warned = False
 
     def step(self, now: datetime, portfolio_read: Callable[[], object]) -> list[StateChange]:
         if self._last is None:
@@ -107,6 +118,7 @@ class CashCheck:
         except Exception as e:  # noqa: BLE001 - a read failure never HALTs (R131)
             return self._read_failed(now, type(e).__name__)
         self._failed = 0
+        self._blind_warned = False
         rng = cash_range(self.store, now, self.p.cash_check_every_s * 2)
         if rng is None:
             return []
@@ -135,10 +147,11 @@ class CashCheck:
     def _read_failed(self, now: datetime, why: str) -> list[StateChange]:
         self._failed += 1
         self.store.append(StoreEvent("cash_check", now, {"result": "read_failed", "why": why, "n": self._failed}))
-        if self._failed == BLIND_READS:
+        if self._failed >= BLIND_READS:  # `>=`: after a rearm the next failed read turns reduce-only on again
             self.risk.set_cash_reduce(True)
-            self.store.append(StoreEvent("warning", now, {
-                "code": "cash_blind", "detail": f"{BLIND_READS} cash reads failed in a row: reduce-only"}))
+            if not self._blind_warned:
+                self._blind_warned = True
+                warn(self.store, now, "cash_blind", f"{BLIND_READS} cash reads failed in a row: reduce-only")
         return []
 
 
@@ -151,6 +164,7 @@ class FeeWatch:
         self._start: datetime | None = None
         self._first: int | None = None
         self._next = FEE_EVERY
+        self._unknown_warned = False
 
     def step(self, now: datetime) -> None:
         n = self.count()
@@ -166,13 +180,16 @@ class FeeWatch:
         try:
             fee = self.chain.fee_per_message_hbar(self.topic, FEE_EVERY)
             hbar = self.chain.hbar_balance()
-        except Exception:  # noqa: BLE001 - a failed read is a missed check, not a stop
+        except Exception as e:  # noqa: BLE001 - a failed read is a missed check, not a stop
+            if not self._unknown_warned:
+                self._unknown_warned = True
+                warn(self.store, now, "hcs_fee_unknown", f"the HCS fee read failed ({type(e).__name__}): "
+                                                          "the HBAR left cannot be checked against the run")
             return
+        self._unknown_warned = False
         elapsed_h = max((now - self._start).total_seconds() / 3600.0, 1e-9)
         left_h = max(RUN_HOURS - elapsed_h, 0.0)
         need = fee * (sent / elapsed_h) * left_h
         if need > hbar:
-            self.store.append(StoreEvent("warning", now, {
-                "code": "hcs_fee",
-                "detail": f"fee {fee:g} HBAR per message; about {need:.1f} HBAR needed for the rest of the run, "
-                          f"{hbar:.1f} HBAR left"}))
+            warn(self.store, now, "hcs_fee", f"fee {fee:g} HBAR per message; about {need:.1f} HBAR needed for the "
+                                             f"rest of the run, {hbar:.1f} HBAR left")
