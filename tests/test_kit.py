@@ -101,10 +101,11 @@ def test_init_template_read_only(tmp_path: Path, kit_env: Path) -> None:
     assert kit.main(["init", "--dir", str(d)]) == 0  # second run: nothing overwritten
     assert target.read_bytes() == PAPER_POLICY.read_bytes()
     target.chmod(0o644)
-    target.write_text("# edited by the operator\n")
+    edited = PAPER_POLICY.read_text() + "# edited by the operator\n"
+    target.write_text(edited)
     target.chmod(0o444)
     assert kit.main(["init", "--dir", str(d)]) == 0
-    assert target.read_text() == "# edited by the operator\n"
+    assert target.read_text() == edited
 
 
 def test_init_refuses_a_key_that_does_not_parse(tmp_path: Path, kit_env: Path, monkeypatch: pytest.MonkeyPatch,

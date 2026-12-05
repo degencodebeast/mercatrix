@@ -148,7 +148,7 @@ def test_every_module_has_stub_flag_or_is_contract() -> None:
             "mercatrix.ledger", "mercatrix.venue.prism_wire", "mercatrix.venue.signer", "mercatrix.venue.chain",
             "mercatrix.venue.accounts", "mercatrix.venue.endpoints", "mercatrix.venue.prism_orders",
             "mercatrix.venue.prism_read", "mercatrix.venue.fake", "mercatrix.venue.book", "mercatrix.venue",
-            "mercatrix.executor", "mercatrix.ops",
+            "mercatrix.executor", "mercatrix.ops", "mercatrix.kit",
             "mercatrix.pricer", "mercatrix.strategy", "mercatrix.web", "mercatrix.trypanel", "mercatrix.llm",
             "mercatrix.review"}
     names = [m.name for m in pkgutil.walk_packages(mercatrix.__path__, "mercatrix.")] + ["mercatrix"]
