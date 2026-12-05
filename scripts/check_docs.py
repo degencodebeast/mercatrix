@@ -24,11 +24,11 @@ PROOF = ROOT / "docs" / "PRIZE_PROOF.md"
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 URL = re.compile(r"https?://\S+")
 TIMESTAMP = re.compile(r"\b\d:\d\d\b")
-COMMENT = re.compile(r"<!--.*?-->", re.S)
+COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
 def refuse_sentence(text: str) -> str | None:
-    m = re.search(r"^Refuse proof: .*$", text, re.M)
+    m = re.search(r"^Refuse proof: .*$", text, re.MULTILINE)
     return None if m is None else COMMENT.sub("", m.group(0)).strip()
 
 
@@ -62,7 +62,7 @@ def main() -> int:
     readme, proof = README.read_text(), PROOF.read_text()
     for section, name, cells in proof_rows(proof):
         visible = COMMENT.sub("", " | ".join(cells[1:]))
-        if re.search(r"\bpending\b", visible, re.I):
+        if re.search(r"\bpending\b", visible, re.IGNORECASE):
             problems.append(f"PRIZE_PROOF [{section}] {name}: still pending")
         elif not (LINK.search(visible) or URL.search(visible) or TIMESTAMP.search(visible)):
             problems.append(f"PRIZE_PROOF [{section}] {name}: no proof link or video timestamp")
