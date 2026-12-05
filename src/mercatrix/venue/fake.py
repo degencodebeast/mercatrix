@@ -102,7 +102,7 @@ class FakePrism:
     cancels: list[str] = field(default_factory=list)
     crossed: list[str] = field(default_factory=list)  # places that would match a resting order (must stay [])
     never_remove: set[str] = field(default_factory=set)  # orders a cancel never removes
-    fail_next: dict[str, list[int]] = field(default_factory=dict)  # path -> HTTP statuses to answer first
+    fail_next: dict[str, list[int]] = field(default_factory=dict)  # path -> HTTP statuses for the next calls (0: ok)
     markets: list[PrismMarket] = field(default_factory=list)
     foreign: dict[MarketId, list[BookOrder]] = field(default_factory=dict)
     positions: dict[str, tuple[int, int]] = field(default_factory=dict)
@@ -136,7 +136,9 @@ class FakePrism:
         self.requests.append(path)
         queued = self.fail_next.get(path)
         if queued:
-            return httpx.Response(queued.pop(0))
+            status = queued.pop(0)
+            if status:  # 0 = answer this call normally, then go on with the queue
+                return httpx.Response(status)
         data, _ = w.unframe(req.content)
         body = data[0] if data else b""
         handlers: dict[str, Callable[[httpx.Request, bytes], httpx.Response]] = {

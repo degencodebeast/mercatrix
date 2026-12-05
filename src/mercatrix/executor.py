@@ -1,13 +1,51 @@
-"""Executor: the ONLY importer of venue.prism_orders. Turns approved Decisions into orders.
-Lane 1, ticket 3 (stop, cancel_all_and_wait: ticket 4a)."""
+"""Executor: the ONLY importer of venue.prism_orders outside ops, kit and venue (R7). Turns approved Decisions into
+orders. Lane 1, ticket 3 (the Store-built stop check and `stop`: ticket 4a).
+
+Before EACH maker send, in this order (R10, R11, R12, R13, R17, R40):
+1. size checks for the whole Decision: USD size > 0 and >= the venue minimum (USD 1 [E MacroMetadata]);
+2. per leg: price on the market tick (from the market cache, R26) or the whole Decision is refused; a price
+   outside [tick, 1 - tick] drops that leg (`outside_tick_band`, never clamped); Shares > 0 after conversion
+   (R129: `to_micro_shares` on the YES-equivalent price, side-aware);
+3. the stop check; a fresh book read; `would_cross` on YES-equivalent prices (touching counts as crossing):
+   a crossing leg is held (`would_cross`), the other leg may rest;
+4. `ledger.before_send` (record before send, R17); IntentReused / PlaceRefused is a refusal, never a retry;
+5. `place`; then `ledger.on_submit`.
+Only `would_cross` and `outside_tick_band` allow a one-sided quote. Any other failure of a leg (reject, error,
+unknown, stop, failed book read, ledger refusal) stops the pair and cancels the leg already placed (R13).
+`as_sent(d)` returns the Decision as it went out (one-sided with its code, or a Hold), for the record.
+"""
 
 from __future__ import annotations
 
+import dataclasses
+import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from mercatrix.domain import CauseTag, Decision, IntentId, SubmitResult
-from mercatrix.venue.prism_orders import PrismOrders
+from mercatrix.domain import (
+    MICROS_PER_UNIT,
+    Book,
+    CauseTag,
+    Decision,
+    DecisionKind,
+    IntentId,
+    MarketId,
+    Micros,
+    OrderState,
+    Prob,
+    QuotePair,
+    Shares,
+    Side,
+    SubmitResult,
+    Usd,
+    to_micro_shares,
+    usd_micros,
+    yes_price_of,
+)
+from mercatrix.ledger import PlaceRefused
+from mercatrix.venue.prism_orders import OrderNotSent, PrismOrders
 
 if TYPE_CHECKING:
     from mercatrix.hcslog import RecordLog
@@ -17,12 +55,31 @@ if TYPE_CHECKING:
     from mercatrix.store import Store
     from mercatrix.venue.prism_read import PrismRead
 
-STUB = True
+MIN_ORDER_USD = Usd(1.0)  # Prism MacroMetadata.min_order_size_usd [E research 01]
+ONE_SIDED_CODES = frozenset({"would_cross", "outside_tick_band"})  # R13: the only reasons a pair may go one-sided
+
+
+def would_cross(side: Side, yes_price: Micros, book: Book) -> bool:
+    """R10: a BUY_YES at YES price y crosses or touches any resting BUY_NO whose YES price is <= y; a BUY_NO (our
+    ask at YES price y) crosses or touches any resting BUY_YES at >= y. Every order counts, ours too."""
+    for o in book.orders:
+        oy = yes_price_of(o.side, o.price)
+        if side == "BUY_YES" and o.side == "BUY_NO" and oy <= yes_price:
+            return True
+        if side == "BUY_NO" and o.side == "BUY_YES" and oy >= yes_price:
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class _Leg:
+    side: Side
+    yes: Micros  # YES-equivalent price
+    price: Micros  # paid for the side bought (BookOrder / OwnOrder convention)
+    shares: Shares
 
 
 class Executor:
-    """Stub: sends nothing."""
-
     def __init__(
         self,
         orders: PrismOrders,
@@ -30,38 +87,266 @@ class Executor:
         ledger: OrderLedger,
         policy: Policy,
         stop_requested: Callable[[], bool],
+        clock: Callable[[], datetime] | None = None,
+        sleep: Callable[[float], None] | None = None,
     ) -> None:
         self.orders = orders
         self.read = read
         self.ledger = ledger
         self.policy = policy
         self.stop_requested = stop_requested
+        self.clock: Callable[[], datetime] = clock or (lambda: datetime.now(UTC))
+        self.sleep: Callable[[float], None] = sleep or time.sleep
+        self._sent: list[tuple[Decision, Decision]] = []  # (as decided, as sent) for as_sent()
+
+    # --- decisions ----------------------------------------------------------------------------
 
     def apply(self, d: Decision) -> list[SubmitResult]:
+        if d.kind == DecisionKind.QUOTE or (d.kind == DecisionKind.REPRICE and d.reprice_phase == "place"):
+            return self._quote(d)
+        if d.kind == DecisionKind.REPRICE and d.reprice_phase == "cancel":
+            ids = self.ledger.cancel_all_ids(d.market)
+            tag = d.reprice_id or (min(ids) if ids else None)
+            self._cancel(ids, tag)
+            return []
+        if d.kind == DecisionKind.PULL:
+            self.cancel_intents(self.ledger.cancel_all_ids(d.market))
+            return []
+        if d.kind == DecisionKind.TAKE:
+            self._remember(d, _hold(d, "take_not_live"))  # below the cut line: no Take is sent (take_live off)
         return []
 
-    def cancel_intents(self, intents: Sequence[IntentId]) -> None:
+    def as_sent(self, d: Decision) -> Decision:
+        """The Decision as it went out (for the record): unchanged when every leg was sent as decided."""
+        for i, (orig, sent) in enumerate(self._sent):
+            if orig is d:
+                del self._sent[i]
+                return sent
+        return d
+
+    def _remember(self, d: Decision, sent: Decision) -> None:
+        if sent != d:
+            self._sent.append((d, sent))
+            del self._sent[:-256]  # bounded: the agent reads each one in the same tick
+
+    def _refuse(self, d: Decision, code: str) -> list[SubmitResult]:
+        self._remember(d, _hold(d, code))
+        return []
+
+    def _tick(self, market: MarketId) -> Micros | None:
+        cached = getattr(self.read, "tick", None)
+        if callable(cached):
+            t = cached(market)
+            return Micros(t) if isinstance(t, int) else None
+        for m in self.read.get_markets():
+            if m.market == market:
+                return m.tick
         return None
+
+    def _quote(self, d: Decision) -> list[SubmitResult]:
+        q = d.quote
+        if q is None:
+            return []
+        if usd_micros(q.size) <= 0:
+            return self._refuse(d, "non_positive_size")
+        if usd_micros(q.size) < usd_micros(MIN_ORDER_USD):
+            return self._refuse(d, "below_min_size")
+        tick = self._tick(d.market)
+        if tick is None or tick <= 0:
+            return self._refuse(d, "no_market_tick")
+        held: dict[Side, str] = {}
+        legs: list[_Leg] = []
+        sides: tuple[tuple[Side, Micros | None], ...] = (("BUY_YES", q.bid), ("BUY_NO", q.ask))
+        for side, yes in sides:
+            if yes is None:
+                continue
+            if yes % tick != 0:
+                return self._refuse(d, "off_tick")  # R11: never reaches the signer
+            if not tick <= yes <= MICROS_PER_UNIT - tick:
+                held[side] = "outside_tick_band"  # R12: rejected, never clamped
+                continue
+            shares = to_micro_shares(q.size, side, Micros(yes))
+            if shares <= 0:
+                return self._refuse(d, "non_positive_size")
+            legs.append(_Leg(side, Micros(yes), yes_price_of(side, Micros(yes)), shares))
+
+        results: list[SubmitResult] = []
+        placed: list[tuple[Side, IntentId]] = []
+        fail: str | None = None
+        fair = d.fair
+        for leg in legs:
+            if self.stop_requested():
+                fail = "stop_requested"
+                break
+            try:
+                book = self.read.get_book(d.market)
+            except Exception:  # noqa: BLE001 - no fresh book, no send (R10)
+                fail = "book_read_failed"
+                break
+            if would_cross(leg.side, leg.yes, book):
+                held[leg.side] = "would_cross"
+                continue
+            now = self.clock()
+            intent = self.orders.new_intent_id(now)
+            rid = d.reprice_id if d.kind == DecisionKind.REPRICE else None
+            try:
+                self.ledger.before_send(intent, d.market, leg.side, leg.price, leg.shares,
+                                        fair if fair is not None else Prob(leg.yes / MICROS_PER_UNIT), now, rid)
+            except PlaceRefused:
+                fail = "ledger_refused"  # IntentReused included: a refusal, never a retry (R16, R24)
+                break
+            r = self._place(intent, d.market, leg)
+            self.ledger.on_submit(intent, r, self.clock())
+            results.append(r)
+            if r.status != "ACCEPTED":
+                fail = "leg_rejected" if r.status == "REJECTED" else "leg_unknown"
+                break
+            placed.append((leg.side, intent))
+        if fail is not None and placed:
+            self.cancel_intents([i for _, i in placed])  # R13: the first leg never rests alone after a failure
+            placed = []
+        self._remember(d, _as_sent(d, q, {s for s, _ in placed}, held, fail))
+        return results
+
+    def _place(self, intent: IntentId, market: MarketId, leg: _Leg) -> SubmitResult:
+        try:
+            return self.orders.place(intent, market, leg.side, leg.price, leg.shares)
+        except OrderNotSent:
+            return SubmitResult(intent=intent, tx=None, status="REJECTED")
+        except Exception:  # noqa: BLE001 - the order may have left: unknown, never retried blind (R24)
+            return SubmitResult(intent=intent, tx=None, status="UNKNOWN")
+
+    # --- cancels ------------------------------------------------------------------------------
+
+    def _cancel_send(self, intent: IntentId, market: MarketId | None = None) -> SubmitResult:
+        try:
+            return self.orders.cancel(intent, market)
+        except OrderNotSent:
+            return SubmitResult(intent=intent, tx=None, status="REJECTED")
+        except Exception:  # noqa: BLE001 - unknown result
+            return SubmitResult(intent=intent, tx=None, status="UNKNOWN")
+
+    def _cancel(self, intents: Sequence[IntentId], tag: IntentId | None) -> None:
+        """Cancel by explicit id (R20), each recorded before it is sent (R17). Cancels are allowed in every
+        Trading state, so the stop check does not block them."""
+        for i in intents:
+            try:
+                o = self.ledger.order(i)
+            except KeyError:
+                continue
+            if o.state not in (OrderState.PENDING_CREATE, OrderState.UNKNOWN_SUBMIT, OrderState.OPEN,
+                               OrderState.PARTIAL):
+                continue  # finished, or already PENDING_CANCEL (resends are R106)
+            self.ledger.before_cancel(i, self.clock(), tag)
+            self.ledger.on_cancel_result(i, self._cancel_send(i, o.market), self.clock())
+
+    def cancel_intents(self, intents: Sequence[IntentId]) -> None:
+        self._cancel(intents, None)
 
     def resend_cancels(self, intents: Sequence[IntentId]) -> None:
-        return None
+        """R106: one resend per due PENDING_CANCEL order, recorded first; none past cancel_resend_max."""
+        for i in intents:
+            if self.ledger.on_resend(i, self.clock()):
+                continue
+            try:
+                market = self.ledger.order(i).market
+            except KeyError:
+                continue
+            self.ledger.on_cancel_result(i, self._cancel_send(i, market), self.clock())
+
+    def cancel_unknown(self, intent: IntentId, market: MarketId) -> SubmitResult:
+        """Startup cancel-all of an order the ledger does not hold (a previous run's, R27): sent by id only."""
+        return self._cancel_send(intent, market)
 
     def login(self) -> None:
-        return None
+        """R123: Prism login; the JWT stays in the order client's memory."""
+        self.orders.login()
 
 
-def cancel_all_and_wait(read: PrismRead, ex: Executor, evm_address: str, missed_reads: int, timeout_s: float) -> int:
-    """Returns own resting count left. Stub: 0."""
-    return 0
+def _hold(d: Decision, code: str) -> Decision:
+    return dataclasses.replace(d, kind=DecisionKind.HOLD, code=code, reason=f"{d.reason}; not sent: {code}",
+                               quote=None, take=None, reprice_id=None, reprice_phase=None)
+
+
+def _as_sent(d: Decision, q: QuotePair, rested: set[Side], held: dict[Side, str], fail: str | None) -> Decision:
+    if not rested:
+        code = fail or next(iter(held.values()), None)
+        return _hold(d, code) if code else d
+    if not held:
+        return d
+    side, code = next(iter(held.items()))
+    one = QuotePair(bid=q.bid if "BUY_YES" in rested else None, ask=q.ask if "BUY_NO" in rested else None,
+                    size=q.size)
+    other = "bid" if side == "BUY_YES" else "ask"
+    return dataclasses.replace(d, quote=one, code=f"one_sided_{code}",
+                               reason=f"{d.reason}; {other} held: {code}")
+
+
+def cancel_all_and_wait(
+    read: PrismRead, ex: Executor, evm_address: str, missed_reads: int, timeout_s: float, poll_s: float = 2.0
+) -> int:
+    """R27: cancel every own open intent the VENUE lists (GetUserPortfolio, not the ledger), then wait until
+    `missed_reads` rounds in a row (portfolio + books) no longer show any of them, at most `timeout_s`.
+    Returns the own resting count left (> 0 -> the caller halts `resting_after_cancel_all`)."""
+    start = ex.clock()
+    targets: set[IntentId] = set()
+    sent: dict[IntentId, int] = {}
+    clear_rounds = 0
+    last_left = 0
+    while True:
+        p = read.get_portfolio(evm_address)
+        if p.read_ok:
+            listed = {o.intent for o in p.open_intents}
+            targets |= listed
+            where: dict[IntentId, MarketId] = {}
+            showing = set(listed)
+            for m in read.get_markets():
+                try:
+                    book = read.get_book(m.market)
+                except Exception:  # noqa: BLE001 - a failed read is not a clear read
+                    showing |= targets
+                    continue
+                for o in book.orders:
+                    if o.intent in targets:
+                        showing.add(o.intent)
+                        where[o.intent] = m.market
+            # A slow cancel still shows in a book: send again only while the venue lists the intent as open.
+            for i in sorted(listed | (showing - sent.keys())):
+                if sent.get(i, 0) <= ex.policy.cancel_resend_max:
+                    sent[i] = sent.get(i, 0) + 1
+                    _cancel_one(ex, i, where.get(i))
+            last_left = len(showing)
+            clear_rounds = clear_rounds + 1 if not showing else 0
+            if clear_rounds >= missed_reads:
+                return 0
+        if (ex.clock() - start).total_seconds() >= timeout_s:
+            return last_left if p.read_ok else max(last_left, len(targets), 1)
+        ex.sleep(poll_s)
+
+
+def _cancel_one(ex: Executor, intent: IntentId, market: MarketId | None) -> None:
+    try:
+        o = ex.ledger.order(intent)
+    except KeyError:
+        if market is not None:
+            ex.cancel_unknown(intent, market)
+        return
+    if o.state == OrderState.PENDING_CANCEL:
+        if not ex.ledger.on_resend(intent, ex.clock()):  # recorded before it is sent (R17, R106)
+            ex.ledger.on_cancel_result(intent, ex._cancel_send(intent, o.market), ex.clock())
+    else:
+        ex.cancel_intents([intent])
 
 
 def stop(
     risk: RiskGate, read: PrismRead, ex: Executor, log: RecordLog, evm_address: str, cause: CauseTag, detail: str
 ) -> int:
-    """Block-then-sweep. Stub: halts the stub gate, sends nothing, returns 0."""
+    """Block-then-sweep (ticket 4a). Today: halts the gate, sends nothing, returns 0."""
     risk.halt(cause, detail)
     return 0
 
 
 def make_executor(p: Policy, orders: PrismOrders, read: PrismRead, ledger: OrderLedger, store: Store) -> Executor:
+    """The stop check from the Store (an unapplied stop_request newer than the last rearm) is ticket 4a (R40).
+    Until then every place is blocked (fail closed); cancels are never blocked."""
     return Executor(orders, read, ledger, p, stop_requested=lambda: True)
