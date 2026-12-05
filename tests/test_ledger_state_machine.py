@@ -436,7 +436,8 @@ class LedgerMachine(RuleBasedStateMachine):
         """R100/R107: expected cash = baseline + deduped adjustments - fill costs - fees, also after a restart."""
         led = cash_ledger(self.store)
         assert led is not None
-        spent = sum(round(f.shares * f.price / 1_000_000) + usd_micros(f.fee_usd) for f in self.led.fills())
+        spent = sum((f.shares * f.price + 500_000) // 1_000_000 + usd_micros(f.fee_usd)
+                    for f in self.led.fills())  # half-up, as cash.py
         want = 100_000_000 + sum(self.adjustments.values()) - spent
         assert usd_micros(led.expected_usdc) == want
         assert usd_micros(led.adjustments_usdc) == sum(self.adjustments.values())
