@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from conftest import STATEFUL_STEP_COUNT
 from hypothesis import settings
 from hypothesis import strategies as st
-from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_state_machine_as_test
+from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, rule, run_state_machine_as_test
 from ledger_helpers import OWNER, T0
 
 from mercatrix.domain import (
@@ -36,7 +36,6 @@ from mercatrix.domain import (
 )
 from mercatrix.ledger import (
     FINISHED,
-    SHARE_TOL,
     OrderLedger,
     PlaceRefused,
     fill_id,
@@ -62,9 +61,23 @@ class LedgerMachine(RuleBasedStateMachine):
         self.n = 0
         self.filled_seen: dict[IntentId, int] = {}
         self.finished: set[IntentId] = set()
-        self.venue_pos: dict[PrismKey, int] = {}  # the venue's truth: positions in the portfolio read
+        # the venue's truth, which the ledger only sees through book and portfolio reads
+        self.at_venue: dict[IntentId, bool] = {}
+        self.removed: set[IntentId] = set()  # filled in full, cancel landed, or dropped by the venue
+        self.vf: dict[IntentId, int] = {}  # venue filled micro-shares per order
+        self.venue_pos: dict[PrismKey, int] = {}
+        self.unseen: set[IntentId] = set()  # venue fills after the last read that showed the order
+        self.read_done = False  # a good portfolio read happened in this run
+        self.placed_before_read: set[IntentId] = set()
         self.reported: set[tuple[str, IntentId]] = set()
+        self.halted = False
         self.after_tick = False
+
+    @initialize()
+    def first_read(self) -> None:
+        """The tick reads before it places, so R128 baselines are known (unknown: test_unknown_baseline_halts)."""
+        assert self.led.reconcile({}, Portfolio((), {}, True), self.now) == []
+        self.read_done = True
 
     # --- helpers ------------------------------------------------------------------------------
 
@@ -85,19 +98,27 @@ class LedgerMachine(RuleBasedStateMachine):
         self.now += timedelta(seconds=s)
         self.after_tick = False
 
-    def _grow(self, key: PrismKey, size: int) -> None:
-        self.venue_pos[key] = self.venue_pos.get(key, 0) + size
+    def _venue_live(self, o: OwnOrder) -> bool:
+        return self.at_venue.get(o.intent, False) and o.intent not in self.removed
+
+    def _venue_fill(self, o: OwnOrder, amount: int) -> None:
+        self.vf[o.intent] = self.vf.get(o.intent, 0) + amount
+        self.unseen.add(o.intent)
+        key = position_key(o.market, o.side)
+        self.venue_pos[key] = self.venue_pos.get(key, 0) + amount
+        if self.vf[o.intent] >= o.size:
+            self.removed.add(o.intent)  # a filled order leaves the book and the open intents
 
     def _once(self, out: list[str], cause: str, intent: IntentId) -> None:
         if (cause, intent) not in self.reported:
             self.reported.add((cause, intent))
             out.append(cause)
 
-    # --- rules --------------------------------------------------------------------------------
+    # --- rules: our side ------------------------------------------------------------------------
 
     @rule(market=market_st, side=side_st, cents=st.integers(1, 99), size=st.sampled_from([1_000_000, 2_222_222]),
-          ack=st.sampled_from(["ACCEPTED", "ACCEPTED", "UNKNOWN", "REJECTED", None]))
-    def place(self, market: MarketId, side: Side, cents: int, size: int, ack: str | None) -> None:
+          ack=st.sampled_from(["ACCEPTED", "ACCEPTED", "UNKNOWN", "REJECTED", None]), arrived=st.booleans())
+    def place(self, market: MarketId, side: Side, cents: int, size: int, ack: str | None, arrived: bool) -> None:
         self.after_tick = False
         i = IntentId(f"i-{self.n:04d}")
         self.n += 1
@@ -115,6 +136,10 @@ class LedgerMachine(RuleBasedStateMachine):
         assert not blocked, "new place on a market while one of its orders is PENDING_CANCEL"
         if rid is not None:
             assert market not in self.led.view().repricing  # the place phase ends the Reprice
+        # an unknown or lost reply may or may not have reached the venue; a rejection never did
+        self.at_venue[i] = ack == "ACCEPTED" or (ack != "REJECTED" and arrived)
+        if not self.read_done:
+            self.placed_before_read.add(i)
         if ack is not None:
             self.led.on_submit(i, SubmitResult(i, None, ack), self.now)  # type: ignore[arg-type]
 
@@ -139,7 +164,7 @@ class LedgerMachine(RuleBasedStateMachine):
     @rule(data=st.data())
     def cancel_rejected(self, data: st.DataObject) -> None:
         self.after_tick = False
-        pend = [o for o in self._orders() if o.state == OrderState.PENDING_CANCEL]
+        pend = [o for o in self._orders() if o.state == OrderState.PENDING_CANCEL and self._venue_live(o)]
         if not pend:
             return
         o = data.draw(st.sampled_from(pend))
@@ -151,75 +176,91 @@ class LedgerMachine(RuleBasedStateMachine):
 
     @rule(data=st.data(), full=st.booleans())
     def fill(self, data: st.DataObject, full: bool) -> None:
+        """A fill the ledger is told about directly (executor or portfolio), also while PENDING_CANCEL."""
         self.after_tick = False
-        live = [o for o in self._orders() if o.state in LIVE_STATES and o.size - o.filled >= 2]
+        live = [o for o in self._orders() if o.state in LIVE_STATES and self._venue_live(o)
+                and self.vf.get(o.intent, 0) == o.filled and o.size - o.filled >= 2]
         if not live:
             return
         o = data.draw(st.sampled_from(live))
-        cum = Shares(o.size if full else o.filled + (o.size - o.filled) // 2)
-        f = FillEvent(fill_id(o.intent, cum), o.intent, o.market, o.side, Shares(cum - o.filled), o.price, Usd(0.0))
+        amount = o.size - o.filled if full else (o.size - o.filled) // 2
+        cum = Shares(o.filled + amount)
+        f = FillEvent(fill_id(o.intent, cum), o.intent, o.market, o.side, Shares(amount), o.price, Usd(0.0))
+        self._venue_fill(o, amount)
+        self.unseen.discard(o.intent)  # told directly
         assert self.led.on_fill(f, self.now) is True
         assert self.led.on_fill(f, self.now) is False  # the same fill from a second source
-        self._grow(position_key(o.market, o.side), cum - o.filled)
+
+    # --- rules: the venue (not seen by the ledger until a read) ---------------------------------
+
+    @rule(data=st.data(), full=st.booleans())
+    def venue_fill(self, data: st.DataObject, full: bool) -> None:
+        """The venue fills one of our orders, also one in PENDING_CANCEL; nobody tells the ledger."""
+        self.after_tick = False
+        live = [o for o in self._orders() if o.state in LIVE_STATES and self._venue_live(o)
+                and o.size - self.vf.get(o.intent, 0) >= 2]
+        if not live:
+            return
+        o = data.draw(st.sampled_from(live))
+        rest = o.size - self.vf.get(o.intent, 0)
+        self._venue_fill(o, rest if full else rest // 2)
+
+    @rule(data=st.data())
+    def cancel_lands(self, data: st.DataObject) -> None:
+        """The venue removes a PENDING_CANCEL order (it may have filled part or all of it first). A venue drop of
+        an order we did not cancel always HALTs; unit tests cover it (test_gone_no_growth_halts), so the machine
+        leaves it out and its oracle stays on longer."""
+        self.after_tick = False
+        live = [o for o in self._orders() if o.state == OrderState.PENDING_CANCEL and self._venue_live(o)]
+        if live:
+            self.removed.add(data.draw(st.sampled_from(live)).intent)
 
     @rule(market=market_st, data=st.data())
     def book_read(self, market: MarketId, data: st.DataObject) -> None:
-        """One good read of one market's book and the portfolio. Each live order is shown (hit) or not (miss); a
-        shown order may show more filled size (shares_filled). An OPEN or PARTIAL order that this read makes
-        gone may have been filled by the venue in full, in half or not at all (R128). The expected problems
-        come from this model, not from the ledger."""
+        """One good read of one market's book and the portfolio. The open intents list every order the venue
+        holds, with the venue's shares_filled; the book may also show it, often lagging (the ledger's old filled
+        amount). An order the venue does not hold is missed."""
         self._step(1.0)
-        n_gone = self.policy.gone_after_missed_reads
-        shown: list[BookOrder] = []
-        expect: list[str] = []
-        gone: dict[PrismKey, list[tuple[OwnOrder, str]]] = {}
+        book: list[BookOrder] = []
+        port: list[BookOrder] = []
+        permitted: set[str] = set()
+        missed: list[OwnOrder] = []
         for o in self._orders(market):
             if o.state not in LIVE_STATES:
                 continue
+            if not self._venue_live(o):
+                missed.append(o)
+                if o.state in (OrderState.PENDING_CREATE, OrderState.UNKNOWN_SUBMIT):
+                    permitted.add("unknown_submit")
+                continue
+            vf = self.vf.get(o.intent, 0)
+            if data.draw(st.booleans()):
+                lag = data.draw(st.sampled_from([o.filled, o.filled, vf]))
+                book.append(BookOrder(o.intent, OWNER, o.side, o.price, o.size, Shares(lag), Shares(o.size - lag),
+                                      None))
+            port.append(BookOrder(o.intent, OWNER, o.side, o.price, o.size, Shares(vf), Shares(o.size - vf), None))
+            if o.state == OrderState.PENDING_CANCEL and o.cancel_sends >= self.policy.cancel_resend_max:
+                permitted.add("cancel_not_working")
+        for o in missed:  # when a HALT may come from R128 (the venue cannot be read to the share)
             key = position_key(o.market, o.side)
-            if data.draw(st.booleans()):  # hit
-                filled = o.filled
-                if data.draw(st.booleans()):
-                    rest = o.size - o.filled
-                    filled = o.filled + (rest if data.draw(st.booleans()) else rest // 4)
-                    self._grow(key, filled - o.filled)
-                shown.append(BookOrder(o.intent, OWNER, o.side, o.price, o.size, Shares(filled),
-                                       Shares(o.size - filled), None))
-                if (filled < o.size and o.state == OrderState.PENDING_CANCEL
-                        and o.cancel_sends >= self.policy.cancel_resend_max and o.cancel_sent_at is not None
-                        and (self.now - o.cancel_sent_at).total_seconds() >= self.policy.cancel_resend_after_s):
-                    self._once(expect, "cancel_not_working", o.intent)
-            elif o.state in (OrderState.PENDING_CREATE, OrderState.UNKNOWN_SUBMIT):
-                late = (self.now - o.created_at).total_seconds() >= self.policy.pending_lookup_after_s
-                if late and o.missed_reads + 1 >= n_gone:
-                    self._once(expect, "unknown_submit", o.intent)
-            elif o.state in (OrderState.OPEN, OrderState.PARTIAL) and o.missed_reads + 1 >= n_gone:
-                rest = o.size - o.filled
-                growth = {"full": rest, "half": rest // 2, "none": 0}[data.draw(st.sampled_from(["full", "half", "none"]))]
-                self._grow(key, growth)
-                gone.setdefault(key, []).append((o, growth))
-        for orders in gone.values():
-            o, growth = orders[0]
-            if len(orders) >= 2 or growth < o.size - o.filled - SHARE_TOL:
-                expect.append("reconcile_mismatch")
+            same_key = [x for x in self._orders(market) if x.state in LIVE_STATES and x.intent != o.intent
+                        and position_key(x.market, x.side) == key]
+            if (o.intent in self.placed_before_read
+                    or (o.state in (OrderState.OPEN, OrderState.PARTIAL) and self.vf.get(o.intent, 0) < o.size)
+                    or any(self.vf.get(x.intent, 0) > x.filled or not self._venue_live(x) for x in same_key)):
+                permitted.add("reconcile_mismatch")
         positions = {k: Shares(v) for k, v in self.venue_pos.items()}
-        problems = self.led.reconcile({market: Book(market, tuple(shown), self.now)},
-                                      Portfolio((), positions, True), self.now)
-        assert sorted(c for c, _ in problems) == sorted(expect)
-        for x in shown:
-            if x.filled >= x.size:
-                assert self.led.order(x.intent).state == OrderState.FILLED
-        for orders in gone.values():
-            for o, growth in orders:
-                after = self.led.order(o.intent)
-                if len(orders) == 1 and growth >= o.size - o.filled - SHARE_TOL:
-                    assert (after.state, after.filled) == (OrderState.FILLED, o.size)  # inferred at limit price
-                    assert [f.price for f in self.led.fills() if f.intent == o.intent][-1] == o.price
-                elif len(orders) == 1:
-                    assert after.state == OrderState.CANCELED
-                    assert after.filled == o.filled + (growth if growth > SHARE_TOL else 0)
-                else:
-                    assert (after.state, after.filled) == (OrderState.CANCELED, o.filled)
+        problems = self.led.reconcile({market: Book(market, tuple(book), self.now)},
+                                      Portfolio(tuple(port), positions, True), self.now)
+        self.read_done = True
+        self.unseen -= {x.intent for x in port}  # the portfolio showed the venue's shares_filled
+        causes = {c for c, _ in problems}
+        assert causes <= permitted, f"HALT {problems} with no venue reason"
+        if problems:
+            self.halted = True
+        for o in self._orders(market):  # a shown order takes the max of the book and shares_filled (F1)
+            if o.intent in {x.intent for x in book + port} and o.state not in FINISHED:
+                assert o.filled == max([o.filled] + [x.filled for x in book + port if x.intent == o.intent])
 
     @rule()
     def read_failed(self) -> None:
@@ -244,6 +285,25 @@ class LedgerMachine(RuleBasedStateMachine):
         self.after_tick = True
 
     # --- invariants ---------------------------------------------------------------------------
+
+    @invariant()
+    def ledger_matches_venue(self) -> None:
+        """F4 (R107): while not HALTED the ledger never counts a share the venue did not fill; a finished order,
+        and a live order shown since its last venue fill, holds exactly the venue's filled amount; the net
+        position equals the modelled venue position less the venue fills the ledger cannot have seen yet."""
+        if self.halted:
+            return
+        for m in MARKETS:
+            unseen = 0
+            for o in self._orders(m):
+                vf = self.vf.get(o.intent, 0)
+                assert o.filled <= vf, f"{o.intent}: ledger {o.filled} > venue {vf}"
+                if o.state in FINISHED or o.intent not in self.unseen:
+                    assert o.filled == vf, f"{o.intent} ({o.state}) holds {o.filled}, venue filled {vf}"
+                else:
+                    unseen += signed_size(o.side, vf - o.filled)
+            venue_net = self.venue_pos.get(PrismKey(m, "YES"), 0) - self.venue_pos.get(PrismKey(m, "NO"), 0)
+            assert self.led.position(m) == venue_net - unseen
 
     @invariant()
     def repricing_needs_tagged_orders(self) -> None:
