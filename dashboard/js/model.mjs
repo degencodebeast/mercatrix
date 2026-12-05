@@ -103,7 +103,7 @@ function sidesText(rec) {
 
 // The plain "why" sentence, built by code from the record fields (1.4 #4). The record's own `why` follows as detail.
 export function whySentence(rec, title) {
-  const name = title ?? `market ${shortMarket(rec.m ?? "")}`;
+  const name = title ? `\u201c${title}\u201d` : `market ${shortMarket(rec.m ?? "")}`;
   const fair = rec.f !== undefined ? `fair ${cents(rec.f)} give or take ${cents(rec.u)}` : "no fair price";
   switch (rec.k) {
     case "quote":

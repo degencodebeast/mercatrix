@@ -59,9 +59,9 @@ test("plainReason (1.4 #11): venue_seed, would_cross and outside_tick_band read 
 
 test("whySentence: built from the record fields, with the market title", () => {
   const s = whySentence({ k: "quote", m: "mkt-1", b: 28, a: 34, f: 31, u: 3 }, "BTC at or above 60k");
-  assert.match(s, /quoted BTC at or above 60k: bid 28c, ask 34c/i);
+  assert.match(s, /quoted \u201cBTC at or above 60k\u201d: bid 28c, ask 34c/i);
   assert.match(s, /fair 31c give or take 3c/i);
-  assert.match(whySentence({ k: "hold", m: "mkt-1", code: "would_cross" }, "BTC"), /held on BTC.*cross/i);
+  assert.match(whySentence({ k: "hold", m: "mkt-1", code: "would_cross" }, "BTC"), /held on \u201cBTC\u201d.*cross/i);
 });
 
 test("pipelineFor: Refuse stops at Match class; later steps not reached; HCS passed", () => {

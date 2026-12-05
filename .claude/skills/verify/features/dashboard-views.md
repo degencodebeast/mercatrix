@@ -1,0 +1,7 @@
+# Dashboard views
+
+Routes: `/` home (view 0), `/board` the live board; hash views `#receipt=<seq>`, `#try`, `#rules=<market>`, `#audit`.
+
+- Header on every view: PAPER or LIVE label, EXPERIMENTAL, NOT_PROVEN_EDGE, AI role sentence, UTC clock, run id (`ri`), Trading state.
+- `/status` answering `{"state": "starting"}` shows STARTING and "starting since HH:MM UTC"; after 5 minutes "agent not ticking".
+- `drive.py` takes one screenshot per view into `logs/verify/` (home, board, try, rules, audit, starting). The judge-try reader is a recorded fake at the RuleReader port.

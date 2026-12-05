@@ -149,6 +149,17 @@ def test_status_latest_event(rig: Rig, tmp_path: Path) -> None:
     assert old.client.get("/status").json() == {"policy_hash": "stale"}
 
 
+def test_status_reports_policy_hash(rig: Rig) -> None:
+    """R77: /status carries the full Policy hash the agent wrote, so the dashboard can compare it with the config record."""
+    from mercatrix.policy import load_policy
+
+    _, full_hash = load_policy(str(PAPER_POLICY))
+    rig.store.append(StoreEvent("status", datetime.now(UTC), {"policy_hash": full_hash, "mode": "PAPER"}))
+    body = rig.client.get("/status").json()
+    assert body["policy_hash"] == full_hash
+    assert len(body["policy_hash"]) == 64
+
+
 # --- R73: own kinds only, no signer, no order path (R8) --------------------------------------------------
 
 
