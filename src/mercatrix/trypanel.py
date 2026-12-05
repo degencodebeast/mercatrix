@@ -377,7 +377,8 @@ def _diff(ids: Sequence[IdentityResult], refs: Sequence[RefMarket], m: PrismMark
         quotes = r.ref_read.evidence_quotes if r.ref_read is not None else ()
         coded = r.reasons[0] if r.reasons else None
         clause = verbatim_clause(coded, quotes, ref.rules_text) or coded
-        return RuleDiff(venue_text=m.rules_text, ref_text=ref.rules_text, clause=clause, match=r.match)
+        return RuleDiff(venue_text=m.rules_text, ref_text=ref.rules_text, clause=clause, match=r.match,
+                        ref_venue=ref.venue, ref_title=ref.title)
     return None
 
 

@@ -558,6 +558,8 @@ class RuleDiff:
     ref_text: str | None
     clause: str | None
     match: MatchClass
+    ref_venue: str | None = None
+    ref_title: str | None = None
 
 
 @dataclass(frozen=True)
