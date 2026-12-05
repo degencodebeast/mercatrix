@@ -1,0 +1,202 @@
+"""Record schema (R5, R6, spec 7.4): one message type, `k` = Record kind, short JSON keys.
+
+Every encoded record is under 1024 bytes (no HCS chunks). Lane 1 owns this file; a change
+after ticket 1a needs its own lane 1 ticket. HcsLog (LIVE) and JsonlLog (PAPER) write the
+bytes this module makes, so both logs carry the same bytes.
+
+Field keys (R51): v t ph m k mc ref f u d b a s q why cl oid tx tk tkn rh st cz rv,
+plus id (UAID), code, lat, sp, sxg, src1, tsl, ri (run id), rid, rph; `state` adds fr to cz who.
+None values are left out. why, cl and code are cut to a byte limit at a character boundary.
+"""
+
+from __future__ import annotations
+
+import json
+import typing
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
+
+from mercatrix.domain import Decision, Micros, Prob, RecordKind, StateChange
+
+if TYPE_CHECKING:
+    from mercatrix.policy import Policy
+
+SCHEMA_VERSION = 1
+MAX_RECORD_BYTES = 1024  # an encoded record must be strictly smaller
+RECORD_KINDS: frozenset[str] = frozenset(typing.get_args(RecordKind))
+WHY_MAX_BYTES = 120
+CL_MAX_BYTES = 160
+CODE_MAX_BYTES = 40
+
+
+class UnknownRecordKind(ValueError):
+    pass
+
+
+class RecordTooLarge(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class DecisionRecord:
+    """A decoded record (for readers such as metrics). Keys as in the module docstring."""
+
+    fields: dict[str, object]
+
+
+@dataclass(frozen=True)
+class ConfigRecord:  # k="config": full policy hash + config summary
+    policy_hash: str
+    run_id: str  # R112: UUIDv7 made at each start
+    summary: dict[str, object]
+
+
+@dataclass(frozen=True)
+class IdentityRecord:  # k="identity": HCS-14 Agent ID, once
+    uaid: str
+
+
+RecordFields = Decision | StateChange | ConfigRecord | IdentityRecord
+
+
+def encode_fields(fields: Mapping[str, object]) -> bytes:
+    """The one encoder: checks the kind and the size. Raises UnknownRecordKind, RecordTooLarge."""
+    k = fields.get("k")
+    if not isinstance(k, str) or k not in RECORD_KINDS:
+        raise UnknownRecordKind("record kind must be one of the 9 Record kinds")
+    clean = {key: v for key, v in fields.items() if v is not None}
+    out = json.dumps(clean, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+    if len(out) >= MAX_RECORD_BYTES:
+        raise RecordTooLarge(f"record kind {k} encodes to {len(out)} bytes (limit < {MAX_RECORD_BYTES})")
+    return out
+
+
+def cut_bytes(text: str | None, limit: int) -> str | None:
+    """Cut text to at most `limit` UTF-8 bytes, at a character boundary."""
+    if text is None:
+        return None
+    raw = text.encode("utf-8")
+    if len(raw) <= limit:
+        return text
+    return raw[:limit].decode("utf-8", errors="ignore")
+
+
+def cents(p: Prob | None) -> float | None:
+    return None if p is None else round(p * 100, 1)
+
+
+def micros_cents(m: Micros | None) -> float | None:
+    return None if m is None else round(m / 10_000, 1)
+
+
+def iso_utc(t: datetime) -> str:
+    if t.tzinfo is None:
+        raise ValueError("record time must be timezone-aware")
+    return t.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def config_summary(p: Policy) -> dict[str, object]:
+    """The short Policy summary in the `config` record (the full hash covers every field)."""
+    return {
+        "mode": p.mode,
+        "cap": p.capital_cap_usd,
+        "unit": p.unit_usd,
+        "inv": p.max_inventory_usd_per_market,
+        "sls": p.session_loss_stop_usd,
+        "dls": p.daily_loss_stop_usd,
+        "dmin": p.delta_min,
+        "tick": p.tick_s,
+        "stale": p.stale_reference_s,
+        "trips": p.breaker_trips_to_halt,
+        "take": p.take_live,
+        "llm": p.llm_cap_agent_usd,
+        "seed": list(p.seed_accounts),
+        "prism": p.prism_contract_id,
+        "usdc": p.usdc_token_id,
+    }
+
+
+def _decision_fields(d: Decision, uaid: str) -> dict[str, object]:
+    f: dict[str, object] = {
+        "k": d.kind.value,
+        "m": d.market,
+        "id": uaid,
+        "code": cut_bytes(d.code, CODE_MAX_BYTES),
+        "why": cut_bytes(d.reason, WHY_MAX_BYTES),
+        "cl": cut_bytes(d.clause, CL_MAX_BYTES),
+        "mc": d.match.value if d.match is not None else None,
+        "f": cents(d.fair),
+        "u": cents(d.u),
+        "d": cents(d.delta),
+        "rid": d.reprice_id,
+        "rph": d.reprice_phase,
+    }
+    if d.quote is not None:
+        f["b"] = micros_cents(d.quote.bid)
+        f["a"] = micros_cents(d.quote.ask)
+        f["s"] = round(d.quote.size, 2)
+    if d.take is not None:
+        sp = d.take.staleness
+        f["tk"] = {
+            "id": d.take.target,
+            "age": int(sp.age.total_seconds()),
+            "ff": cents(sp.fair_at_first_seen),
+            "p": micros_cents(d.take.price),
+        }
+        f["tkn"] = sp.age_source
+        f["sp"] = sp.result
+        f["sxg"] = round(sp.size_x_gap_usd, 2)
+    return f
+
+
+def encode(r: RecordFields, policy_hash_hex: str, uaid: str, extras: dict[str, object]) -> bytes:
+    """Build the record fields from the type (k comes from the type) and encode them.
+
+    `extras` carries the fields the type does not hold (t, ri, ref, q, oid, tx, rh, st, cz, rv,
+    lat, tsl, src1). Extras may not set a field the type sets. Raises RecordTooLarge.
+    """
+    if isinstance(r, Decision):
+        core = _decision_fields(r, uaid)
+        default_t: datetime | None = None
+    elif isinstance(r, StateChange):
+        core = {
+            "k": "state",
+            "fr": r.old.value,
+            "to": r.new.value,
+            "cz": r.cause,
+            "who": r.who,
+            "why": cut_bytes(r.detail, WHY_MAX_BYTES),
+            "id": uaid,
+        }
+        default_t = r.at
+    elif isinstance(r, ConfigRecord):
+        core = {"k": "config", "run": r.run_id, "cfg": r.summary, "id": uaid}
+        default_t = None
+    elif isinstance(r, IdentityRecord):
+        core = {"k": "identity", "id": r.uaid}
+        default_t = None
+    else:
+        raise UnknownRecordKind("unknown record type")
+
+    core["v"] = SCHEMA_VERSION
+    # config holds the full Policy hash; every other record its first 8 hex.
+    core["ph"] = r.policy_hash if isinstance(r, ConfigRecord) else policy_hash_hex[:8]
+
+    clash = sorted(set(extras) & set(core))
+    if clash:
+        raise ValueError(f"extras may not set core record fields: {clash}")
+    merged: dict[str, object] = {**core, **extras}
+    t = merged.get("t", default_t)
+    if t is None:
+        t = datetime.now(UTC)
+    merged["t"] = iso_utc(t) if isinstance(t, datetime) else t
+    return encode_fields(merged)
+
+
+def decode(raw: bytes) -> DecisionRecord:
+    fields = json.loads(raw)
+    if not isinstance(fields, dict) or fields.get("k") not in RECORD_KINDS:
+        raise UnknownRecordKind("not a Mercatrix record")
+    return DecisionRecord(fields=fields)

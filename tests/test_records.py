@@ -1,0 +1,201 @@
+"""R5, R6: one record message type with 9 kinds, every record under 1024 bytes."""
+
+from __future__ import annotations
+
+import json
+import typing
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from conftest import PAPER_POLICY
+from mercatrix.domain import (
+    Decision,
+    DecisionKind,
+    IntentId,
+    MarketId,
+    MatchClass,
+    Micros,
+    Prob,
+    QuotePair,
+    RecordKind,
+    StalenessProof,
+    StateChange,
+    TakeOrder,
+    TradingState,
+    Usd,
+)
+from mercatrix.policy import load_policy
+from mercatrix.records import (
+    MAX_RECORD_BYTES,
+    RECORD_KINDS,
+    ConfigRecord,
+    IdentityRecord,
+    RecordTooLarge,
+    UnknownRecordKind,
+    config_summary,
+    encode,
+    encode_fields,
+)
+
+NINE = {"quote", "reprice", "hold", "refuse", "pull", "take", "state", "config", "identity"}
+T0 = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
+HASH = "ab" * 32
+# A long HCS-14 style UAID (longer than a real one), so the worst case has margin.
+UAID = "uaid:aid:" + "Z" * 64 + ";uid=0;registry=hol;proto=hcs-10;nativeId=hedera:mainnet:0.0.10942344;x=" + "y" * 30
+INTENT = "01a21f39-d771-70ef-944d-5abc2cf85d99"
+TX = "0.0.10942344@1733400000.000000001"
+
+
+def test_record_kinds() -> None:
+    assert set(RECORD_KINDS) == NINE
+    assert set(typing.get_args(RecordKind)) == NINE
+    for k in NINE:
+        out = json.loads(encode_fields({"v": 1, "k": k}))
+        assert out["k"] == k
+    for bad in ["status", "QUOTE", "Quote", "", "fill", "review", "quote ", None, 1]:
+        with pytest.raises(UnknownRecordKind):
+            encode_fields({"v": 1, "k": bad})
+    with pytest.raises(UnknownRecordKind):
+        encode_fields({"v": 1})
+
+
+# Worst case per kind. Bounds, each with its reason:
+# - why, cl, code: the encoder cuts them to 120, 160, 40 bytes; the texts here are longer and multi-byte.
+# - oid, tx on a market record: at most 2 live own orders per market (one bid, one ask; a Reprice cancels
+#   before it places, E7). On `state` leave_orders: at most 4 in total (capital cap USD 4 / unit USD 1).
+# - ref: at most 3 Reference venues per market, short ids (sketch: `ref` short) of <= 32 chars.
+# - UAID: longer than a real HCS-14 UAID (see UAID above).
+# Fields per kind follow the sketch: cl on Refuse/Pull (and Hold gates), tk/tkn/sp/sxg on Take and the
+# venue_seed/take_path_off/check_mapping Holds, rv on Take and first Quote, rid/rph on Reprice.
+LONG_WHY = "\u00e9" * 400  # 2-byte chars, cut by bytes
+LONG_CL = "\u20ac" * 400  # 3-byte chars, cut by bytes
+LONG_CODE = "c" * 200
+REFS = ["deribit:" + "D" * 24, "polymarket:" + "P" * 21, "kalshi:" + "K" * 25]
+assert all(len(r) == 32 for r in REFS)
+
+
+def _proof() -> StalenessProof:
+    return StalenessProof(
+        first_seen=T0 - timedelta(days=9),
+        age_source="first_seen",
+        age=timedelta(days=9, seconds=86399),
+        fair_at_first_seen=Prob(0.123456789),
+        fair_now=Prob(0.987654321),
+        order_price=Micros(990_000),
+        result="unknown_seen_before_start",
+        size_x_gap_usd=Usd(123.456789),
+    )
+
+
+def _take() -> TakeOrder:
+    return TakeOrder(target=IntentId(INTENT), side="BUY_NO", price=Micros(990_000), size=Usd(1.0), staleness=_proof())
+
+
+def _worst_decision(kind: DecisionKind) -> Decision:
+    has_quote = kind in (DecisionKind.QUOTE, DecisionKind.REPRICE)
+    has_take = kind in (DecisionKind.TAKE, DecisionKind.HOLD)
+    has_clause = kind in (DecisionKind.REFUSE, DecisionKind.PULL, DecisionKind.HOLD)
+    return Decision(
+        market=MarketId(INTENT),
+        kind=kind,
+        code=LONG_CODE,
+        reason=LONG_WHY,
+        clause=LONG_CL if has_clause else None,
+        match=MatchClass.NO_REFERENCE,
+        fair=Prob(0.123456789),
+        u=Prob(0.987654321),
+        delta=Prob(0.555555555),
+        quote=QuotePair(bid=Micros(10_000), ask=Micros(990_000), size=Usd(1.0)) if has_quote else None,
+        take=_take() if has_take else None,
+        reprice_id=IntentId(INTENT) if kind in (DecisionKind.REPRICE, DecisionKind.HOLD) else None,
+        reprice_phase="cancel" if kind == DecisionKind.REPRICE else None,
+    )
+
+
+COMMON = {"t": T0, "ri": "01a21f39", "ref": REFS, "rh": ["0123abcd", "4567ef01"], "st": "REDUCING",
+          "q": -3.99, "tsl": True, "src1": True, "cz": "resting_after_cancel_all"}
+LAT = {"ack_ms": 999999, "cancel_ms": 999999}
+RV = {"v": "proceed", "c": "x" * 40}
+EXTRAS: dict[DecisionKind, dict[str, object]] = {
+    DecisionKind.QUOTE: {**COMMON, "oid": [INTENT] * 2, "lat": LAT, "rv": RV},
+    DecisionKind.REPRICE: {**COMMON, "oid": [INTENT] * 2, "tx": [TX] * 2, "lat": LAT},
+    DecisionKind.HOLD: {**COMMON},
+    DecisionKind.REFUSE: {**COMMON},
+    DecisionKind.PULL: {**COMMON, "oid": [INTENT] * 2, "tx": [TX] * 2, "lat": LAT},
+    DecisionKind.TAKE: {**COMMON, "oid": [INTENT], "tx": [TX], "rv": RV},
+}
+
+
+def _worst_extras() -> dict[str, object]:
+    return dict(EXTRAS[DecisionKind.PULL])
+
+
+def test_record_under_1024() -> None:
+    sizes: dict[str, int] = {}
+    for kind in DecisionKind:
+        b = encode(_worst_decision(kind), HASH, UAID, dict(EXTRAS[kind]))
+        sizes[kind.value] = len(b)
+    sc = StateChange(
+        old=TradingState.REDUCING,
+        new=TradingState.HALTED,
+        cause="resting_after_cancel_all",
+        who="operator-cli",
+        detail="d" * 500,
+        at=T0,
+    )
+    sizes["state"] = len(encode(sc, HASH, UAID, {"ri": "01a21f39", "oid": [INTENT] * 4}))
+    p, h = load_policy(str(PAPER_POLICY))
+    cfg = ConfigRecord(policy_hash=h, run_id="01a21f39-d771-70ef-944d-5abc2cf85d99", summary=config_summary(p))
+    sizes["config"] = len(encode(cfg, h, UAID, {"t": T0}))
+    sizes["identity"] = len(encode(IdentityRecord(uaid=UAID), h, UAID, {"t": T0, "ri": "01a21f39"}))
+    assert set(sizes) == NINE
+    for k, n in sizes.items():
+        assert n < MAX_RECORD_BYTES, (k, n)
+    # the kind in the bytes comes from the type
+    assert json.loads(encode(sc, HASH, UAID, {}))["k"] == "state"
+    print(sizes)
+
+
+def test_record_over_size_raises() -> None:
+    with pytest.raises(RecordTooLarge):
+        encode_fields({"v": 1, "k": "hold", "pad": "x" * 1024})
+    extras = _worst_extras()
+    extras["oid"] = [INTENT] * 40
+    with pytest.raises(RecordTooLarge):
+        encode(_worst_decision(DecisionKind.PULL), HASH, UAID, extras)
+
+
+def test_record_extras_cannot_override_core_fields() -> None:
+    for key in ("k", "v", "ph", "m", "id"):
+        with pytest.raises(ValueError):
+            encode(_worst_decision(DecisionKind.HOLD), HASH, UAID, {key: "x"})
+
+
+def test_decision_record_fields() -> None:
+    d = Decision(
+        market=MarketId("m1"),
+        kind=DecisionKind.QUOTE,
+        code="quote_ok",
+        reason="F 41.2c u 3.0c",
+        clause=None,
+        match=MatchClass.ADJUSTABLE,
+        fair=Prob(0.412),
+        u=Prob(0.03),
+        delta=Prob(0.05),
+        quote=QuotePair(bid=Micros(360_000), ask=Micros(470_000), size=Usd(1.0)),
+        take=None,
+    )
+    r = json.loads(encode(d, HASH, UAID, {"t": T0, "ri": "01a21f39"}))
+    assert r["v"] == 1
+    assert r["k"] == "quote"
+    assert r["m"] == "m1"
+    assert r["ph"] == HASH[:8]
+    assert r["id"] == UAID
+    assert r["ri"] == "01a21f39"
+    assert r["t"] == "2026-12-05T12:00:00Z"
+    assert r["mc"] == "ADJUSTABLE"
+    assert (r["f"], r["u"], r["d"]) == (41.2, 3.0, 5.0)
+    assert (r["b"], r["a"], r["s"]) == (36.0, 47.0, 1.0)
+    assert r["code"] == "quote_ok"
+    assert "cl" not in r  # None fields are left out
