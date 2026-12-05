@@ -236,7 +236,6 @@ footer.site { margin: 40px 0 24px; padding-top: 10px; border-top: 1px solid var(
   .hdr-row.r2 .nav { flex: 1 1 100%; flex-wrap: wrap; overflow-x: visible; }
   .scroll > svg { min-width: 1000px; }
   .ladder svg text { font-size: 14px; }
-  table.t { min-width: 640px; }
-  table.t td.whycell { min-width: 220px; }
+  table.t .codecol { display: none; }
 }
 table.t td.mono, table.t td.nw { white-space: nowrap; overflow-wrap: normal; }
