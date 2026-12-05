@@ -126,7 +126,7 @@ test("26: a record with no fair price is a gap in the fair line, never 0 and nev
   const segs = [], dots = [];
   walk(svg, (n) => {
     if (n.tag === "polyline" && n.attrs["data-fair"]) segs.push(n.attrs.points.split(" ").map((q) => q.split(",").map(Number)));
-    if (n.tag === "circle" && n.attrs.r === 2.5) dots.push(Number(n.attrs.cy));
+    if (n.tag === "circle" && Number(n.attrs.r) === 2.5) dots.push(Number(n.attrs.cy));
   });
   assert.equal(segs.length, 2, "two segments, a gap at the hold");
   assert.equal(dots.length, 2, "one dot per record that has an f");

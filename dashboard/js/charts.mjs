@@ -115,18 +115,34 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     g.push(s("text", { x: L - 6, y: y(t) + 4, "text-anchor": "end" }, `${t}c`));
   }
 
-  const fPts = points.filter((p) => typeof p.f === "number");
+  // The fair line is drawn only where records carry an f. A record without one is a gap, never 0; the line is never drawn
+  // straight across a gap longer than one tick, and the live fair at NOW joins only from a record within one tick.
+  const GAP_MS = (opts.tickMs ?? 10_000) * 1.5;
+  const fPts = points.filter((p) => typeof p.f === "number" && Number.isFinite(p.f));
   const lastF = liveFair ?? fPts[fPts.length - 1]; // the agent's own newest fair price (/status): never recomputed here
-  if (fPts.length) {
-    const up = fPts.map((p) => `${px(p)},${y(p.f + (p.u ?? 0))}`);
-    const dn = fPts.map((p) => `${px(p)},${y(p.f - (p.u ?? 0))}`).reverse();
-    const endX = x(nowMs);
-    const edgeUp = `${endX},${y(lastF.f + (lastF.u ?? 0))}`, edgeDn = `${endX},${y(lastF.f - (lastF.u ?? 0))}`;
-    g.push(s("polygon", { points: [...up, edgeUp, edgeDn, ...dn].join(" "), style: "fill:var(--band)" }));
-    const used = [...new Set(fPts.flatMap((p) => p.ref ?? []))], rejected = [...new Set(fPts.flatMap((p) => p.rj ?? []))];
-    g.push(s("polyline", { "data-fair": "1", points: [...fPts.map((p) => `${px(p)},${y(p.f)}`), `${endX},${y(lastF.f)}`].join(" "), fill: "none", "stroke-dasharray": "6 4", "stroke-width": 1.5, style: `stroke:${INK}` },
-      s("title", {}, `Fair price. Used: ${used.length ? used.join(", ") : "none recorded"}. Rejected: ${rejected.length ? rejected.join(", ") : "none"}.`)));
-    for (const p of fPts) g.push(s("circle", { cx: px(p), cy: y(p.f), r: 2.5, style: `fill:${INK}` }));
+  const used = [...new Set(fPts.flatMap((p) => p.ref ?? []))], rejected = [...new Set(fPts.flatMap((p) => p.rj ?? []))];
+  const fairTitle = `Fair price. Used: ${used.length ? used.join(", ") : "none recorded"}. Rejected: ${rejected.length ? rejected.join(", ") : "none"}.`;
+  const segs = [];
+  for (const p of fPts) {
+    const cur = segs[segs.length - 1];
+    if (cur && ms(p) - ms(cur[cur.length - 1]) <= GAP_MS) cur.push(p);
+    else segs.push([p]);
+  }
+  const endX = x(nowMs);
+  segs.forEach((seg, i) => {
+    const last = seg[seg.length - 1];
+    const reachesNow = i === segs.length - 1 && nowMs - ms(last) <= GAP_MS;
+    const tail = reachesNow ? { f: liveFair ? liveFair.f : last.f, u: liveFair ? liveFair.u : last.u } : null;
+    const up = seg.map((p) => `${px(p)},${y(p.f + (p.u ?? 0))}`);
+    const dn = seg.map((p) => `${px(p)},${y(p.f - (p.u ?? 0))}`).reverse();
+    if (tail) { up.push(`${endX},${y(tail.f + (tail.u ?? 0))}`); dn.unshift(`${endX},${y(tail.f - (tail.u ?? 0))}`); }
+    if (up.length > 1) g.push(s("polygon", { points: [...up, ...dn].join(" "), style: "fill:var(--band)" }));
+    g.push(s("polyline", { "data-fair": "1", points: [...seg.map((p) => `${px(p)},${y(p.f)}`), ...(tail ? [`${endX},${y(tail.f)}`] : [])].join(" "), fill: "none", "stroke-dasharray": "6 4", "stroke-width": 1.5, style: `stroke:${INK}` },
+      s("title", {}, fairTitle)));
+  });
+  for (const p of fPts) g.push(s("circle", { cx: px(p), cy: y(p.f), r: 2.5, style: `fill:${INK}` }));
+  if (liveFair && !(segs.length && nowMs - ms(fPts[fPts.length - 1]) <= GAP_MS)) {
+    g.push(s("circle", { "data-fair-now": "1", cx: endX, cy: y(liveFair.f), r: 3, style: `fill:${INK}` }, s("title", {}, "Fair price now, from the agent's status. No record line leads to it.")));
   }
 
   const edge = [];
