@@ -502,3 +502,72 @@ def test_no_f_this_tick_never_reuses_latest(paper: tuple[Any, FakePrism], monkey
     ag.tick(NOW + timedelta(seconds=10))
     assert ag.prices.latest(WALKING_MARKET) is not None  # kept for loss marking (R96)
     assert ag.strategy.views[-1].fair is None
+
+
+# --- after 09: the real strategy and pricer through the tick ---------------------------------------------------
+
+
+def _real_strategy(ag: Any) -> None:
+    from mercatrix import strategy as strategy_mod
+
+    ag.strategy = strategy_mod.make_strategy(ag.policy)
+
+
+def _quote_feed(ag: Any, monkeypatch: pytest.MonkeyPatch, prob: dict[str, float | None]) -> None:
+    """The walking reference answers its recorded quote with yes_prob = prob["p"] (50c: both sides inside the band)."""
+    import dataclasses
+
+    real_latest = ag.feeds.latest
+
+    def latest(key: Any) -> Any:
+        q = real_latest(key)
+        return q if q is None else dataclasses.replace(q, yes_prob=0.5 if prob["p"] is None else prob["p"])
+
+    monkeypatch.setattr(ag.feeds, "latest", latest)
+
+
+def _walking(out: list[Decision]) -> list[Decision]:
+    return [d for d in out if d.market == WALKING_MARKET]
+
+
+@pytest.mark.parametrize("bad", [float("nan"), 1.5, -0.1])
+def test_no_finite_f_refuses_and_never_quotes_from_latest(paper: tuple[Any, FakePrism],
+                                                           monkeypatch: pytest.MonkeyPatch, bad: float) -> None:
+    """09 item 1 and gate-09 M1: a tick whose reference gives no finite F in [0, 1] (NaN, 1.5, -0.1) gets Refuse
+    no_usable_reference with no quote, and cancels the resting quote; PriceBook.latest keeps the last F for loss
+    marking only."""
+    ag, fake = paper
+    _real_strategy(ag)
+    prob: dict[str, float | None] = {"p": None}
+    _quote_feed(ag, monkeypatch, prob)
+    first = _walking(ag.tick(NOW))
+    assert [d.kind for d in first] == [DecisionKind.QUOTE]
+    assert len(fake.resting()) == 2
+    last_f = ag.prices.latest(WALKING_MARKET)
+    prob["p"] = bad
+    (d,) = _walking(ag.tick(NOW + timedelta(seconds=10)))
+    assert (d.kind, d.code, d.quote) == (DecisionKind.REFUSE, "no_usable_reference", None)
+    assert d.reprice_phase == "cancel"  # R134: the Refuse carries the cancel of both resting legs
+    assert fake.resting() == []
+    assert ag.prices.latest(WALKING_MARKET) == last_f
+    assert ag.strategy is not None and ag.risk.side_resume(WALKING_MARKET) == {"BUY_YES": 0, "BUY_NO": 0}
+
+
+def test_flapping_fair_no_churn_with_orders(paper: tuple[Any, FakePrism], monkeypatch: pytest.MonkeyPatch) -> None:
+    """R134(a) with a pass-through review (so orders really rest): F on, off, on, off, on: one cancel, then no
+    requote while the fair price flaps; with F steady for 3 ticks the market quotes again."""
+    ag, fake = paper
+    _real_strategy(ag)
+    prob: dict[str, float | None] = {"p": None}
+    _quote_feed(ag, monkeypatch, prob)
+    seen: list[Decision] = []
+    for i, p in enumerate([None, float("nan"), None, float("nan"), None]):
+        prob["p"] = p
+        seen += _walking(ag.tick(NOW + timedelta(seconds=10 * i)))
+    assert seen[0].kind == DecisionKind.QUOTE
+    assert sum(d.reprice_phase == "cancel" for d in seen) == 1
+    assert all(d.kind != DecisionKind.QUOTE for d in seen[1:])
+    places = len(fake.places)
+    codes = [_walking(ag.tick(NOW + timedelta(seconds=10 * i)))[-1].code for i in range(5, 9)]
+    assert codes[:2] == ["resume_wait", "resume_wait"] and "quote" in codes[2:]
+    assert len(fake.places) > places
