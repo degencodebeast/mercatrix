@@ -37,7 +37,7 @@ from mercatrix.domain import (
     TryAnswer,
     Usd,
 )
-from mercatrix.feeds.keys import DIP_60K_SLUG
+from mercatrix.feeds.keys import DIP_60K_SLUG, base_market
 from mercatrix.identity.check import identity_check, ref_requests
 from mercatrix.identity.rules import RuleBook, SpendMeter, normalize
 from mercatrix.store import EventKind, Store, StoreEvent
@@ -389,8 +389,6 @@ def _ref_of(refs: Sequence[RefMarket], key: RefKey | None) -> RefMarket | None:
     its market on venue and the feed's own market name."""
     if key is None:
         return None
-    from mercatrix.feeds.keys import base_market
-
     return next((x for x in refs if x.key == key or (x.key.venue == key.venue and base_market(x.key) == base_market(key))), None)
 
 
