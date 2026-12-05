@@ -418,3 +418,10 @@ def test_fair_price_never_clips_nan(monkeypatch: pytest.MonkeyPatch) -> None:
     assert out is None or all(map(math.isfinite, (out.fair, out.u, out.sigma_f)))
     monkeypatch.setattr(pricer, "_sigma_f", lambda *a: math.nan)
     assert fair_price(M, ids, qs, None, T0, P) is None
+
+
+def test_tiny_weight_floor_single_source_no_f() -> None:
+    """M3a rule: a non-finite weight is a non-finite intermediate, also with one source: no F."""
+    p = dataclasses.replace(P, u_weight_floor=1e-160, u_age_rate_min=1e-300, sigma_f_floor=1e-300)
+    assert fair_price(M, [ident(DERIBIT, MatchClass.SAME)], [quote(DERIBIT, 0.30)], None, T0, p) is None
+    assert fair_price(M, [ident(DERIBIT, MatchClass.SAME)], [quote(DERIBIT, 0.30)], None, T0, P) is not None
