@@ -87,7 +87,7 @@ class DeribitFeed:
                     f"{expiry.day} {expiry:%B %Y} at 08:00 UTC. Delivery price: time-weighted average of the "
                     f"Deribit {cur} index ({cur.lower()}_usd) as measured between 07:30 and 08:00 UTC on the "
                     "expiry date."
-                ) if strike.isdigit() else name,
+                ) if strike.isascii() and strike.isdigit() else name,
                 close_time=expiry,
                 is_mirror=False,
             ))

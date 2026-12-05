@@ -213,3 +213,25 @@ def test_ewma_rejects_nonpositive_half_life() -> None:
     from mercatrix.feeds.model import EwmaVol
     with pytest.raises(ValueError):
         EwmaVol(sigma0=0.7, halflife_s=0.0, floor=0.05)
+
+
+def test_deribit_no_non_feederror() -> None:
+    # (a) instrument_name is a list: the row is ignored, refresh and poll do not raise.
+    feed = DeribitFeed(_client(_deribit_with(_deribit_row(instrument_name=["x"]))), 5.0, clock=lambda: NOW)
+    hub = FeedHub([feed])
+    key = RefKey("deribit", "BTC-18DEC26-60000-C", "60000")
+    req = RefRequest(key, TARGET, 60000.0)
+    hub.poll([req])
+    assert hub.is_stale(key, NOW, P)
+    assert list(hub.markets()) == []
+    # (b) creation_timestamp 10**20: OSError or OverflowError becomes FeedError, the hub marks it stale.
+    feed = DeribitFeed(_client(_deribit_with(_deribit_row(creation_timestamp=10**20))), 5.0, clock=lambda: NOW)
+    hub = FeedHub([feed])
+    hub.poll([req])
+    assert hub.latest(key) is None and hub.is_stale(key, NOW, P)
+    # (c) strike "²" passes str.isdigit() but int() fails: markets() must not raise.
+    name = "BTC-18DEC26-²-C"
+    feed = DeribitFeed(_client(_deribit_with(_deribit_row(instrument_name=name))), 5.0, clock=lambda: NOW)
+    hub = FeedHub([feed])
+    markets = list(hub.markets())
+    assert all(m.key.market != name or m.rules_text == name for m in markets)
