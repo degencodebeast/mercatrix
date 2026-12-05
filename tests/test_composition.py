@@ -93,7 +93,8 @@ def test_factory_swap_changes_behavior(tmp_path: Path, monkeypatch: pytest.Monke
     after = agent_mod.build(rt, Secrets(role="agent"))
     view = MarketView(before.read.get_markets()[0], (), None, "none", None, (), 0.0, (), frozenset(), None,  # type: ignore[arg-type]
                       datetime.now(UTC))
-    assert before.strategy.decide(view, before.policy)[0].kind == DecisionKind.HOLD
+    real = before.strategy.decide(view, before.policy)[0]  # the real strategy: no reference -> Refuse
+    assert (real.kind, real.code) == (DecisionKind.REFUSE, "no_reference")
     assert after.strategy.decide(view, after.policy)[0].code == "fake"
     assert Path(agent_mod.__file__).read_bytes() == agent_src
 
@@ -147,7 +148,8 @@ def test_every_module_has_stub_flag_or_is_contract() -> None:
             "mercatrix.ledger", "mercatrix.venue.prism_wire", "mercatrix.venue.signer", "mercatrix.venue.chain",
             "mercatrix.venue.accounts", "mercatrix.venue.endpoints", "mercatrix.venue.prism_orders",
             "mercatrix.venue.prism_read", "mercatrix.venue.fake", "mercatrix.venue.book", "mercatrix.venue",
-            "mercatrix.executor", "mercatrix.ops"}
+            "mercatrix.executor", "mercatrix.ops",
+            "mercatrix.pricer", "mercatrix.strategy"}
     names = [m.name for m in pkgutil.walk_packages(mercatrix.__path__, "mercatrix.")] + ["mercatrix"]
     for name in names:
         mod = importlib.import_module(name)

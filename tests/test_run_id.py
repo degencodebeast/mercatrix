@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from conftest import PAPER_POLICY, REPO_ROOT
+from test_tick import use_hold_strategy
 from walking_feeds import use_recorded_feeds
 
 from mercatrix import agent as agent_mod
@@ -44,6 +45,7 @@ def _short(uaid: str) -> str:
 
 def test_run_id_on_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     use_recorded_feeds(monkeypatch)
+    use_hold_strategy(monkeypatch)
     ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
     ag.startup()
     ag.tick(T0)

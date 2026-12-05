@@ -32,5 +32,6 @@ def test_u_at_age_contract() -> None:
     f = FairPrice(MarketId("m1"), Prob(0.4), Prob(0.03), 0.01, (KEY,), T0)
     u = pricer.u_at_age(f, 30.0, p)
     assert 0.0 <= u <= 1.0
-    assert u >= f.u  # a stub never narrows u
-    assert pricer.STUB is True  # ticket 9 implements it
+    assert u >= f.u  # u never narrows with age
+    assert pricer.u_at_age(f, 0.0, p) == f.u  # age 0: the base u
+    assert pricer.u_at_age(f, 600.0, p) > u > f.u  # grows with age

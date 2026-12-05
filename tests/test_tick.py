@@ -17,6 +17,7 @@ import mercatrix.identity.check
 from mercatrix import agent as agent_mod
 from mercatrix import pricer as pricer_mod
 from mercatrix import review as review_mod
+from mercatrix import risk as risk_mod
 from mercatrix.domain import (
     Book,
     BookOrder,
@@ -95,6 +96,19 @@ def _quote(market: MarketId) -> Decision:
 class QuoteStrategy:
     def decide(self, v: MarketView, p: Policy) -> list[Decision]:
         return [_quote(v.market.market)]
+
+
+class HoldAll:
+    """A fixed Hold strategy: tests of the record and status plumbing do not test the strategy."""
+
+    def decide(self, v: MarketView, p: Policy) -> list[Decision]:
+        f = v.fair
+        return [Decision(v.market.market, DecisionKind.HOLD, "hold_fake", "fixed hold", None, None,
+                         f.fair if f else None, f.u if f else None, None, None, None)]
+
+
+def use_hold_strategy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("mercatrix.strategy.make_strategy", lambda p: HoldAll())
 
 
 class ApproveAll(RiskGate):
@@ -181,6 +195,7 @@ def _passthrough_recheck(calls: list[str]) -> Callable[..., Decision]:
 
 def test_tick_appends_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     use_recorded_feeds(monkeypatch)
+    use_hold_strategy(monkeypatch)
     ag = _build(tmp_path)
     ag.startup()
     assert list(ag.store.events("status")) == []
@@ -200,7 +215,7 @@ def test_tick_appends_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no
     assert rows[0]["last_kind"] == "hold"
     q = ag.feeds.latest(walking_dated_key())  # identity keys it with the target time
     assert q is not None
-    assert rows[0]["fair"] == q.yes_prob  # F from the recorded Deribit quote (stub pricer passes it through)
+    assert rows[0]["fair"] == q.yes_prob  # F from the recorded Deribit quote (one source: F is its price)
 
 
 class TwoMarketRead:
@@ -266,12 +281,18 @@ def test_e2e_tick_real_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no
     from mercatrix.web import make_app
 
     ag = _build(tmp_path)
+    if getattr(risk_mod, "STUB", False):  # lifts by itself when the real RiskGate lands (ticket 4a)
+        ag.risk = ApproveAll(ag.policy, ag.store)
     ag.startup()
     out = ag.tick(NOW)
     assert [d.market for d in out] == [WALKING_MARKET]
     recs = _records(tmp_path)
     assert [r["k"] for r in recs] == ["config", out[0].kind.value]
     assert recs[1]["m"] == WALKING_MARKET
+    # the real strategy's Quote reaches the log (as the veto stub's Hold until ticket 10)
+    assert (recs[1]["k"], recs[1]["code"]) == (("hold", "veto_hold") if getattr(review_mod, "STUB", False)
+                                               else ("quote", "quote"))
+    assert recs[1]["mc"] == "ADJUSTABLE" and recs[1]["u"] > 0
     q = ag.feeds.latest(walking_dated_key())  # identity keys it with the target time
     assert q is not None
     assert recs[1]["f"] == round(q.yes_prob * 100, 1)  # F came through the feeds and the pricer
@@ -299,7 +320,17 @@ def test_factory_swap_through_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     (tmp_path / "b").mkdir()
     before = _build(tmp_path / "a")
     before.startup()
-    assert [d.code for d in before.tick(NOW)] == ["stub"]
+    decided: list[Decision] = []
+    real_decide = before.strategy.decide
+
+    def spy(v: MarketView, p: Policy) -> list[Decision]:
+        out = real_decide(v, p)
+        decided.extend(out)
+        return out
+
+    monkeypatch.setattr(before.strategy, "decide", spy)
+    before.tick(NOW)
+    assert [(d.kind, d.code) for d in decided] == [(DecisionKind.QUOTE, "quote")]  # the real strategy
     monkeypatch.setattr("mercatrix.strategy.make_strategy", lambda p: RefuseAll())
     after = _build(tmp_path / "b")
     after.startup()
@@ -319,6 +350,7 @@ class CountingChain(StubChain):
 
 def test_paper_never_submits_hcs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     use_recorded_feeds(monkeypatch)
+    use_hold_strategy(monkeypatch)
     import mercatrix.venue as venue_mod
 
     chain = CountingChain()
