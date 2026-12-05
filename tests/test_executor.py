@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 from venue_fakes import MARKET, NOW, M, clients, fake_with_market, order
 
@@ -141,8 +141,7 @@ _book_orders = st.lists(st.tuples(st.sampled_from(["BUY_YES", "BUY_NO"]), st.int
 def test_no_place_ever_crosses(tmp_path_factory: pytest.TempPathFactory, book: list[tuple[str, int]],
                                bid: int | None, ask: int | None) -> None:
     """Property (R10): for any book and any quote on the cent grid, no place crosses or touches."""
-    if bid is None and ask is None or (bid is not None and ask is not None and bid >= ask):
-        return
+    assume(not (bid is None and ask is None or (bid is not None and ask is not None and bid >= ask)))
     fake = fake_with_market()
     fake.seed(M, [order(f"f{i}", s, c * 10_000) for i, (s, c) in enumerate(book)])  # type: ignore[arg-type]
     r = rig(tmp_path_factory.mktemp("x"), fake)

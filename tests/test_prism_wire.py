@@ -79,7 +79,7 @@ def test_uuid7_real_prism_id() -> None:
 def test_new_uuid7_round_trips_its_time(now: datetime) -> None:
     i = w.new_uuid7(now)
     t = w.uuid7_time(i, now)
-    assert t is not None and abs((now - t).total_seconds()) < 0.001
+    assert t is not None and timedelta(0) <= now - t < timedelta(milliseconds=1)  # floored to the ms
 
 
 _orders = st.builds(

@@ -15,7 +15,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from mercatrix.domain import (
@@ -176,10 +176,12 @@ def _int(v: int | bytes) -> int:
 
 # --- UUIDv7 (R16, R28) ----------------------------------------------------------------------
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
 
 def new_uuid7(now: datetime) -> IntentId:
     """A UUIDv7 made by our client BEFORE send (R16): 48-bit Unix ms, version 7, variant 10, random rest."""
-    ms = int(now.timestamp() * 1000) & ((1 << 48) - 1)
+    ms = ((now - _EPOCH) // timedelta(milliseconds=1)) & ((1 << 48) - 1)  # exact: no float rounding
     rand = int.from_bytes(os.urandom(10), "big")
     value = (ms << 80) | (0x7 << 76) | ((rand >> 62) & 0xFFF) << 64 | (0b10 << 62) | (rand & ((1 << 62) - 1))
     h = f"{value:032x}"
@@ -198,7 +200,7 @@ def uuid7_time(intent: IntentId, now: datetime) -> datetime | None:
         return None
     if (value >> 76) & 0xF != 7 or (value >> 62) & 0b11 != 0b10:
         return None
-    t = datetime.fromtimestamp((value >> 80) / 1000, UTC)
+    t = _EPOCH + timedelta(milliseconds=value >> 80)
     return None if t > now else t
 
 
