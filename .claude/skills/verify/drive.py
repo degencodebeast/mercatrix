@@ -268,8 +268,10 @@ def main() -> int:
             board = go(f"/board#receipt={hbar_seq}", "board", tall)
             check(board, "board", [">PAPER<", "EXPERIMENTAL \u00b7 NOT_PROVEN_EDGE", "reads the rules of each new market", "<tr data-seq=",
                                    "Decision ladder", "Decision receipt", "Pipeline", "Timeline: HBAR", 'aria-label="ACTIVE"', "Quoting inside the limits"], failures)
-            if board.count('class="ladder') < 2:
-                failures.append("board: the ladder grid shows fewer than 2 ladders")
+            if "Decision ladder per market" in board:
+                failures.append("board: the ladder grid title 'Decision ladder per market' is on /board (D1: one ladder; the grid is on #markets)")
+            if board.count('class="ladder"') + board.count('class="ladder stale"') != 1:
+                failures.append("board: /board must draw exactly one ladder (D1)")
             check(go(f"/board#receipt={hbar_seq}", "fold-hbar", wide), "fold-hbar", ["Timeline: HBAR"], failures)
             check(go(f"/board#receipt={seqs['cut']}", "fold-btc", wide), "fold-btc", ["Timeline: BTC"], failures)
             cut = go(f"/board#receipt={seqs['cut']}", "receipt-cut-clause", tall)
