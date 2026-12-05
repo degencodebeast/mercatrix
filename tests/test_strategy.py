@@ -872,6 +872,19 @@ def test_fed_unproven_side_holds() -> None:
     assert kinds(STRAT.decide(view(fair(0.50)), P)) == [(DecisionKind.QUOTE, "quote")]
 
 
+def test_fed_kalshi_adjustable_ref_is_fed_different_is_not() -> None:
+    """F-07k-2 (R135): a Kalshi H0 reference that is ADJUSTABLE (the complement mapping) counts as a Fed ref and the
+    market Holds fed_side_unproven; the same ref as DIFFERENT never does (a rejected ref is not a Fed ref)."""
+    from mercatrix.feeds.keys import KALSHI_FED_H0
+
+    k = RefKey("kalshi", KALSHI_FED_H0, None)
+    adj = STRAT.decide(view(fair(0.97, src=k), (usable(k, MatchClass.ADJUSTABLE),)), P)
+    assert kinds(adj) == [(DecisionKind.HOLD, "fed_side_unproven")] and adj[0].quote is None
+    diff = IdentityResult(M, k, MatchClass.DIFFERENT, ("clause",), None, None, None, None)
+    out = STRAT.decide(view(fair(0.50), (usable(), diff)), P)
+    assert kinds(out) == [(DecisionKind.QUOTE, "quote")]
+
+
 def test_strategy_imports_no_network_module() -> None:
     """ADR 0001, R62: strategy.py imports no module that itself imports httpx (or another network client); the shared
     reference keys come from the pure feeds.keys module."""
