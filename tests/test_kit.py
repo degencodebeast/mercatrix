@@ -172,3 +172,12 @@ def test_init_permission_error_is_a_clear_message(tmp_path: Path, kit_env: Path,
         d.chmod(0o755)
     err = capsys.readouterr().err
     assert "cannot write" in err and "Traceback" not in err
+
+
+def test_init_prints_the_approve_command_through_uv(tmp_path: Path, kit_env: Path,
+                                                    capsys: pytest.CaptureFixture[str]) -> None:
+    """Ticket 25: the printed approve line runs through uv, like the README and the run panel."""
+    kit.main(["init", "--dir", str(tmp_path / "clone")])
+    out = capsys.readouterr().out
+    assert "uv run python -m mercatrix.ops approve --usd" in out
+    assert " python -m mercatrix.ops approve" not in out.replace("uv run python -m", "")
