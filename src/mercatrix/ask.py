@@ -219,7 +219,7 @@ class AskPanel:
             try:
                 rows = self._records()
                 status = self._status()
-            except Exception as e:  # a failed public read: no call, a fixed answer
+            except (httpx.HTTPError, ValueError, OSError) as e:  # a failed public read: no call, a fixed answer
                 log.warning("ask: records or status read failed: %s", type(e).__name__)
                 return _cannot()
             user, seqs = self._context(rows, status, question)

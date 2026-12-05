@@ -323,3 +323,15 @@ def test_paper_records_source_reads_the_jsonl(tmp_path: Path) -> None:
     path.write_bytes(b'{"seq":1,"rec":{"k":"hold","why":"w"}}\n{"seq":2,"rec":{"k":"refuse"}}\n')
     got = ask_mod.paper_records(str(path))
     assert [s for s, _ in got] == [1, 2] and got[1][1] == {"k": "refuse"}
+
+
+def test_a_failed_records_read_fails_closed_with_no_call(tmp_path: Path) -> None:
+    import httpx
+
+    def boom() -> list[tuple[int, dict[str, Any]]]:
+        raise httpx.ConnectError("mirror down")
+
+    rig = Rig(tmp_path, records=boom)
+    body = rig.post().json()
+    assert body["kind"] == "cannot" and body["answer"].startswith(CANNOT)
+    assert rig.llm.calls == [] and rig.kinds() == []
