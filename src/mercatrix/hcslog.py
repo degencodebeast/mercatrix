@@ -44,6 +44,7 @@ class RecordLog(Protocol):
     def submit(self, record: bytes, timeout_s: float) -> HcsReceipt: ...
     def latest_config_hash(self) -> str | None: ...
     def last_sequence(self) -> int | None: ...
+    def read_error(self) -> str | None: ...  # Q-04b-G: why the topic state is UNKNOWN (a failed read), else None
 
 
 _LINE_HEAD = b'{"seq":'
@@ -253,6 +254,9 @@ class JsonlLog(_LogBase):
     def last_sequence(self) -> int | None:
         return self._seq or None
 
+    def read_error(self) -> str | None:
+        return None  # a local file read has no UNKNOWN state
+
 
 class HcsLog(_LogBase):
     """LIVE (R49): the topic owner writes through the Chain port. Every submit reads the receipt status. A FAILED
@@ -269,6 +273,7 @@ class HcsLog(_LogBase):
         self._seq: int | None = None
         self._config_hash: str | None = None
         self._loaded = False
+        self._read_error: str | None = None
 
     def submit(self, record: bytes, timeout_s: float) -> HcsReceipt:
         """Raises UnknownRecordKind or RecordTooLarge before anything is sent; never for a chain failure."""
@@ -307,9 +312,11 @@ class HcsLog(_LogBase):
         self._loaded = True
         try:
             msgs = self.chain.topic_messages(self.topic_id, None)
-        except Exception:  # noqa: BLE001 - a mirror failure leaves sequence and hash unknown
+        except Exception as e:  # noqa: BLE001 - a mirror failure leaves sequence and hash UNKNOWN (Q-04b-G)
             _LOG.exception("mirror read of the topic failed; sequence and config hash unknown")
+            self._read_error = f"the mirror read of the topic failed ({type(e).__name__})"
             return
+        self._read_error = None
         if self._seq is None and msgs:
             self._seq = len(msgs)
         if self._config_hash is None:
@@ -331,6 +338,13 @@ class HcsLog(_LogBase):
         if self._seq is None:
             self._load()
         return self._seq
+
+    def read_error(self) -> str | None:
+        """Q-04b-G: a failed topic read is UNKNOWN, not a first run. Asking again retries the read once."""
+        if self._loaded and self._read_error is not None and self._seq is None and self._config_hash is None:
+            self._loaded = False
+            self._load()
+        return self._read_error
 
 
 def make_record_log(p: Policy, chain: Chain | None, topic_id: str | None, jsonl_path: str, uaid: str) -> RecordLog:

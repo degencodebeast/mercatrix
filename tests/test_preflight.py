@@ -139,6 +139,9 @@ def test_secrets_and_key_fail_in_live(monkeypatch: pytest.MonkeyPatch, tmp_path:
         def last_sequence(self) -> int | None:
             return None
 
+        def read_error(self) -> str | None:
+            return None
+
     r = preflight_mod.preflight(p, h, str(pol), FakeChain(), NoLog(), SqliteStore(str(tmp_path / "s.db")),  # type: ignore[arg-type]
                                 signer)
     failed = {c.name: c.detail for c in r.checks if c.result == "FAIL"}

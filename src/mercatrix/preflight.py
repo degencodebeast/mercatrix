@@ -107,6 +107,8 @@ def preflight(
 
     def policy_hash() -> str | None:
         latest = log.latest_config_hash()
+        if (err := log.read_error()) is not None:
+            return f"FAIL: {err}: the config hash is unknown (R37)"
         if latest is None or latest == policy_hash_hex or commit_policy:
             return None
         return "FAIL: Policy hash differs from the latest config record (start --commit-policy)"
@@ -132,6 +134,8 @@ def preflight(
         return None
 
     def store_missing() -> str | None:
+        if (err := log.read_error()) is not None:
+            return f"FAIL: {err}: the topic is unknown (R37)"
         if _store_empty(store) and log.last_sequence() is not None:
             return "FAIL: the Store is empty but the topic is not (store_missing)"
         return None
