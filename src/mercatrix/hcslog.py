@@ -270,7 +270,7 @@ class HcsLog(_LogBase):
             status = tx.status
             if status == "SUCCESS" and seq is None:
                 status = "UNKNOWN"
-        except Exception:
+        except Exception:  # noqa: BLE001 - any chain failure is an UNKNOWN write, never a raise (R49)
             _LOG.exception("HCS submit raised; the write is UNKNOWN")
             status = "UNKNOWN"
         if status == "SUCCESS" and seq is not None:
@@ -295,7 +295,7 @@ class HcsLog(_LogBase):
         self._loaded = True
         try:
             msgs = self.chain.topic_messages(self.topic_id, None)
-        except Exception:
+        except Exception:  # noqa: BLE001 - a mirror failure leaves sequence and hash unknown
             _LOG.exception("mirror read of the topic failed; sequence and config hash unknown")
             return
         if self._seq is None and msgs:

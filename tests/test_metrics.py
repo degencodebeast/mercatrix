@@ -103,7 +103,7 @@ def test_metrics_empty() -> None:
 
 
 def _run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-m", "mercatrix.metrics", *args],  # noqa: S603 - fixed argv
+    return subprocess.run([sys.executable, "-m", "mercatrix.metrics", *args],
                           capture_output=True, text=True, cwd=REPO_ROOT, check=True,
                           env={"PYTHONPATH": str(REPO_ROOT / "src"), "PATH": ""})
 

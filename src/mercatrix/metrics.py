@@ -116,7 +116,7 @@ def fetch_topic_records(topic: str, mirror_base_url: str, transport: httpx.BaseT
     records are skipped."""
     out: list[DecisionRecord] = []
     with httpx.Client(base_url=mirror_base_url.rstrip("/"), timeout=15.0, transport=transport) as http:
-        path: str | None = f"/api/v1/topics/{topic}/messages"
+        path = f"/api/v1/topics/{topic}/messages"
         params: dict[str, str] | None = {"limit": "100", "order": "asc"}
         for _ in range(10_000):  # a hard stop against a paging loop
             r = http.get(path, params=params)
@@ -127,9 +127,10 @@ def fetch_topic_records(topic: str, mirror_base_url: str, transport: httpx.BaseT
                     out.append(decode(base64.b64decode(row["message"])))
                 except ValueError:
                     continue
-            path, params = (data.get("links") or {}).get("next"), None
-            if not path:
+            nxt = (data.get("links") or {}).get("next")
+            if not nxt:
                 return out
+            path, params = nxt, None
     raise RuntimeError("mirror node paging did not end")
 
 

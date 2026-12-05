@@ -54,7 +54,7 @@ def test_uaid_recompute() -> None:
     expected = f"uaid:aid:{out};uid=0;registry=self;proto=hybrid;nativeId=hedera:testnet:0.0.4242"
     assert compute_uaid("0.0.4242", "testnet") == expected
     assert 120 <= len(expected) <= 175
-    ran = subprocess.run(  # noqa: S603 - fixed argv, no shell
+    ran = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "recompute_uaid.py"), "0.0.4242", "--network", "testnet"],
         capture_output=True, text=True, check=True, cwd=REPO_ROOT,
     )
