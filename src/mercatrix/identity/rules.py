@@ -46,6 +46,8 @@ LLM_FAIL = "llm_fail"  # R56: non-end_turn stop, refusal, schema error, API erro
 QUOTE_MIN_CHARS = 12
 QUOTE_MIN_WORDS = 2
 
+PERIOD_RE = re.compile(r"\d{4}-(0[1-9]|1[0-2])")  # reference_period: YYYY-MM
+
 DISCRETE_UNDERLYINGS = frozenset({"US_UNEMPLOYMENT_U3"})
 _POINT = frozenset({"single_reading", "average_window"})
 
@@ -227,7 +229,7 @@ def check_read(read: RuleRead, title: str, text: str) -> list[str]:
                 problems.append("observation_time_utc has no UTC offset")
         except ValueError:
             problems.append("observation_time_utc is not ISO 8601")
-    if read.reference_period and not re.fullmatch(r"\d{4}-\d{2}", read.reference_period):
+    if read.reference_period and not PERIOD_RE.fullmatch(read.reference_period):
         problems.append("reference_period is not YYYY-MM")
     return problems
 
@@ -288,6 +290,8 @@ def classify(venue: RuleRead, ref: RuleRead | None, max_gap_h: float) -> tuple[M
         a, b = v.threshold, r.threshold
         if a is None or b is None or abs(a - b) > 1e-4 * max(abs(a), abs(b)):
             return MatchClass.DIFFERENT, [f"threshold {a} vs {b}"]
+        if a != b:  # inside the tolerance, but not equal: never strict SAME
+            why.append(f"threshold {a} vs {b} (inside 1e-4 tolerance)")
         if cv != cr:
             why.append(f"comparison {cv} vs {cr} (equality, small on continuous data)")
 

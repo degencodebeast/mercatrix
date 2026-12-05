@@ -287,3 +287,78 @@ def test_real_reads_pass_span_rules() -> None:
             assert check_read(recorded(tid, tag), row["title"], row["text"]) == [], (tag, tid)
     for (title, text), read in walking_reader().extra.items():
         assert check_read(read, title, text) == []
+
+
+# --- mutant killers (gate 08, Sonnet half) ---------------------------------------------------------
+
+
+def test_classify_edges() -> None:
+    btc = hand_read("prism_btc_dec16")
+    same = btc.model_copy(update={"evidence_quotes": []})
+    assert classify(btc, same.model_copy(update={"threshold": 60100.0}), MAX_GAP_H)[0] == MatchClass.DIFFERENT
+    assert classify(btc, same.model_copy(update={"threshold": 60005.0}), MAX_GAP_H)[0] == MatchClass.ADJUSTABLE
+    other = same.model_copy(update={"underlying": "OTHER"})
+    assert classify(other, other, MAX_GAP_H)[0] == MatchClass.DIFFERENT
+    cls, why = classify(btc, same.model_copy(update={"comparison": "le"}), MAX_GAP_H)
+    assert cls == MatchClass.DIFFERENT and "other side" in why[0]
+    fed = hand_read("prism_fed_dec")
+    cls, why = classify(fed, fed.model_copy(update={"reference_period": "2027-01"}), MAX_GAP_H)
+    assert cls == MatchClass.DIFFERENT and "reference period" in why[0]
+    u3 = hand_read("prism_unemp_nov")
+    assert classify(u3, u3.model_copy(update={"reference_period": "2026-12"}), MAX_GAP_H)[0] == MatchClass.DIFFERENT
+    cls, why = classify(fed, fed.model_copy(update={"comparison": "no_change"}), MAX_GAP_H)
+    assert cls == MatchClass.ADJUSTABLE and why == ["complement mapping (CHANGE = 1 - NO CHANGE)"]
+
+
+def test_classify_gap_boundary_exact() -> None:
+    btc = hand_read("prism_btc_dec16")  # 2026-12-16T18:00Z
+    at = btc.model_copy(update={"observation_time_utc": "2026-12-19T18:00:00Z"})  # exactly 72 h
+    over = btc.model_copy(update={"observation_time_utc": "2026-12-19T18:01:00Z"})
+    assert classify(btc, at, 72.0)[0] == MatchClass.ADJUSTABLE
+    assert classify(btc, over, 72.0)[0] == MatchClass.DIFFERENT
+
+
+def test_cache_key_has_title_sibling_markets_read_twice(tmp_path: Path) -> None:
+    """R59: two sibling markets with the same rules and other titles never share a read."""
+    text = TEXTS["prism_btc_dec16"]["text"]
+    assert cache_key("BTC above $60,000?", text, {}) != cache_key("BTC above $70,000?", text, {})
+    reader = FakeRuleReader()
+    store = _store(tmp_path)
+    book = RuleBook(reader, SpendMeter(store, "agent", Usd(4.0)), store, False)
+    book.get_or_read("BTC above $60,000?", text, {}, "prism", MarketId("a"))
+    book.get_or_read("BTC above $70,000?", text, {}, "prism", MarketId("b"))
+    assert len(reader.calls) == 2
+
+
+def test_rule_text_reloaded_after_restart(tmp_path: Path) -> None:
+    """R101: a restart does not write the same (text, venue, key) again."""
+    store = _store(tmp_path)
+    row = TEXTS["poly_btc_dip_dec"]
+    k = RefKey("polymarket", "dip", None)
+    for _ in range(3):
+        RuleBook(FakeRuleReader(), SpendMeter(store, "agent", Usd(4.0)), store, True).get_or_read(
+            row["title"], row["text"], {}, "polymarket", k)
+    assert len(list(store.events("rule_text"))) == 1
+
+
+def test_failed_read_memo_in_process(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    reader = FakeRuleReader()
+    book = RuleBook(reader, SpendMeter(store, "agent", Usd(4.0)), store, False)
+    for _ in range(3):
+        res = book.get_or_read("unknown", "a text the fake cannot read", {}, "prism", MarketId("m"))
+        assert res.problems[0] == "llm_fail"
+    assert len(reader.calls) == 1
+
+
+def test_bad_reference_period_rejected_no_crash() -> None:
+    from mercatrix.domain import IdentityResult, MatchClass
+    from mercatrix.identity.check import ref_requests
+
+    row = TEXTS["prism_fed_dec"]
+    for bad in ("2026-13", "2026-00", "2026-1", "Dec 2026"):
+        read = recorded("prism_fed_dec").model_copy(update={"reference_period": bad})
+        assert "reference_period is not YYYY-MM" in check_read(read, row["title"], row["text"]), bad
+        r = IdentityResult(MarketId("m"), RefKey("kalshi", "k", None), MatchClass.ADJUSTABLE, (), read, None, None,
+                           None)
+        assert ref_requests([r]) == []  # no request, no crash

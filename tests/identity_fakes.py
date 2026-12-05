@@ -38,8 +38,8 @@ def _key(title: str, text: str) -> str:
 class FakeRuleReader:
     """RuleReader port fake. Looks the text up among the P3 texts; answers the recorded read.
 
-    With venue_metadata and a recorded `meta` read for that text, the `meta` read is returned
-    (P3 venue date fix). `extra` maps (title, text) to a read for texts outside P3. Unknown text:
+    When the venue_metadata holds the text's own P3 venue date and a recorded `meta` read exists, the
+    `meta` read is returned (P3 venue date fix); any other metadata gets the plain read. `extra` maps (title, text) to a read for texts outside P3. Unknown text:
     a fail-closed answer (None, cost, "schema_error").
     """
 
@@ -57,7 +57,9 @@ class FakeRuleReader:
             if _key(row["title"], row["text"]) == k:
                 if tid in self.overrides:
                     return self.overrides[tid], COST_PER_READ, "end_turn"
-                if venue_metadata and tid in READS["meta"]:
+                # the recorded "meta" read only when THIS text's venue date is sent (R55 date fix)
+                want = row.get("meta")
+                if want and tid in READS["meta"] and all(venue_metadata.get(k) == v for k, v in want.items()):
                     return recorded(tid, "meta"), COST_PER_READ, "end_turn"
                 return recorded(tid), COST_PER_READ, "end_turn"
         return None, COST_PER_READ, "schema_error"

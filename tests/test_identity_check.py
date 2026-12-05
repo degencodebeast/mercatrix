@@ -10,7 +10,7 @@ import httpx
 from identity_fakes import BTC_CLOSE, TEXTS, FakeRuleReader, prism_market, ref_market, walking_dated_key, walking_reader
 from test_feeds_make import gamma_reply
 
-from mercatrix.domain import MatchClass, RefKey, RefMarket, RefQuote, RefRequest, Usd
+from mercatrix.domain import IdentityResult, MatchClass, RefKey, RefMarket, RefQuote, RefRequest, Usd
 from mercatrix.feeds.polymarket import PolymarketFeed
 from mercatrix.feeds.price_model import PriceModelFeed
 from mercatrix.feeds.spot import SpotRead
@@ -47,6 +47,11 @@ def test_venue_date_fix(tmp_path: Path) -> None:
     assert [r.match for r in res] == [MatchClass.ADJUSTABLE]
     assert {"endDate": "2026-12-16T17:00:00Z"} in [c[2] for c in reader.calls]
     assert {"closes_at": "2026-12-16T18:00:00Z"} in [c[2] for c in reader.calls]
+    # a wrong venue date does not give the fixed read
+    wrong = RefMarket("polymarket", p5.key, p5.title, p5.rules_text, datetime(2025, 12, 16, 17, tzinfo=UTC), False)
+    (tmp_path / "w").mkdir()
+    book_w, _, _ = book_for(tmp_path / "w", FakeRuleReader())
+    assert identity_check(BTC, [wrong], book_w, None)[0].match == MatchClass.DIFFERENT
     # without the venue date the same text reads no time: DIFFERENT (the P5 miss)
     no_meta = RefMarket("polymarket", p5.key, p5.title, p5.rules_text, None, False)
     (tmp_path / "b").mkdir()
@@ -195,3 +200,40 @@ def test_large_deribit_list_bounded_reads(tmp_path: Path) -> None:
     assert len(reader.calls) == 1 + MAX_REFS_PER_VENUE
     # the nearest expiries of the BTC 60000 call inside the 72 h gap prior: 10 h, 14 h, 34 h away
     assert read_texts == [f"option BTC-{d}DEC26-60000-C" for d in (16, 17, 15)]
+
+
+def test_mirror_market_never_read(tmp_path: Path) -> None:
+    book, _, reader = book_for(tmp_path)
+    mirror = RefMarket("polymarket", DIP_KEY, DIP.title, DIP.rules_text, DIP_END, True)
+    res = identity_check(BTC, [mirror], book, None)
+    assert len(reader.calls) == 1 and refuse_code(res) == "no_reference"
+
+
+def test_strike_listed_ref_outside_gap_not_read(tmp_path: Path) -> None:
+    """One Deribit option 86 h after the Prism time (no top-3 cut hides it): filtered before any read."""
+    far = RefMarket("deribit", RefKey("deribit", "BTC-20DEC26-60000-C", "60000"), WALKING_REF_MARKET.title,
+                    WALKING_REF_MARKET.rules_text, datetime(2026, 12, 20, 8, tzinfo=UTC), False)
+    book, _, reader = book_for(tmp_path)
+    assert refuse_code(identity_check(BTC, [far], book, None)) == "no_reference"
+    assert len(reader.calls) == 1
+    near = RefMarket("deribit", RefKey("deribit", "BTC-19DEC26-60000-C", "60000"), WALKING_REF_MARKET.title,
+                     WALKING_REF_MARKET.rules_text, datetime(2026, 12, 19, 8, tzinfo=UTC), False)  # 62 h
+    identity_check(BTC, [near], book, None)
+    assert len(reader.calls) == 2
+
+
+def _r(ref: RefKey | None, match: MatchClass, *reasons: str) -> IdentityResult:
+    return IdentityResult(BTC.market, ref, match, reasons, None, None, None, None)
+
+
+def test_refuse_code_priority() -> None:
+    k1, k2 = RefKey("kalshi", "a", None), RefKey("kalshi", "b", None)
+    d = MatchClass.DIFFERENT
+    assert refuse_code([_r(k1, d, "llm_fail"), _r(k2, d, "read_gate")]) == "read_gate"
+    assert refuse_code([_r(k1, d, "llm_fail"), _r(k2, d, "no_llm_key")]) == "no_llm_key"
+    assert refuse_code([_r(k1, d, "llm_fail"), _r(k2, d, "llm_cap")]) == "llm_cap"
+    assert refuse_code([_r(k1, d, "x vs y"), _r(k2, d, "llm_fail")]) == "llm_fail"
+    assert refuse_code([_r(k1, d, DIP_CLAUSE)]) == "rejected_reference"
+    assert refuse_code([_r(None, d, "llm_cap"), _r(k1, d, "read_gate")]) == "llm_cap"  # the market itself first
+    assert refuse_code([]) == "no_reference"
+    assert refuse_code([_r(k1, MatchClass.ADJUSTABLE, "x"), _r(None, d, "llm_cap")]) is None

@@ -30,7 +30,7 @@ from mercatrix.domain import (
     RuleRead,
 )
 from mercatrix.feeds.keys import dated_key, key_text, record_ref, strike_text
-from mercatrix.identity.rules import RuleBook, classify
+from mercatrix.identity.rules import PERIOD_RE, RuleBook, classify
 from mercatrix.store import StoreEvent
 
 if TYPE_CHECKING:
@@ -184,6 +184,8 @@ def _target_time(v: RuleRead) -> datetime | None:
     if t is not None:
         return t
     if v.reference_period:  # decision or statistic: the end of the reference month [I]
+        if not PERIOD_RE.fullmatch(v.reference_period):
+            return None  # the read gate rejects such a period; never crash here
         y, mo = (int(x) for x in v.reference_period.split("-"))
         return datetime(y + mo // 12, mo % 12 + 1, 1, tzinfo=UTC)
     return None

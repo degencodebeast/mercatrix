@@ -13,7 +13,6 @@ import httpx
 import pytest
 from identity_fakes import READS, TEXTS
 
-from mercatrix import llm
 from mercatrix.domain import MarketId, Usd
 from mercatrix.identity.rules import LLM_FAIL, NO_LLM_KEY, RuleBook, SpendMeter, make_rule_book
 from mercatrix.llm import MODEL, AnthropicRuleReader, make_rule_reader
@@ -133,7 +132,24 @@ def test_key_builds_client_with_retries_and_timeout(monkeypatch: pytest.MonkeyPa
     r = make_rule_reader(Policy(mode="PAPER"), Secrets(role="agent", anthropic_api_key="test-not-a-key"))
     assert isinstance(r, AnthropicRuleReader)
     assert seen["api_key"] == "test-not-a-key"
-    assert seen["max_retries"] == llm.MAX_RETRIES and seen["timeout"] == llm.READ_TIMEOUT_S
+    assert seen["max_retries"] == 2 and seen["timeout"] == 20.0  # spec 7.3 SDK retries; hard timeout [I]
+    assert type(r) is AnthropicRuleReader and "Stub" not in type(r).__name__
+
+
+def test_rule_read_path_is_real_with_a_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Controller: llm keeps STUB = True for the veto half (ticket 10); the RuleReader half is real."""
+    msgs = FakeMessages(_resp("end_turn", GOOD))
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: SimpleNamespace(messages=msgs))
+    store = SqliteStore(str(tmp_path / "s.db"))
+    book = make_rule_book(Policy(mode="PAPER"), Secrets(role="agent", anthropic_api_key="test-not-a-key"), store,
+                          False)
+    assert type(book.reader) is AnthropicRuleReader
+    row = TEXTS["prism_btc_dec16"]
+    res = book.get_or_read(row["title"], row["text"], {}, "prism", MarketId("m"))
+    assert len(msgs.calls) == 1 and res.read is not None and res.stop_reason == "end_turn"
+    from mercatrix.identity import check, rules
+
+    assert not hasattr(rules, "STUB") and not hasattr(check, "STUB")
 
 
 def test_rule_text_cannot_forge_metadata() -> None:
