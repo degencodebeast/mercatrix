@@ -167,10 +167,12 @@ class OrderLedger:
         self.reconciled_through: datetime | None = None  # R19 complete-through mark: last full good read
         self._pos: dict[PrismKey, float] = {}  # R128: positions from the last good portfolio read
         self._counted: dict[PrismKey, float] = {}  # R128: fill size counted per position key, all time
+        self._counted_at_read: dict[PrismKey, float] = {}  # R128: _counted as it was at the last good read
         self._base: dict[IntentId, tuple[float, float]] = {}  # R128: (position, counted) when last seen
         self._reported: set[tuple[CauseTag, IntentId]] = set()  # each problem is reported once
         for e in store.events("fill"):
             self._fold(_fill_from(e.data))
+        self._counted_at_read = dict(self._counted)
 
     # --- reads --------------------------------------------------------------------------------
 
@@ -244,7 +246,8 @@ class OrderLedger:
             state=OrderState.PENDING_CREATE, missed_reads=0, created_at=now, ack_at=None, cancel_sent_at=None,
             gone_at=None, fair_at_quote=fair, reprice_tag=None, cancel_sends=0,
         )
-        self._base[intent] = self._snapshot(position_key(market, side))
+        key = position_key(market, side)  # position and counted fills from the same moment: the last read
+        self._base[intent] = (self._pos.get(key, 0.0), self._counted_at_read.get(key, 0.0))
         if reprice_id is not None:
             self._drop_tags(market, reprice_id)
 
@@ -384,6 +387,7 @@ class OrderLedger:
             self._base[i] = self._snapshot(position_key(o.market, o.side))
         for m, b in fresh.items():
             self._book_at[m] = b.read_at
+        self._counted_at_read = dict(self._counted)
         self.reconciled_through = now
         return problems
 

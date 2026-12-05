@@ -694,6 +694,19 @@ def test_two_gone_growth_not_reused(tmp_path: Path) -> None:
     assert list(led.fills()) == []
 
 
+def test_fill_between_reads_not_growth_of_new_order(tmp_path: Path) -> None:
+    """A fill counted after the last read and before a new place is not taken as the new order's growth."""
+    led, _ = new_ledger(tmp_path)
+    a = place(led, "i-a", size=1.0)
+    reconcile(led, at(1), {M: (bo("i-a"),)}, positions={})
+    led.on_fill(FillEvent(fill_id(a, 1.0), a, M, "BUY_YES", Usd(1.0), Micros(450_000), Usd(0.0)), at(2))
+    place(led, "i-b", size=1.0, price=440_000, now=at(3))
+    reconcile(led, at(11), {M: ()}, positions={yes(): 1.5})  # i-b miss 1
+    problems = reconcile(led, at(21), {M: ()}, positions={yes(): 1.5})  # i-b gone: its own growth is 0.5
+    assert [c for c, _ in problems] == ["reconcile_mismatch"]
+    assert led.order(IntentId("i-b")).filled == pytest.approx(0.5)
+
+
 def test_partial_growth_partial_fill_then_halt(tmp_path: Path) -> None:
     led, store = new_ledger(tmp_path)
     place(led, "i-1", size=1.0, price=420_000)
