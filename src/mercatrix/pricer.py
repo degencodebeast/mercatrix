@@ -65,9 +65,15 @@ def _sigma_floor(p: Policy) -> float:
     return p.sigma_f_floor / SQRT_S_PER_SQRT_H
 
 
+def _age_raw(u: float, sigma_f: float, age_s: float, p: Policy) -> float:
+    """The ONE age-term formula (R117, R96): u grows with sqrt(age), at the rate sigma_F, never below
+    u_age_rate_min. Not clipped: the caller decides what a non-finite value means."""
+    return u + max(sigma_f, p.u_age_rate_min / SQRT_S_PER_SQRT_H) * math.sqrt(max(age_s, 0.0))
+
+
 def _widen(u: float, sigma_f: float, age_s: float, p: Policy) -> Prob:
-    """The age term (R117, R96): u grows with sqrt(age), at the rate sigma_F, never below u_age_rate_min."""
-    return _clip(u + max(sigma_f, p.u_age_rate_min / SQRT_S_PER_SQRT_H) * math.sqrt(max(age_s, 0.0)))
+    """u after aging, clipped to [0, 1]; NaN gives 1.0 (full uncertainty, for RiskGate.loss_view)."""
+    return _clip(_age_raw(u, sigma_f, age_s, p))
 
 
 def u_at_age(f: FairPrice, age_s: float, p: Policy) -> Prob:
@@ -107,8 +113,28 @@ def fair_price(
     now: datetime,
     p: Policy,
 ) -> FairPrice | None:
-    """F for one market from the quotes of its SAME/ADJUSTABLE references. None: no usable quote."""
-    if prev is not None and not all(map(math.isfinite, (prev.fair, prev.u, prev.sigma_f))):
+    """F for one market from the quotes of its SAME/ADJUSTABLE references. None: no usable quote, or any
+    non-finite intermediate (M3a: a NaN is never clipped into a bound; a division by zero or an overflow in
+    the weights gives no F, never an exception out of the pricer)."""
+    try:
+        return _fair_price(market, ids, quotes, prev, now, p)
+    except ArithmeticError:  # ZeroDivisionError, OverflowError
+        return None
+
+
+def _finite(*xs: float) -> bool:
+    return all(math.isfinite(x) for x in xs)
+
+
+def _fair_price(
+    market: MarketId,
+    ids: Sequence[IdentityResult],
+    quotes: Sequence[RefQuote],
+    prev: FairPrice | None,
+    now: datetime,
+    p: Policy,
+) -> FairPrice | None:
+    if prev is not None and not _finite(prev.fair, prev.u, prev.sigma_f):
         prev = None  # a non-finite past F carries nothing forward
     usable = _usable_refs(market, ids)
     used: list[tuple[RefQuote, float]] = []
@@ -121,23 +147,31 @@ def fair_price(
         seen.add(q.key)
         base = (q.model_u or 0.0) + _basis_u(r, p)
         age_s = (now - q.read_at).total_seconds()
-        used.append((q, _widen(base, prior_sigma, age_s, p)))
+        raw = _age_raw(base, prior_sigma, age_s, p)
+        if not _finite(raw):
+            return None
+        used.append((q, _clip(raw)))
     if not used:
         return None
     weights = [1.0 / max(u_i, p.u_weight_floor) ** 2 for _, u_i in used]
     total = sum(weights)
+    if not _finite(*weights, total) or total <= 0.0:
+        return None
     if len(used) == 1:
-        fair = Prob(used[0][0].yes_prob)  # one source: F is its price exactly (no float round trip)
+        fair: float = used[0][0].yes_prob  # one source: F is its price exactly (no float round trip)
     else:
-        fair = _clip(sum(w * q.yes_prob for w, (q, _) in zip(weights, used, strict=True)) / total, 0.0, 1.0)
+        fair = sum(w * q.yes_prob for w, (q, _) in zip(weights, used, strict=True)) / total
     combined = 1.0 / math.sqrt(total) if len(used) > 1 else used[0][1]
     disagreement = max(abs(q.yes_prob - fair) for q, _ in used)
     u = combined + disagreement + (p.one_source_u if len(used) == 1 else 0.0)
+    sigma = _sigma_f(prev, fair, now, p)
+    if not _finite(fair, u, sigma):
+        return None
     return FairPrice(
         market=market,
-        fair=fair,
+        fair=_clip(fair, 0.0, 1.0),
         u=_clip(u),
-        sigma_f=_sigma_f(prev, fair, now, p),
+        sigma_f=sigma,
         sources=tuple(q.key for q, _ in used),
         at=now,
     )
