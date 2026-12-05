@@ -89,7 +89,8 @@ def test_paper_needs_no_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_no_dotenv_and_no_prism_jwt() -> None:
     src = (secrets_mod.__file__, runtime_mod.__file__)
     for path in src:
-        text = open(path).read()
+        with open(path) as fh:
+            text = fh.read()
         assert "dotenv" not in text and ".env\"" not in text
         assert "PRISM_JWT" not in text
 

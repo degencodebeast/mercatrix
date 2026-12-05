@@ -9,7 +9,7 @@ STUB = True
 
 def init(config_path: str) -> None:
     """Never signs; prints the allowance approve command (B4)."""
-    return None
+    return
 
 
 def start(config_path: str, commit_policy: bool = False) -> None:

@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from mercatrix.domain import Prob, Usd
 
+
 @dataclass(frozen=True)
 class Policy:
     mode: Literal["LIVE", "PAPER"]

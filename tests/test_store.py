@@ -105,7 +105,7 @@ def test_store_two_writers(tmp_path: Path) -> None:
         for who in ("agent", "web")
     ]
     for p in procs:
-        out, err = p.communicate(timeout=50)
+        _out, err = p.communicate(timeout=50)
         assert p.returncode == 0, err
         assert "database is locked" not in err
     rows = list(SqliteStore(str(db)).events("status"))

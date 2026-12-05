@@ -11,7 +11,7 @@ import os
 from datetime import UTC, datetime
 from typing import Literal
 
-import mercatrix.feeds.hub  # noqa: F401  (factory modules resolved at call time)
+import mercatrix.feeds.hub
 import mercatrix.identity.rules  # noqa: F401
 from mercatrix import executor as executor_mod
 from mercatrix import feeds, identity
@@ -104,7 +104,7 @@ class Agent:
 
     def run(self) -> None:
         """Ticket 1b: tick every Policy.tick_s until stopped (R124)."""
-        return None
+        return
 
 
 def new_run_id(now: datetime) -> str:

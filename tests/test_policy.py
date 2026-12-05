@@ -125,7 +125,7 @@ def test_policy_defaults() -> None:
     assert p.cancel_all_timeout_s == 60.0
     # the file sets every field (no silent dataclass default), and each is inside the hash
     assert {k for _, k, _ in _every_value_line(PAPER_POLICY.read_text())} == set(Policy.__dataclass_fields__)
-    assert p == Policy(**{**p.__dict__})
+    assert p == Policy(**p.__dict__)
     live, live_h = load_policy(str(LIVE_POLICY))
     assert live.mode == "LIVE"
     assert live == Policy(**{**p.__dict__, "mode": "LIVE"})
