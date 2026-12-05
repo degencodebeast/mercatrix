@@ -3,9 +3,11 @@ import it, R7). `make_venue` is the one place that wires the venue for a mode:
 
 - PAPER (Q-03-6, Q-06-2): READS go to live Prism through the real reader, behind an allowlist of read paths
   (`ReadOnlyTransport`: GetBook, GetMarkets, GetMarketById, GetUserPortfolio; anything else is refused before a
-  request is sent). ORDERS go to FakePrism through the real order client (httpx MockTransport); FakePrism's own
-  markets come from the walking path (`StubPrismRead`); the chain is FakeChain. No key, no signature and no
-  chain client in PAPER. `PAPER_READ_TRANSPORT` is the test seam for the read side (tests give a MockTransport).
+  request is sent). ORDERS go to FakePrism through the real order client (httpx MockTransport). The read side is
+  an OVERLAY (Q-06-4, `PaperOverlayRead`): live markets and book rows with our FakePrism orders laid over them;
+  every own-account read (our rows, GetUserPortfolio) comes from FakePrism, so reconcile and the startup cancel-all
+  never touch the live account. No fills are simulated. The chain is FakeChain. No key (secrets.py gives PAPER
+  none), no signature and no chain client in PAPER. `PAPER_READ_TRANSPORT` is the test seam for the read side (tests give a MockTransport).
 - LIVE: PrismReadHttp and PrismOrdersClient on the Prism endpoint, HieroChain on the mirror node and the SDK.
   The LIVE order wire is `PendingOrderWire` until ticket 03w: every login, place and cancel is refused before a
   request is built, signed or sent, so a LIVE start stops at login.
@@ -56,7 +58,12 @@ def make_venue(
     from mercatrix.venue.endpoints import PRISM_BASE_URL
     from mercatrix.venue.fake import FakeChain, FakeOrderWire, FakePrism
     from mercatrix.venue.prism_orders import PendingOrderWire, PrismOrdersClient
-    from mercatrix.venue.prism_read import MarketCache, PrismReadHttp, ReadOnlyTransport, StubPrismRead
+    from mercatrix.venue.prism_read import (
+        MarketCache,
+        PaperOverlayRead,
+        PrismReadHttp,
+        ReadOnlyTransport,
+    )
     from mercatrix.venue.prism_wire import OrderWire
     from mercatrix.venue.signer import AllowlistSigner
 
@@ -73,7 +80,7 @@ def make_venue(
     wire: OrderWire
     read_transport = transport
     if p.mode == "PAPER":
-        fake = FakePrism(upstream=StubPrismRead(), account_id=account or "0.0.0")
+        fake = FakePrism(account_id=account or "0.0.0")  # our paper orders only; markets and rows are live
         order_transport: httpx.BaseTransport | None = httpx.MockTransport(fake)
         read_transport = ReadOnlyTransport(transport or PAPER_READ_TRANSPORT())  # live reads, read paths only
         wire = FakeOrderWire()
@@ -91,7 +98,10 @@ def make_venue(
         chain = hiero
     read_http = httpx.Client(base_url=PRISM_BASE_URL, timeout=p.net_timeout_s, transport=read_transport)
     order_http = httpx.Client(base_url=PRISM_BASE_URL, timeout=p.net_timeout_s, transport=order_transport)
-    read = MarketCache(PrismReadHttp(read_http, owner_of=normalizer.to_account_id), p.metadata_refresh)
+    live_read: PrismRead = PrismReadHttp(read_http, owner_of=normalizer.to_account_id)
+    if p.mode == "PAPER":
+        live_read = PaperOverlayRead(live_read, PrismReadHttp(order_http))  # own rows and portfolio: FakePrism
+    read = MarketCache(live_read, p.metadata_refresh)
     orders = PrismOrdersClient(order_http, wire, signer, account, rt.evm_address or "")
     tracker = BookTracker(owner_of=normalizer.to_account_id, start_window=timedelta(seconds=p.tick_s))
     return read, orders, chain, signer, tracker

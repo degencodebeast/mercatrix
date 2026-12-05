@@ -39,6 +39,8 @@ def load_secrets(role: Role, mode: Mode) -> Secrets:
     PAPER: none required; ANTHROPIC_API_KEY and STOP_SECRET are used if present.
     """
     values = {name: os.environ.get(name) or None for name in _READS[role]}
+    if mode == "PAPER":
+        values["HEDERA_OPERATOR_KEY"] = None  # PAPER loads no key, even when one is set (gate 06 F3)
     if mode == "LIVE":
         missing = sorted(n for n in _LIVE_REQUIRES[role] if values[n] is None)
         if missing:

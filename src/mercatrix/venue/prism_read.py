@@ -47,9 +47,8 @@ class StubPrismRead:
         return Portfolio(open_intents=(), positions={}, read_ok=True)
 
 
-READ_PATHS: frozenset[str] = frozenset(
-    {w.GET_BOOK, w.GET_MARKETS, w.GET_PORTFOLIO, "/api.ApiServicePublic/GetMarketById"}
-)
+# [H] GetMarketById is not here: its service name was never recorded, and nothing calls it (gate 06 F7).
+READ_PATHS: frozenset[str] = frozenset({w.GET_BOOK, w.GET_MARKETS, w.GET_PORTFOLIO})
 
 
 class PaperReadRefused(RuntimeError):
@@ -70,6 +69,28 @@ class ReadOnlyTransport(httpx.BaseTransport):
 
     def close(self) -> None:
         self._inner.close()
+
+
+class PaperOverlayRead:
+    """Q-06-4, PAPER read side (spec R84): LIVE markets and book rows, with our own FakePrism resting orders laid
+    over them. EVERY own-account read comes from `own` (FakePrism): our rows in a book, GetUserPortfolio (so the
+    startup cancel-all and the R128 position offset see the paper account), never the live portfolio of the
+    account. `would_cross` therefore sees the live book plus our paper orders. No fill is simulated [I]."""
+
+    def __init__(self, live: PrismRead, own: PrismRead) -> None:
+        self.live = live
+        self.own = own
+
+    def get_markets(self) -> Sequence[PrismMarket]:
+        return self.live.get_markets()
+
+    def get_book(self, market: MarketId) -> Book:
+        live = self.live.get_book(market)  # a failed live read raises: never an empty book
+        mine = self.own.get_book(market)
+        return Book(market=market, orders=(*live.orders, *mine.orders), read_at=live.read_at)
+
+    def get_portfolio(self, evm_address: str) -> Portfolio:
+        return self.own.get_portfolio(evm_address)  # never the live account
 
 
 class PrismReadHttp:

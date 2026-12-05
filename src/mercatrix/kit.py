@@ -67,14 +67,18 @@ def init_cli(directory: Path) -> int:
     Never signs: no chain object is built, no transaction is made (F8)."""
     from mercatrix.policy import load_policy
 
-    directory.mkdir(parents=True, exist_ok=True)
     target = directory / "policy.toml"
-    if target.exists():
-        print(f"policy.toml exists; left as it is ({target})")
-    else:
-        shutil.copyfile(POLICY_TEMPLATE, target)
-        target.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)  # 0444: the agent cannot edit its own limits (R3)
-        print(f"policy.toml written read-only from the PAPER template ({target})")
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            print(f"policy.toml exists; left as it is ({target})")
+        else:
+            shutil.copyfile(POLICY_TEMPLATE, target)
+            target.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)  # 0444: the agent cannot edit its own limits (R3)
+            print(f"policy.toml written read-only from the PAPER template ({target})")
+    except PermissionError:
+        raise KitRefused(f"cannot write {target}: the directory is read-only here; "
+                         "run kit init in a local clone, or give --dir a writable path") from None
     p, _ = load_policy(str(target))
     _check_key_parser()
     print(f"mode: {p.mode}. Set POLICY_PATH={target}, STORE_PATH, JSONL_PATH, HEDERA_NETWORK, MIRROR_BASE_URL,")

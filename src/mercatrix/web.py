@@ -200,7 +200,7 @@ def make_app(
     def status() -> dict[str, object]:
         s = _last_status(own, datetime.now(UTC))
         if s is None:
-            raise HTTPException(status_code=404, detail="no status yet")
+            return {"state": "starting"}  # 200 before the first tick: a 404 would fail the container healthcheck
         return s
 
     @app.post("/stop")

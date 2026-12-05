@@ -16,7 +16,7 @@ Config is this file plus `docker-compose.yml`. Nothing here calls Coolify. The b
 ## Environment (Coolify secret store, per service as the compose file lists them)
 
 - Both: `POLICY_PATH`, `HEDERA_NETWORK`, `MIRROR_BASE_URL`, `ANTHROPIC_API_KEY`.
-- `agent` only: `HEDERA_ACCOUNT_ID`, `EVM_ADDRESS`, `HCS_TOPIC_ID` (LIVE), `HEDERA_OPERATOR_KEY`.
+- `agent` only: `HEDERA_ACCOUNT_ID`, `EVM_ADDRESS`, `HCS_TOPIC_ID` (LIVE), `HEDERA_OPERATOR_KEY` (LIVE only: do not set it for PAPER; PAPER never reads it).
 - `web` only: `CORS_ORIGIN`, `STOP_SECRET`, `FORWARDED_ALLOW_IPS`.
 - PAPER is the default: `POLICY_PATH=/app/policy/policy.paper.toml`.
 - LIVE: set `POLICY_PATH=/app/policy/policy.live.toml` and redeploy. No rebuild; both Policy files are in the image.
@@ -29,7 +29,7 @@ raw X-Forwarded-For. After deploy, check: two requests from two different client
 
 ## Health and stop
 
-- `web` healthcheck is `GET /status` (404 until the agent's first tick; `start_period` covers it).
+- `web` healthcheck is `GET /status` (200 with `{"state": "starting"}` until the agent's first tick, so it never fails before then).
 - `agent` has `stop_grace_period: 90s`, longer than the cancel-all timeout (R114).
 
 ## Outbound network

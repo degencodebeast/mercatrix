@@ -68,20 +68,20 @@ def main() -> int:
         deadline = time.monotonic() + args.timeout
         base = f"http://127.0.0.1:{args.port}"
         recs: list[dict[str, object]] = []
-        while time.monotonic() < deadline:
+        tick_times: set[str] = set()  # distinct `at` values of GET /status: one per agent tick (R113)
+        while time.monotonic() < deadline and len(tick_times) < args.ticks:
             code, body = fetch(f"{base}/records")
             if code == 200 and isinstance(body, list):
                 recs = body
-                if sum(1 for r in recs if r["rec"].get("k") != "config") >= args.ticks:  # type: ignore[union-attr]
-                    break
-            time.sleep(5)
-        code, _ = fetch(f"{base}/status")
+            code, body = fetch(f"{base}/status")
+            if code == 200 and isinstance(body, dict) and isinstance(body.get("at"), str):
+                tick_times.add(body["at"])
+            time.sleep(2)
+        # PAPER logs only `config` until ticket 4a lands the risk gate, so ticks are counted on /status.
         checks = {
             "GET /records 200 with records": bool(recs),
             "first record k=config": bool(recs) and recs[0]["rec"].get("k") == "config",  # type: ignore[union-attr]
-            f">= {args.ticks} decision records": sum(1 for r in recs if r["rec"].get("k") != "config")  # type: ignore[union-attr]
-            >= args.ticks,
-            "GET /status 200": code == 200,
+            f">= {args.ticks} ticks seen on GET /status": len(tick_times) >= args.ticks,
         }
         for name, passed in checks.items():
             print(f"{'PASS' if passed else 'FAIL'}: {name}")

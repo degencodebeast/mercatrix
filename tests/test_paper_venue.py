@@ -153,6 +153,7 @@ def _paper_agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, live: FakePris
     use_recorded_feeds(monkeypatch)
     monkeypatch.setattr(venue_mod, "PAPER_READ_TRANSPORT", lambda: httpx.MockTransport(live))
     ag = _build(tmp_path)
+    ag.ex.stop_requested = lambda: False  # until ticket 4a the executor blocks every place (fail closed)
     ag.strategy = QuoteStrategy()  # bid 1c, ask 4c, USD 1
     ag.risk = ApproveAll(ag.policy, ag.store)
     ag.reviewer = Proceed(ag.policy, ag.reviewer.llm, ag.store)
