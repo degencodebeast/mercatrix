@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -503,10 +504,20 @@ def encode_markets(markets: list[PrismMarket]) -> bytes:
     return out
 
 
+_GO_TIME = re.compile(r"(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.(\d+))? ([+-]\d{4})(?: \S+)?")
+
+
 def _closes_at(v: int | bytes) -> datetime:
+    """Unix seconds or ms, ISO text, or Go time text ("2026-12-16 18:00:00 +0000 UTC", the form of the recorded
+    live reply, R111): the live wire sends field 12 as Go's Time.String."""
     if isinstance(v, int):
         return datetime.fromtimestamp(v / 1000 if v > 10**11 else v, UTC)
-    text = _str(v).replace("Z", "+00:00")
+    text = _str(v).strip()
+    go = _GO_TIME.fullmatch(text)
+    if go:
+        day, clock, frac, zone = go.groups()
+        micro = (frac or "0")[:6].ljust(6, "0")
+        return datetime.strptime(f"{day} {clock}.{micro} {zone}", "%Y-%m-%d %H:%M:%S.%f %z").astimezone(UTC)
     t = datetime.fromisoformat(text)
     return t if t.tzinfo else t.replace(tzinfo=UTC)
 
