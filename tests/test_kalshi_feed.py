@@ -51,7 +51,7 @@ def kalshi_router(request: httpx.Request, book: dict[str, object] | None = None)
             assert request.url.params["event_ticker"] == KALSHI_FED_EVENT
             return httpx.Response(200, json=json.loads((FX / "markets_KXFEDDECISION-26DEC.json").read_text()))
         assert request.url.path.endswith(f"/markets/{KALSHI_FED_H0}/orderbook")
-        return httpx.Response(200, json=book or json.loads((FX / "orderbook_KXFEDDECISION-26DEC-H0.json").read_text()))
+        return httpx.Response(200, json=book if book is not None else json.loads((FX / "orderbook_KXFEDDECISION-26DEC-H0.json").read_text()))
     return feeds_router(request)
 
 

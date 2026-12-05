@@ -147,7 +147,7 @@ def test_every_module_has_stub_flag_or_is_contract() -> None:
             "mercatrix.feeds.hub", "mercatrix.feeds.model", "mercatrix.feeds.deribit", "mercatrix.feeds.chainlink",
             "mercatrix.feeds.saucerswap", "mercatrix.feeds.price_model", "mercatrix.feeds.spot",
             "mercatrix.feeds._http", "mercatrix.identity", "mercatrix.secrets", "mercatrix.runtime", "mercatrix.store",
-            "mercatrix.agent", "mercatrix.feeds.polymarket", "mercatrix.feeds.keys", "mercatrix.identity.check", "mercatrix.identity.rules",
+            "mercatrix.agent", "mercatrix.feeds.polymarket", "mercatrix.feeds.kalshi", "mercatrix.feeds.keys", "mercatrix.identity.check", "mercatrix.identity.rules",
             "mercatrix.ledger", "mercatrix.venue.prism_wire", "mercatrix.venue.signer", "mercatrix.venue.chain",
             "mercatrix.venue.accounts", "mercatrix.venue.endpoints", "mercatrix.venue.prism_orders",
             "mercatrix.venue.prism_read", "mercatrix.venue.fake", "mercatrix.venue.book", "mercatrix.venue",

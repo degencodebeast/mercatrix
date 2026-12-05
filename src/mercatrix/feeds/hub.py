@@ -124,6 +124,7 @@ def make_feeds(p: Policy, rt: RuntimeConfig, transport: httpx.BaseTransport | No
     from mercatrix.feeds._http import deadline_transport
     from mercatrix.feeds.chainlink import ChainlinkSpot
     from mercatrix.feeds.deribit import DeribitFeed
+    from mercatrix.feeds.kalshi import KalshiFeed
     from mercatrix.feeds.polymarket import PolymarketFeed
     from mercatrix.feeds.price_model import PriceModelFeed
     from mercatrix.feeds.saucerswap import SaucerSwapSpot
@@ -136,4 +137,5 @@ def make_feeds(p: Policy, rt: RuntimeConfig, transport: httpx.BaseTransport | No
         PriceModelFeed("SAUCE", SaucerSwapSpot(client, p.net_timeout_s), _vol(p)),
         PolymarketFeed(client, p.net_timeout_s, metadata_refresh=p.metadata_refresh,
                        max_ref_spread=p.max_ref_spread),
+        KalshiFeed(client, p.net_timeout_s, metadata_refresh=p.metadata_refresh, max_ref_spread=p.max_ref_spread),
     ])

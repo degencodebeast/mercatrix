@@ -43,7 +43,7 @@ from mercatrix.domain import (
     exposure_usd,
     yes_price_of,
 )
-from mercatrix.feeds.keys import FED_SLUG
+from mercatrix.feeds.keys import FED_SLUG, KALSHI_FED_H0
 from mercatrix.identity.check import refuse_code
 from mercatrix.identity.rules import classify
 from mercatrix.pricer import u_at_age
@@ -480,8 +480,9 @@ def _cancel_why(names: Sequence[str], reason: str, hedge: str | None) -> str:
 
 
 def _is_fed(v: MarketView) -> bool:
-    """R135: the Fed market is known by its Polymarket FED_SLUG reference, not by a Prism id."""
-    return any(r.ref is not None and r.ref.venue == "polymarket" and r.ref.market == FED_SLUG for r in v.identity)
+    """R135: the Fed market is known by its Polymarket FED_SLUG or Kalshi H0 reference, not by a Prism id."""
+    fed = {("polymarket", FED_SLUG), ("kalshi", KALSHI_FED_H0)}
+    return any(r.ref is not None and (r.ref.venue, r.ref.market) in fed for r in v.identity)
 
 
 def _resumed(v: MarketView, p: Policy, side: Side) -> bool:

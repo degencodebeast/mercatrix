@@ -17,6 +17,9 @@ TARGET_SEP = "@"
 # by its reference (R135); scene 3 names the dip-to-60k Rejected reference (R60).
 DIP_60K_SLUG = "will-bitcoin-dip-to-60k-in-december-2026"
 FED_SLUG = "will-there-be-no-change-in-fed-interest-rates-after-the-december-2026-meeting-20260729232808635"
+# Kalshi Fed decision market (R132): event, and the H0 ("Hike of 0bps" = no change) outcome ticker.
+KALSHI_FED_EVENT = "KXFEDDECISION-26DEC"
+KALSHI_FED_H0 = "KXFEDDECISION-26DEC-H0"
 RECORD_REF_HEX = 12  # record `ref`: venue + ":" + 12 hex <= 30 chars (R6 worst case allows 32)
 
 
