@@ -3,7 +3,8 @@ Polymarket "dip to 60k in December" is a Rejected reference with its clause (R60
 
 agent.build() with every real module; fakes only at external I/O ports: feeds over recorded-shape
 HTTP fixtures (httpx MockTransport), the RuleReader port over recorded P3 reads. Skips itself while
-a module it needs is still a stub (the RiskGate, ticket 4a: its stub drops every Quote).
+a module it needs is still a stub (the RiskGate stub drops every Quote, ticket 4a; the veto stub holds
+the first Quote, ticket 10). The `ref` field needs the agent wiring of Q-09-1.
 """
 
 from __future__ import annotations
@@ -19,11 +20,13 @@ from identity_fakes import walking_dated_key, walking_reader
 from test_feeds_make import router as feed_router
 
 from mercatrix import agent as agent_mod
+from mercatrix import review as review_mod
 from mercatrix import risk as risk_mod
 from mercatrix.domain import DecisionKind, Usd
 from mercatrix.feeds import hub as feeds_hub
 from mercatrix.feeds.keys import key_text
 from mercatrix.feeds.polymarket import DIP_60K_SLUG
+from mercatrix.hcslog import read_paper_log
 from mercatrix.identity import rules as rules_mod
 from mercatrix.identity.rules import RuleBook, SpendMeter
 from mercatrix.runtime import RuntimeConfig
@@ -33,7 +36,10 @@ from mercatrix.walking_path import WALKING_MARKET
 DIP_CLAUSE = "observation single_reading vs any_time_in_period (other event)"
 
 
-@pytest.mark.skipif(getattr(risk_mod, "STUB", False), reason="risk stub drops every Quote (ticket 4a)")
+STUBS = [m.__name__ for m in (risk_mod, review_mod) if getattr(m, "STUB", False)]
+
+
+@pytest.mark.skipif(bool(STUBS), reason=f"stubs: {', '.join(STUBS)} (risk drops every Quote, 4a; veto holds, 10)")
 def test_scene_3_rejected_reference_with_clause(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None
 ) -> None:
@@ -60,5 +66,5 @@ def test_scene_3_rejected_reference_with_clause(
     assert dip["match"] == "DIFFERENT" and dip["clause"] == DIP_CLAUSE
     assert ids[key_text(walking_dated_key())]["match"] == "ADJUSTABLE"
     # the BTC Quote record carries the reference field
-    recs = [json.loads(line) for line in Path(rt.jsonl_path).read_text().splitlines()]
+    recs = [json.loads(rec) for _, rec in read_paper_log(rt.jsonl_path)]
     assert any(r.get("k") == "quote" and r.get("m") == WALKING_MARKET and "ref" in r for r in recs)
