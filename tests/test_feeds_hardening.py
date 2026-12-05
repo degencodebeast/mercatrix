@@ -136,3 +136,80 @@ def test_price_model_key_per_strike() -> None:
         feed.quote(RefRequest(k_a, TARGET, 0.009))
     # Format of the strike text may differ; the value must match.
     assert feed.quote(RefRequest(RefKey("price_model:SAUCE", "SAUCE-USD", "0.0090"), TARGET, 0.009))
+
+
+# ---- R126: stale window per venue ----
+
+def _hub_for(venue: str, ts_source: str = "venue"):  # type: ignore[no-untyped-def]
+    """A hub with one fake feed on `venue`; the test sets feed.venue_ts and feed.now per poll."""
+    from mercatrix.domain import Prob, RefQuote, Usd
+
+    class Fake:
+        def __init__(self) -> None:
+            self.venue = venue
+            self.venue_ts: datetime | None = NOW
+            self.now = NOW
+            self.fail = False
+
+        def refresh(self) -> None:
+            if self.fail:
+                raise FeedError("down")
+
+        def markets(self):  # type: ignore[no-untyped-def]
+            return []
+
+        def quote(self, req: RefRequest):  # type: ignore[no-untyped-def]
+            return RefQuote(req.key, Prob(0.3), Usd(0.0), self.now, self.venue_ts, ts_source)  # type: ignore[arg-type]
+
+    f = Fake()
+    key = RefKey(venue, "M", "1")  # type: ignore[arg-type]
+    return f, FeedHub([f]), RefRequest(key, TARGET, 1.0)
+
+
+@pytest.mark.parametrize(("venue", "window"), [
+    ("deribit", 120), ("polymarket", 120), ("price_model:SAUCE", 360), ("price_model:HBAR", 1200),
+])
+def test_stale_window_per_venue(venue: str, window: int) -> None:
+    from datetime import timedelta
+    f, hub, req = _hub_for(venue)
+    hub.poll([req])  # venue time moves once, at NOW
+    assert not hub.is_stale(req.key, NOW + timedelta(seconds=window - 1), P)
+    assert not hub.is_stale(req.key, NOW + timedelta(seconds=window), P)  # strict: older than
+    assert hub.is_stale(req.key, NOW + timedelta(seconds=window + 1), P)
+    # Frozen venue time on a good read: stale once the window passes.
+    f.now = NOW + timedelta(seconds=window - 1)
+    hub.poll([req])
+    assert not hub.is_stale(req.key, NOW + timedelta(seconds=window - 1), P)
+    assert hub.is_stale(req.key, NOW + timedelta(seconds=window + 1), P)
+    # A failed read is stale at once.
+    f2, hub2, req2 = _hub_for(venue)
+    hub2.poll([req2])
+    f2.fail = True
+    hub2.poll([req2])
+    assert hub2.is_stale(req2.key, NOW + timedelta(seconds=1), P)
+
+
+def test_stale_window_local_time_per_venue() -> None:
+    from datetime import timedelta
+    f, hub, req = _hub_for("price_model:HBAR", ts_source="local")
+    f.venue_ts = None
+    hub.poll([req])
+    assert not hub.is_stale(req.key, NOW + timedelta(seconds=1200), P)
+    assert hub.is_stale(req.key, NOW + timedelta(seconds=1201), P)
+
+
+def test_make_feeds_ewma_from_policy() -> None:
+    from mercatrix.feeds.hub import make_feeds
+    from mercatrix.runtime import RuntimeConfig  # noqa: F401
+    p = Policy(mode="PAPER", ewma_sigma0=0.9, ewma_half_life_s=1800.0, ewma_floor=0.11)
+    hub = make_feeds(p, None, transport=httpx.MockTransport(lambda r: httpx.Response(500)))  # type: ignore[arg-type]
+    vols = [f.vol for f in hub._feeds if hasattr(f, "vol")]
+    assert len(vols) == 2
+    for v in vols:
+        assert v.sigma == pytest.approx(0.9) and v._halflife_s == 1800.0 and v._floor == 0.11
+
+
+def test_ewma_rejects_nonpositive_half_life() -> None:
+    from mercatrix.feeds.model import EwmaVol
+    with pytest.raises(ValueError):
+        EwmaVol(sigma0=0.7, halflife_s=0.0, floor=0.05)

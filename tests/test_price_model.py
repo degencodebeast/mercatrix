@@ -131,7 +131,7 @@ def test_price_model_frozen_spot_time_goes_stale_through_hub() -> None:
     hub = FeedHub([PriceModelFeed("HBAR", spot)])
     req = hbar_req()
     hub.poll([req])
-    spot.now = T0 + timedelta(seconds=130)  # venue time unchanged
+    spot.now = T0 + timedelta(seconds=1300)  # venue time unchanged; Chainlink window is 1200 s (R126)
     hub.poll([req])
     assert hub.is_stale(req.key, spot.now, Policy(mode="PAPER"))
 

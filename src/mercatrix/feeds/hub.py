@@ -12,6 +12,7 @@ import httpx
 from mercatrix.domain import RefKey, RefMarket, RefQuote, RefRequest, RefVenue
 
 if TYPE_CHECKING:
+    from mercatrix.feeds.model import EwmaVol
     from mercatrix.policy import Policy
     from mercatrix.runtime import RuntimeConfig
 
@@ -81,17 +82,36 @@ class FeedHub:
         return slot.quote if slot else None
 
     def is_stale(self, key: RefKey, now: datetime, p: Policy) -> bool:
-        """R30/R53. venue time: no NEW venue time for stale_reference_s, or a failed read.
-        local time: the last good read is older than stale_reference_s."""
+        """R30/R53/R126. The window is the venue's own; the test is strict "older than".
+        venue time: no NEW venue time for longer than the window, or a failed read (stale at once).
+        local time: the last good read is older than the window."""
         slot = self._slots.get(key)
         if slot is None or slot.quote is None:
             return True
+        window = stale_window_s(key.venue, p)
         q = slot.quote
         if q.ts_source == "venue":
             if slot.failed or slot.changed_at is None:
                 return True
-            return (now - slot.changed_at).total_seconds() >= p.stale_reference_s
-        return (now - q.read_at).total_seconds() >= p.stale_reference_s
+            return (now - slot.changed_at).total_seconds() > window
+        return (now - q.read_at).total_seconds() > window
+
+
+def stale_window_s(venue: str, p: Policy) -> float:
+    """R126: a Price model quote uses its spot source's window (HBAR: Chainlink, SAUCE: SaucerSwap)."""
+    windows = {
+        "deribit": p.stale_deribit_s,
+        "polymarket": p.stale_polymarket_s,
+        "price_model:HBAR": p.stale_chainlink_s,
+        "price_model:SAUCE": p.stale_saucerswap_s,
+    }
+    return windows.get(venue, p.stale_reference_s)
+
+
+def _vol(p: Policy) -> EwmaVol:
+    from mercatrix.feeds.model import EwmaVol
+
+    return EwmaVol(sigma0=p.ewma_sigma0, halflife_s=p.ewma_half_life_s, floor=p.ewma_floor)
 
 
 def make_feeds(p: Policy, rt: RuntimeConfig, transport: httpx.BaseTransport | None = None) -> FeedHub:
@@ -105,8 +125,8 @@ def make_feeds(p: Policy, rt: RuntimeConfig, transport: httpx.BaseTransport | No
     client = httpx.Client(transport=transport, timeout=p.net_timeout_s)
     return FeedHub([
         DeribitFeed(client, p.net_timeout_s),
-        PriceModelFeed("HBAR", ChainlinkSpot(client, p.net_timeout_s)),
-        PriceModelFeed("SAUCE", SaucerSwapSpot(client, p.net_timeout_s)),
+        PriceModelFeed("HBAR", ChainlinkSpot(client, p.net_timeout_s), vol=_vol(p)),
+        PriceModelFeed("SAUCE", SaucerSwapSpot(client, p.net_timeout_s), vol=_vol(p)),
         PolymarketFeed(client, p.net_timeout_s, metadata_refresh=p.metadata_refresh,
                        max_ref_spread=p.max_ref_spread),
     ])

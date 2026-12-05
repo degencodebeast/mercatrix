@@ -27,6 +27,8 @@ class EwmaVol:
     """
 
     def __init__(self, sigma0: float = 1.0, halflife_s: float = 3600.0, floor: float = 0.05) -> None:
+        if sigma0 <= 0.0 or halflife_s <= 0.0 or floor < 0.0:
+            raise ValueError("ewma: sigma0 and half-life must be positive, floor not negative")
         self._rate = sigma0 * sigma0 / YEAR_S  # variance per second
         self._halflife_s = halflife_s
         self._floor = floor

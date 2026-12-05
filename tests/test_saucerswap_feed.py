@@ -67,4 +67,4 @@ def test_sauce_price_model_end_to_end_with_stale() -> None:
     hub.poll([req])
     q = hub.latest(req.key)
     assert q is not None and 0.0 < q.yes_prob < 0.5 and q.ts_source == "venue"
-    assert hub.is_stale(req.key, NOW + timedelta(seconds=200), Policy(mode="PAPER"))  # candle time frozen
+    assert hub.is_stale(req.key, NOW + timedelta(seconds=400), Policy(mode="PAPER"))  # candle time frozen past 360 s (R126)
