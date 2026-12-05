@@ -1,0 +1,5 @@
+# Local run only: publishes `web` on loopback. Use: docker compose -f docker-compose.yml -f compose.local.yml up
+services:
+  web:
+    ports:
+      - "127.0.0.1:8090:8000"

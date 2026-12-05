@@ -9,10 +9,14 @@ from conftest import REPO_ROOT
 COMPOSE = (REPO_ROOT / "docker-compose.yml").read_text()
 
 
+COMMON = re.search(r"^x-common: &common\n((?:  .*\n)+)", COMPOSE, re.MULTILINE).group(0)  # type: ignore[union-attr]
+
+
 def _service(name: str) -> str:
-    m = re.search(rf"^  {name}:\n((?:    .*\n|\n)+)", COMPOSE, re.M)
+    m = re.search(rf"^  {name}:\n((?:    .*\n|\n)+)", COMPOSE, re.MULTILINE)
     assert m, name
-    return m.group(1)
+    assert "<<: *common" in m.group(1)  # shared settings (UID, volume, hardening) come from x-common
+    return COMMON + m.group(1)
 
 
 def test_two_services_same_image_same_uid_same_volume() -> None:
@@ -23,7 +27,7 @@ def test_two_services_same_image_same_uid_same_volume() -> None:
         assert re.search(r"mem_limit: \d+m", s) and re.search(r"cpus: ", s)  # R84 limits
         assert "read_only: true" in s and "no-new-privileges" in s
         assert re.search(r"cap_drop:\n\s+- ALL", s)
-    assert "python\n" not in web and 'command: ["python", "-m", "mercatrix.web"]' in web
+    assert 'command: ["python", "-m", "mercatrix.web"]' in web
     assert "mercatrix.web" not in agent
 
 
@@ -35,7 +39,7 @@ def test_stop_grace_period_and_healthcheck() -> None:
 
 def test_no_host_port_in_base_compose() -> None:
     """R85: no host port in the deployed file; the Coolify proxy reaches web on the internal port."""
-    assert not re.search(r"^\s+ports:", COMPOSE, re.M)
+    assert not re.search(r"^\s+ports:", COMPOSE, re.MULTILINE)
     assert re.search(r'expose:\n\s+- "8000"', _service("web"))
 
 
@@ -61,7 +65,7 @@ def test_local_override_publishes_loopback_only() -> None:
 
 def test_dockerfile_installs_kit_wrapper_on_path() -> None:
     text = (REPO_ROOT / "Dockerfile").read_text()
-    assert re.search(r"^COPY kit /usr/local/bin/kit$", text, re.M)
+    assert re.search(r"^COPY kit /usr/local/bin/kit$", text, re.MULTILINE)
     assert (REPO_ROOT / "kit").read_text().splitlines()[-1] == 'exec python -m mercatrix.kit "$@"'
 
 

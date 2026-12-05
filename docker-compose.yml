@@ -1,0 +1,78 @@
+# Mercatrix: two services, one image (R82, R84, R85). No host port here: the Coolify proxy reaches `web` on the
+# internal port and serves it on an HTTPS domain. For a local run add compose.local.yml (loopback port only).
+# Secrets are named, never valued: they come from the shell or the Coolify secret store (R83).
+# LIVE is POLICY_PATH=/app/policy/policy.live.toml in the environment; no rebuild (R110).
+
+x-common: &common
+  build: .
+  image: mercatrix:local
+  user: "10001:10001"          # the UID that owns /data in the image; the same for both services
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+  networks:
+    - mercatrix
+  volumes:
+    - mercatrix-data:/data     # Store, lock file and PAPER JSONL log
+
+services:
+  agent:
+    <<: *common
+    command: ["python", "-m", "mercatrix.agent"]
+    stop_grace_period: 90s     # longer than the cancel-all timeout (R114, R85)
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
+    environment:
+      POLICY_PATH: ${POLICY_PATH:-/app/policy/policy.paper.toml}
+      STORE_PATH: /data/store.db
+      JSONL_PATH: /data/records.jsonl
+      HEDERA_NETWORK: ${HEDERA_NETWORK:-testnet}
+      MIRROR_BASE_URL: ${MIRROR_BASE_URL:-https://testnet.mirrornode.hedera.com}
+      HEDERA_ACCOUNT_ID: ${HEDERA_ACCOUNT_ID:?set HEDERA_ACCOUNT_ID}
+      EVM_ADDRESS: ${EVM_ADDRESS:?set EVM_ADDRESS}
+      HCS_TOPIC_ID: ${HCS_TOPIC_ID:-}
+      HEDERA_OPERATOR_KEY: ${HEDERA_OPERATOR_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      PYTHONDONTWRITEBYTECODE: "1"
+
+  web:
+    <<: *common
+    command: ["python", "-m", "mercatrix.web"]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    expose:
+      - "8000"
+    depends_on:
+      - agent
+    environment:
+      POLICY_PATH: ${POLICY_PATH:-/app/policy/policy.paper.toml}
+      STORE_PATH: /data/store.db
+      JSONL_PATH: /data/records.jsonl
+      HEDERA_NETWORK: ${HEDERA_NETWORK:-testnet}
+      MIRROR_BASE_URL: ${MIRROR_BASE_URL:-https://testnet.mirrornode.hedera.com}
+      CORS_ORIGIN: ${CORS_ORIGIN:?set CORS_ORIGIN to the dashboard origin}
+      STOP_SECRET: ${STOP_SECRET:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      WEB_PORT: "8000"
+      # uvicorn trusts forwarded headers only from this address (the Coolify proxy), so /try limits per visitor.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:?set FORWARDED_ALLOW_IPS to the reverse proxy address}
+      PYTHONDONTWRITEBYTECODE: "1"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/status', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 120s       # /status answers 404 until the agent's first tick
+
+networks:
+  mercatrix: {}
+
+volumes:
+  mercatrix-data: {}
