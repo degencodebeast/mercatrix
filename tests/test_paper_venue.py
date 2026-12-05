@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import subprocess
-import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 import pytest
-from conftest import PAPER_POLICY, REPO_ROOT
+from conftest import PAPER_POLICY
 
 from mercatrix.domain import Micros, Shares
 from mercatrix.policy import load_policy
@@ -18,8 +17,6 @@ from mercatrix.venue import make_venue
 from mercatrix.venue.fake import FakeChain, FakePrism
 from mercatrix.venue.prism_read import PaperReadRefused, ReadOnlyTransport, StubPrismRead
 from mercatrix.walking_path import WALKING_MARKET
-
-from datetime import UTC, datetime
 
 NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
 
@@ -47,20 +44,23 @@ def test_paper_venue_reads_real_reader_orders_fake(tmp_path: Path, no_network: N
     assert isinstance(chain, FakeChain)
 
 
-@pytest.mark.parametrize("method", ["GetBook", "GetMarkets", "GetMarketById", "GetUserPortfolio"])
-def test_paper_venue_never_leaves_the_process(method: str) -> None:
+@pytest.mark.parametrize("path", [
+    "/clob.ClobPublic/GetBook", "/api.ApiServicePublic/GetMarkets", "/api.ApiServicePublic/GetMarketById",
+    "/api.ApiServicePublic/GetUserPortfolio",
+])
+def test_paper_venue_never_leaves_the_process(path: str) -> None:
     """Q-06-2 guard (replaces the old no-network guard): an allowlist of read methods; any other method is
     refused before a request reaches the inner transport."""
     seen: list[str] = []
     t = ReadOnlyTransport(httpx.MockTransport(lambda r: seen.append(r.url.path) or httpx.Response(200)))
-    t.handle_request(httpx.Request("POST", f"https://prism.market/api.ApiServicePublic/{method}"))
-    assert seen == [f"/api.ApiServicePublic/{method}"]
+    t.handle_request(httpx.Request("POST", "https://prism.market" + path))
+    assert seen == [path]
 
 
 @pytest.mark.parametrize("path", [
     "/api.ApiServicePublic/CreatePredictionIntent", "/api.ApiServicePublic/CancelPredictionIntent",
     "/api.ApiServicePublic/GetChallenge", "/api.ApiServicePublic/VerifyChallenge", "/api.ApiServicePublic/GetBookX",
-    "/other.Service/GetBook", "/", "/api.ApiServicePublic/GetBook/extra",
+    "/api.ApiServicePublic/GetBook", "/other.Service/GetBook", "/", "/clob.ClobPublic/GetBook/extra",
 ])
 def test_paper_read_transport_refuses_every_other_path(path: str) -> None:
     seen: list[str] = []
@@ -70,24 +70,18 @@ def test_paper_read_transport_refuses_every_other_path(path: str) -> None:
     assert seen == []
 
 
-def test_paper_venue_loads_no_chain_client_and_no_key() -> None:
-    """PAPER never builds the Hedera client or reads the key env (checked in a fresh process)."""
-    code = (
-        "import os, sys, httpx\n"
-        "os.environ.pop('HEDERA_OPERATOR_KEY', None)\n"
-        "from mercatrix.policy import load_policy\n"
-        "from mercatrix.runtime import RuntimeConfig\n"
-        "from mercatrix.secrets import Secrets\n"
-        "from mercatrix.venue import make_venue\n"
-        f"p,_ = load_policy({str(PAPER_POLICY)!r})\n"
-        "rt = RuntimeConfig(role='agent', mode='PAPER', policy_path='x', store_path='s', jsonl_path='j',\n"
-        "  hedera_network='testnet', account_id='0.0.1', evm_address='0x'+'0'*40, hcs_topic_id=None,\n"
-        "  mirror_base_url='https://m.invalid', cors_origin=None)\n"
-        "make_venue(p, rt, Secrets(role='agent'), transport=httpx.MockTransport(lambda r: httpx.Response(500)))\n"
-        "bad = [m for m in ('mercatrix.venue.chain', 'hiero_sdk_python.client.client') if m in sys.modules]\n"
-        "print('LOADED', bad)\n"
-    )
-    out = subprocess.run([sys.executable, "-c", code], env={"PYTHONPATH": str(REPO_ROOT / "src")},
-                         capture_output=True, text=True, timeout=60, check=False)
-    assert out.returncode == 0, out.stderr
-    assert "LOADED []" in out.stdout, out.stdout
+def test_paper_venue_builds_no_chain_client_and_reads_no_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                           no_network: None) -> None:
+    """PAPER never builds the Hedera client, never reads the key and never signs. (A sys.modules check cannot
+    work: signer.py and fake.py import the SDK at module level; both are lane 1 files.)"""
+    from mercatrix.venue import chain as chain_mod
+    from mercatrix.venue.signer import AllowlistSigner
+
+    def boom(*_a: object, **_k: object) -> None:
+        raise AssertionError("PAPER touched the chain client or the key")
+
+    monkeypatch.setattr(chain_mod.HieroChain, "__init__", boom)
+    monkeypatch.setattr(AllowlistSigner, "_private_key", boom)
+    monkeypatch.setattr(AllowlistSigner, "sign", boom)
+    p, _ = load_policy(str(PAPER_POLICY))
+    make_venue(p, _rt(tmp_path), Secrets(role="agent"), transport=httpx.MockTransport(lambda r: httpx.Response(500)))

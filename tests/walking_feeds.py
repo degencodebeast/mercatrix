@@ -23,9 +23,21 @@ def use_recorded_rule_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+def use_recorded_prism_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PAPER make_venue reads Prism through PAPER_READ_TRANSPORT (live in production, Q-06-2): here a walking-path
+    FakePrism over MockTransport, so no test reaches the network."""
+    from mercatrix import venue as venue_mod
+    from mercatrix.venue.fake import FakePrism
+    from mercatrix.venue.prism_read import StubPrismRead
+
+    monkeypatch.setattr(venue_mod, "PAPER_READ_TRANSPORT",
+                        lambda: httpx.MockTransport(FakePrism(upstream=StubPrismRead())))
+
+
 def use_recorded_feeds(monkeypatch: pytest.MonkeyPatch) -> None:
     """agent.build then gets the real FeedHub, reading the recorded Deribit, Chainlink, SaucerSwap and
     Polymarket fixtures, and reads rules through use_recorded_rule_reads."""
+    use_recorded_prism_reads(monkeypatch)
     real_make = feeds_hub.make_feeds
     monkeypatch.setattr(
         feeds_hub, "make_feeds", lambda p, rt: real_make(p, rt, transport=httpx.MockTransport(feed_router))

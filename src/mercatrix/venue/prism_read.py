@@ -47,6 +47,31 @@ class StubPrismRead:
         return Portfolio(open_intents=(), positions={}, read_ok=True)
 
 
+READ_PATHS: frozenset[str] = frozenset(
+    {w.GET_BOOK, w.GET_MARKETS, w.GET_PORTFOLIO, "/api.ApiServicePublic/GetMarketById"}
+)
+
+
+class PaperReadRefused(RuntimeError):
+    """PAPER reaches live Prism for these four read methods only (Q-06-2). Names the path; never a secret."""
+
+
+class ReadOnlyTransport(httpx.BaseTransport):
+    """PAPER guard: an allowlist of read paths. Any other path raises before the inner transport sees a request,
+    so no order, cancel, challenge or signature request can leave the process in PAPER."""
+
+    def __init__(self, inner: httpx.BaseTransport) -> None:
+        self._inner = inner
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path not in READ_PATHS:
+            raise PaperReadRefused(f"PAPER refuses {request.url.path}: reads only")
+        return self._inner.handle_request(request)
+
+    def close(self) -> None:
+        self._inner.close()
+
+
 class PrismReadHttp:
     """The real reads. `http` has base_url = PRISM_BASE_URL (or a MockTransport over FakePrism)."""
 

@@ -13,6 +13,7 @@ import pytest
 from conftest import PAPER_POLICY, REPO_ROOT
 from identity_fakes import walking_dated_key, walking_reader
 from test_feeds_make import router as feed_router
+from walking_feeds import use_recorded_prism_reads
 
 import mercatrix
 from mercatrix import agent as agent_mod
@@ -88,6 +89,7 @@ def test_factory_swap_changes_behavior(tmp_path: Path, monkeypatch: pytest.Monke
                              None, None)]
 
     rt = _rt(tmp_path)
+    use_recorded_prism_reads(monkeypatch)
     before = agent_mod.build(rt, Secrets(role="agent"))
     monkeypatch.setattr("mercatrix.strategy.make_strategy", lambda p: QuoteEverything())
     after = agent_mod.build(rt, Secrets(role="agent"))
@@ -101,6 +103,7 @@ def test_factory_swap_changes_behavior(tmp_path: Path, monkeypatch: pytest.Monke
 
 def test_stub_path_gives_one_fair_price(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     # Real feeds, hand-made fixture transport: the Deribit fixture carries the walking instrument.
+    use_recorded_prism_reads(monkeypatch)
     real_make = feeds_hub.make_feeds
     monkeypatch.setattr(
         feeds_hub, "make_feeds", lambda p, rt: real_make(p, rt, transport=httpx.MockTransport(feed_router))

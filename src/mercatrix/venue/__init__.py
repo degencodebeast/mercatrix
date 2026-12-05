@@ -1,9 +1,11 @@
 """Prism venue. Split on purpose: prism_read (no keys) and prism_orders (only executor, ops, kit and this package
 import it, R7). `make_venue` is the one place that wires the venue for a mode:
 
-- PAPER: reads and orders go to FakePrism through the real clients (httpx MockTransport); FakePrism's own
-  markets and foreign book come from the walking path (`StubPrismRead`); the chain is FakeChain. Nothing leaves
-  the process.
+- PAPER (Q-03-6, Q-06-2): READS go to live Prism through the real reader, behind an allowlist of read paths
+  (`ReadOnlyTransport`: GetBook, GetMarkets, GetMarketById, GetUserPortfolio; anything else is refused before a
+  request is sent). ORDERS go to FakePrism through the real order client (httpx MockTransport); FakePrism's own
+  markets come from the walking path (`StubPrismRead`); the chain is FakeChain. No key, no signature and no
+  chain client in PAPER. `PAPER_READ_TRANSPORT` is the test seam for the read side (tests give a MockTransport).
 - LIVE: PrismReadHttp and PrismOrdersClient on the Prism endpoint, HieroChain on the mirror node and the SDK.
   The LIVE order wire is `PendingOrderWire` until ticket 03w: every login, place and cancel is refused before a
   request is built, signed or sent, so a LIVE start stops at login.
@@ -28,6 +30,15 @@ if TYPE_CHECKING:
     from mercatrix.venue.signer import AllowlistSigner, TxKind
 
 
+def _live_read_transport() -> httpx.BaseTransport:
+    import httpx
+
+    return httpx.HTTPTransport()
+
+
+PAPER_READ_TRANSPORT: Callable[[], httpx.BaseTransport] = _live_read_transport
+
+
 def make_venue(
     p: Policy,
     rt: RuntimeConfig,
@@ -42,11 +53,10 @@ def make_venue(
 
     from mercatrix.venue.accounts import AccountNormalizer
     from mercatrix.venue.book import BookTracker
-    from mercatrix.venue.chain import HieroChain
     from mercatrix.venue.endpoints import PRISM_BASE_URL
     from mercatrix.venue.fake import FakeChain, FakeOrderWire, FakePrism
     from mercatrix.venue.prism_orders import PendingOrderWire, PrismOrdersClient
-    from mercatrix.venue.prism_read import MarketCache, PrismReadHttp, StubPrismRead
+    from mercatrix.venue.prism_read import MarketCache, PrismReadHttp, ReadOnlyTransport, StubPrismRead
     from mercatrix.venue.prism_wire import OrderWire
     from mercatrix.venue.signer import AllowlistSigner
 
@@ -61,21 +71,27 @@ def make_venue(
     account = rt.account_id or ""
     chain: Chain
     wire: OrderWire
+    read_transport = transport
     if p.mode == "PAPER":
         fake = FakePrism(upstream=StubPrismRead(), account_id=account or "0.0.0")
-        transport = transport or httpx.MockTransport(fake)
+        order_transport: httpx.BaseTransport | None = httpx.MockTransport(fake)
+        read_transport = ReadOnlyTransport(transport or PAPER_READ_TRANSPORT())  # live reads, read paths only
         wire = FakeOrderWire()
         chain = FakeChain(account_id=account or "0.0.0", usdc_token_id=p.usdc_token_id,
                           prism_contract_id=p.prism_contract_id)
     else:
+        from mercatrix.venue.chain import HieroChain
+
+        order_transport = transport
         wire = PendingOrderWire()
         hiero = HieroChain(rt.hedera_network, account, rt.mirror_base_url, p.usdc_token_id, p.prism_contract_id,
                            p.capital_cap_usd, signer, p.net_timeout_s, transport=mirror_transport,
                            client_factory=hedera_client_factory)  # None: the SDK Client for rt.hedera_network
         signer.key_type_source = hiero.key_type
         chain = hiero
-    http = httpx.Client(base_url=PRISM_BASE_URL, timeout=p.net_timeout_s, transport=transport)
-    read = MarketCache(PrismReadHttp(http, owner_of=normalizer.to_account_id), p.metadata_refresh)
-    orders = PrismOrdersClient(http, wire, signer, account, rt.evm_address or "")
+    read_http = httpx.Client(base_url=PRISM_BASE_URL, timeout=p.net_timeout_s, transport=read_transport)
+    order_http = httpx.Client(base_url=PRISM_BASE_URL, timeout=p.net_timeout_s, transport=order_transport)
+    read = MarketCache(PrismReadHttp(read_http, owner_of=normalizer.to_account_id), p.metadata_refresh)
+    orders = PrismOrdersClient(order_http, wire, signer, account, rt.evm_address or "")
     tracker = BookTracker(owner_of=normalizer.to_account_id, start_window=timedelta(seconds=p.tick_s))
     return read, orders, chain, signer, tracker
