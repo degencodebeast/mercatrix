@@ -18,7 +18,7 @@ from conftest import PAPER_POLICY
 from walking_feeds import use_recorded_feeds
 
 from mercatrix import agent as agent_mod
-from mercatrix.domain import Book, BookOrder, DecisionKind, IntentId, MarketId, Micros, Usd
+from mercatrix.domain import Book, BookOrder, DecisionKind, IntentId, MarketId, Micros, Shares
 from mercatrix.hcslog import read_paper_log
 from mercatrix.runtime import RuntimeConfig
 from mercatrix.secrets import Secrets
@@ -27,7 +27,8 @@ from mercatrix.walking_path import WALKING_MARKET
 
 SEED = "0.0.10942344"
 NOW = datetime(2026, 12, 5, 8, 0, 10, tzinfo=UTC)
-SEED_BID = BookOrder(IntentId("seed-bid-52"), SEED, "BUY_YES", Micros(520_000), Usd(4.0), Usd(0.0), Usd(4.0), None)
+SEED_BID = BookOrder(IntentId("seed-bid-52"), SEED, "BUY_YES", Micros(520_000), Shares(4_000_000), Shares(0),
+                     Shares(4_000_000), None)  # 4 shares
 
 
 @pytest.mark.skipif(getattr(book_mod, "STUB", False), reason="BookTracker stub (ticket 2/3)")

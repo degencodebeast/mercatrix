@@ -36,6 +36,7 @@ from mercatrix.domain import (
     Prob,
     RefKey,
     RepriceState,
+    Shares,
     Side,
     TextHash,
     Usd,
@@ -82,17 +83,18 @@ def fair(f: float, u: float = 0.005, sigma: float = 0.0, at: datetime = NOW, src
 
 
 def border(intent: str, side: Side, yes_cents: float, owner: str = OTHER, remaining: float = 5.0) -> BookOrder:
-    """A foreign order at a YES price: a BUY_NO carries the NO price (1 - YES)."""
+    """A foreign order at a YES price (a BUY_NO carries the NO price, 1 - YES); `remaining` in whole shares."""
     yes = round(yes_cents * 10_000)
     price = Micros(yes if side == "BUY_YES" else MICROS_PER_UNIT - yes)
-    return BookOrder(IntentId(intent), owner, side, price, Usd(remaining), Usd(0.0), Usd(remaining), None)
+    sh = Shares(round(remaining * MICROS_PER_UNIT))
+    return BookOrder(IntentId(intent), owner, side, price, sh, Shares(0), sh, None)
 
 
 def own(intent: str, side: Side, yes_cents: float, fair_at_quote: float, state: OrderState = OrderState.OPEN
         ) -> OwnOrder:
     yes = round(yes_cents * 10_000)
     price = Micros(yes if side == "BUY_YES" else MICROS_PER_UNIT - yes)
-    return OwnOrder(IntentId(intent), None, M, side, price, Usd(1.0), Usd(0.0), state, 0, NOW - timedelta(minutes=5),
+    return OwnOrder(IntentId(intent), None, M, side, price, Shares(2_000_000), Shares(0), state, 0, NOW - timedelta(minutes=5),
                     NOW - timedelta(minutes=5), None, None, Prob(fair_at_quote), None, 0)
 
 
@@ -354,7 +356,8 @@ def test_take_candidate_holds() -> None:
         assert all(d.kind != DecisionKind.TAKE for d in out)
         d = out[0]
         assert d.code == "take_path_off" and d.kind == DecisionKind.HOLD and d.take is not None
-        assert d.take.side == "BUY_YES" and d.take.price == 100_000 and d.take.size == 1.0
+        # 3 shares at 10c cost USD 0.30: below the USD 1 unit, so the size is the cost (R129 units)
+        assert d.take.side == "BUY_YES" and d.take.price == 100_000 and d.take.size == pytest.approx(0.30)
         assert d.take.staleness.result == "proven" and d.take.staleness.size_x_gap_usd == pytest.approx(3.0 * 0.35)
         r = record(d)
         assert (r["sp"], r["sxg"], r["tkn"]) == ("proven", 1.05, "first_seen")

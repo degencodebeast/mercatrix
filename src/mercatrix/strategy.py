@@ -34,11 +34,14 @@ from mercatrix.domain import (
     OwnOrder,
     Prob,
     QuotePair,
+    Shares,
     Side,
     StalenessProof,
     Strategy,
     TakeOrder,
     Usd,
+    exposure_usd,
+    yes_price_of,
 )
 from mercatrix.identity.check import refuse_code
 from mercatrix.identity.rules import classify
@@ -71,13 +74,19 @@ BAD_TICK = "bad_tick"
 
 
 def yes_price(side: Side, price: Micros) -> Micros:
-    """An order's YES price. Order prices are paid for the side bought: BUY_NO at p offers YES at 1 - p."""
-    return price if side == "BUY_YES" else Micros(MICROS_PER_UNIT - price)
+    """An order's YES price (domain.yes_price_of, R129): BUY_NO at p offers YES at 1 - p."""
+    return yes_price_of(side, price)
 
 
-def order_usd(o: BookOrder) -> Usd:
-    """USD size left on a foreign order (for size x gap and the Take size)."""
-    return Usd(float(o.remaining))
+def size_x_gap(o: BookOrder, gap: float) -> Usd:
+    """R64 `sxg`: what the order's remaining shares lose at F. Each share pays USD 1 at resolution, so the loss
+    is shares x gap (gap in probability)."""
+    return Usd(o.remaining / MICROS_PER_UNIT * gap)
+
+
+def take_cost(o: BookOrder, our_side: Side, our_price: Micros) -> Usd:
+    """USD cost of taking all the order's remaining shares on our side at our price (domain.exposure_usd)."""
+    return exposure_usd(Shares(o.remaining), our_side, yes_price_of(our_side, our_price))
 
 
 def _c(x: float) -> str:
@@ -189,7 +198,7 @@ def _staleness(v: MarketView, o: BookOrder, first_seen: datetime, gap: float, p:
         fair_now=f.fair,
         order_price=o.price,
         result=result,
-        size_x_gap_usd=Usd(order_usd(o) * gap),
+        size_x_gap_usd=size_x_gap(o, gap),
     )
 
 
@@ -225,8 +234,9 @@ def decide_take(v: MarketView, p: Policy) -> Decision | None:
             continue
         sp = _staleness(v, o, first_seen, gap, p)
         our_side: Side = "BUY_NO" if o.side == "BUY_YES" else "BUY_YES"
-        take = TakeOrder(target=o.intent, side=our_side, price=Micros(MICROS_PER_UNIT - o.price),
-                         size=Usd(min(order_usd(o), p.unit_usd)), staleness=sp)
+        our_price = Micros(MICROS_PER_UNIT - o.price)  # BUY_NO at 1 - bid, or BUY_YES at 1 - (NO price)
+        take = TakeOrder(target=o.intent, side=our_side, price=our_price,
+                         size=Usd(min(take_cost(o, our_side, our_price), p.unit_usd)), staleness=sp)
         clause: str | None = None
         if o.owner in v.seed_accounts:
             rank, code = 0, VENUE_SEED
