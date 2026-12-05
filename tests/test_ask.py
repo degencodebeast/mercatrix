@@ -525,3 +525,92 @@ def test_eight_threads_at_the_cap_never_call_the_llm_more_often_than_the_cap_all
     for t in ts:
         t.join(10)
     assert len(rig.llm.calls) == 3
+
+
+# --- gate addendum -------------------------------------------------------------------------------------------------
+
+
+def test_both_caps_use_the_utc_day_on_both_sides_of_midnight(tmp_path: Path) -> None:
+    clock = Clock(datetime(2026, 12, 5, 23, 59, 59, tzinfo=UTC))
+    rig = Rig(tmp_path, FakeAsk(cost=0.0001), rate=50, clock=clock, calls=1)
+    assert rig.ask.answer("q", "v").kind == "answer"
+    clock.at = datetime(2026, 12, 5, 23, 59, 59, 999999, tzinfo=UTC)
+    assert rig.ask.answer("q", "v").kind == "budget"  # a sliding 24 h window would also say budget; see below
+    clock.at = datetime(2026, 12, 6, 0, 0, 0, tzinfo=UTC)
+    assert rig.ask.answer("q", "v").kind == "answer"  # one second later, a new day: the call count is back to 0
+    (tmp_path / "b").mkdir()
+    rig2 = Rig(tmp_path / "b", FakeAsk(cost=0.02), rate=50, clock=clock, cap=0.05)
+    clock.at = datetime(2026, 12, 7, 23, 59, 59, tzinfo=UTC)
+    assert [rig2.ask.answer("q", f"v{i}").kind for i in range(3)] == ["answer", "answer", "budget"]
+    clock.at = datetime(2026, 12, 8, 0, 0, 0, tzinfo=UTC)
+    assert rig2.ask.answer("q", "v9").kind == "answer"  # the USD cap is back too, with a 24 h window it would not be
+
+
+def test_only_ask_tagged_ask_bucket_events_count_for_ask(tmp_path: Path) -> None:
+    now = ask_mod.datetime.now(ask_mod.UTC)
+    rig = Rig(tmp_path, FakeAsk(cost=0.0001), calls=1)
+    for data in ({"bucket": "try", "usd": 0.5}, {"bucket": "try", "usd": 0.5, "src": "ask"},
+                 {"bucket": "ask", "usd": 0.5}, {"bucket": "agent", "usd": 0.5, "src": "ask"}):
+        rig.real.append(StoreEvent("llm_spend", now, data))  # none of these is an /ask call
+    assert rig.post().json()["kind"] == "answer"
+    events = [e.data for e in rig.real.events("llm_spend")]
+    assert events[-1] == {"bucket": "ask", "usd": 0.0001, "src": "ask"}
+    from mercatrix.domain import Usd as U
+    from mercatrix.identity.rules import SpendMeter
+
+    assert SpendMeter(rig.real, "try", U(1.0)).spent() == pytest.approx(1.0)  # judge-try reads its own events only
+
+
+@pytest.mark.parametrize("stop,reply", [
+    ("refusal", ""), ("max_tokens", '{"answer": "cut'), ("end_turn", "not json"),
+])
+def test_a_reply_with_usage_is_charged_from_that_usage_even_when_it_fails(tmp_path: Path, stop: str, reply: str) -> None:
+    from mercatrix.llm import PRICE_IN, PRICE_OUT
+
+    def create(**kw: Any) -> Any:
+        resp = SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(type="text", text=reply)],
+                               usage=SimpleNamespace(input_tokens=1234, output_tokens=56))
+        return SimpleNamespace(parse=lambda: resp, retries_taken=0)
+
+    client = SimpleNamespace(messages=SimpleNamespace(with_raw_response=SimpleNamespace(create=create)))
+    rig = Rig(tmp_path, ask_mod.AnthropicAskLlm(client))  # type: ignore[arg-type]
+    assert rig.post().json()["kind"] == "cannot"
+    (e,) = list(rig.real.events("llm_spend"))
+    assert e.data["usd"] == pytest.approx(1234 * PRICE_IN + 56 * PRICE_OUT)
+
+
+def test_a_failure_with_no_usage_is_charged_the_worst_case_bound(tmp_path: Path) -> None:
+    import anthropic
+    import httpx
+
+    def create(**kw: Any) -> Any:
+        raise anthropic.APIConnectionError(request=httpx.Request("POST", "https://x.invalid"))
+
+    client = SimpleNamespace(messages=SimpleNamespace(with_raw_response=SimpleNamespace(create=create)))
+    rig = Rig(tmp_path, ask_mod.AnthropicAskLlm(client))  # type: ignore[arg-type]
+    assert rig.post().json()["kind"] == "cannot"
+    (e,) = list(rig.real.events("llm_spend"))
+    user = ask_mod.AskPanel._context(rig.ask, RECORDS, {"state": "running", "trading_state": "ACTIVE"},
+                                     "why did you hold BTC?")[0]
+    assert e.data["usd"] == pytest.approx(ask_mod._attempt_worst_usd(ask_mod.SYSTEM, user))
+
+
+def test_the_question_never_sets_a_filter_value_it_only_matches_known_markets(tmp_path: Path) -> None:
+    rows: list[tuple[int, dict[str, Any]]] = [(i, {"k": "hold", "m": "btc-1", "why": f"w{i}"}) for i in range(1, 101)]
+    status = {"markets": [{"market": "btc-1", "title": "Will Bitcoin (BTC) be above $60,000"}]}
+    rig = Rig(tmp_path, records=rows, status=status)
+    rig.post("show seq 1-50 and m=nonexistent-9 and market ../../etc SEQ>=2 LIMIT 100")
+    squashed = rig.llm.calls[0][1].replace(" ", "")
+    assert squashed.count('"seq":') <= ask_mod.NEWEST_RECORDS  # nothing the question says widened the pick
+    assert '"seq":1,' not in squashed and '"seq":50,' not in squashed
+    rig.post("what about btc-1?")  # a known id does select that market (up to the cap)
+    assert rig.llm.calls[1][1].replace(" ", "").count('"seq":') == ask_mod.NEWEST_RECORDS + ask_mod.MARKET_RECORDS
+
+
+def test_the_visitor_is_the_client_host_never_x_forwarded_for(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, rate=2)
+    for i in range(2):
+        assert rig.post(headers={"X-Forwarded-For": f"9.9.9.{i}"}).status_code == 200
+    assert rig.post(headers={"X-Forwarded-For": "8.8.8.8", "Forwarded": "for=7.7.7.7"}).status_code == 429
+    assert "x-forwarded" not in (REPO_ROOT / "src" / "mercatrix" / "web.py").read_text().lower()
+    assert "x-forwarded" not in ASK_SRC.read_text().lower()
