@@ -10,7 +10,7 @@ from __future__ import annotations
 import enum
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Literal, NewType, Protocol
+from typing import TYPE_CHECKING, Any, Literal, NewType, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -552,6 +552,9 @@ class Status:
     identity_seq: int | None = None  # and of its `identity` record
     source_ages_s: dict[str, float] = field(default_factory=dict)  # seconds since the last good read, per price source (venue)
     loss_today_usd: Usd | None = None  # the daily loss the last tick folded (R96); None before the first tick
+    # Ticket 26 (display only, from reads the tick already made; {} when there is nothing to show):
+    books: dict[str, dict[str, Any]] = field(default_factory=dict)  # per market: top 10 "bids"/"asks" [yes cents, usd] and "read_at"
+    ref_prices: dict[str, dict[str, Any]] = field(default_factory=dict)  # per venue: newest quote "yes_prob", "market", "read_at"
 
 
 @dataclass(frozen=True)

@@ -103,6 +103,32 @@ class FeedHub:
             ages[key.venue] = min(age, ages.get(key.venue, age))
         return ages
 
+    def ref_prices(self) -> dict[str, dict[str, object]]:
+        """The newest good quote of each venue, for /status (ticket 26): its YES probability, market and read time. Kept
+        state only, no read. A display field: it never raises; a slot with an unusable read time is skipped."""
+        from mercatrix.records import iso_utc
+
+        newest: dict[str, tuple[datetime, RefQuote]] = {}
+        for key, slot in self._slots.items():
+            q = slot.quote
+            if q is None:
+                continue
+            try:
+                at = q.read_at
+                if at.tzinfo is None:
+                    continue
+                if key.venue not in newest or at > newest[key.venue][0]:
+                    newest[key.venue] = (at, q)
+            except (TypeError, ValueError, AttributeError):
+                continue
+        out: dict[str, dict[str, object]] = {}
+        for venue, (at, q) in newest.items():
+            try:
+                out[venue] = {"yes_prob": float(q.yes_prob), "market": q.key.market, "read_at": iso_utc(at)}
+            except (TypeError, ValueError, AttributeError):
+                continue
+        return out
+
     def latest(self, key: RefKey) -> RefQuote | None:
         slot = self._slots.get(key)
         return slot.quote if slot else None

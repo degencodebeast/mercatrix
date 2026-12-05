@@ -22,7 +22,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 import mercatrix.feeds.hub
 import mercatrix.identity.check
@@ -105,6 +105,7 @@ ACTING_KINDS = frozenset({DecisionKind.QUOTE, DecisionKind.REPRICE, DecisionKind
 STARTUP_READ_BACKOFF_S: tuple[float, ...] = (2.0, 4.0, 8.0, 16.0)  # waits between the 5 startup read tries
 STARTUP_HALT_DETAIL_MAX = 200
 BOOK_ERROR_DETAIL_MAX = 120
+BOOK_LEVELS = 10  # levels per side that /status shows (ticket 26): about 0.6 KB per market
 BOOK_UNAVAILABLE = "book_unavailable"  # Hold code: this market's book could not be read this tick
 
 
@@ -604,7 +605,39 @@ class Agent:
             identity_seq=self.identity_seq,
             source_ages_s=self.feeds.source_ages(now),
             loss_today_usd=self._loss_today,
+            books=books_status(books),
+            ref_prices=self.feeds.ref_prices(),
         )
+
+
+def book_levels(book: Book, n: int = BOOK_LEVELS) -> dict[str, Any] | None:
+    """The top `n` levels per side of a book the tick already read, as [YES cents, USD at risk] (R129), best first, with
+    its read time. Bids are BUY_YES; asks are BUY_NO shown at the YES price 1 - p. A display value: a book it cannot
+    read gives None, never an exception."""
+    try:
+        sides: dict[str, dict[float, float]] = {"bids": {}, "asks": {}}
+        for o in book.orders:
+            yes = o.price if o.side == "BUY_YES" else _yes(o.price)
+            lv = sides["bids" if o.side == "BUY_YES" else "asks"]
+            c = round(yes / 10_000, 2)
+            lv[c] = lv.get(c, 0.0) + float(exposure_usd(o.remaining, o.side, yes))
+        return {
+            "bids": [[c, round(u, 2)] for c, u in sorted(sides["bids"].items(), reverse=True)[:n]],
+            "asks": [[c, round(u, 2)] for c, u in sorted(sides["asks"].items())[:n]],
+            "read_at": iso_utc(book.read_at),
+        }
+    except (TypeError, ValueError, AttributeError, ArithmeticError):
+        return None
+
+
+def books_status(books: dict[MarketId, Book]) -> dict[str, dict[str, Any]]:
+    """/status `books`: the markets whose book the tick read, one `book_levels` entry each (a market it cannot show is left out)."""
+    out: dict[str, dict[str, Any]] = {}
+    for market, book in books.items():
+        entry = book_levels(book)
+        if entry is not None:
+            out[str(market)] = entry
+    return out
 
 
 def _acting(d: Decision) -> bool:
