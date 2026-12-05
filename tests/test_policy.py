@@ -263,6 +263,9 @@ def test_policy_rejects_bad_numbers(tmp_path: Path, name: str, bad: str) -> None
         ({"u_weight_floor": "0.5"}, True),
         ({"u_weight_floor": "0.51"}, False),
         ({"ewma_floor": "0.7"}, True),  # equal is allowed
+        ({"ewma_sigma0": "10.0"}, True),  # 0 < ewma_sigma0 <= 10 [I] (controller, spec 7.10)
+        ({"ewma_sigma0": "10.0001"}, False),
+        ({"ewma_sigma0": "1e300"}, False),
         ({"stale_chainlink_s": "1201.0"}, False),
         ({"stale_chainlink_s": "1200.0"}, True),
         ({"stale_deribit_s": "3601.0"}, False),

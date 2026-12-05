@@ -170,6 +170,19 @@ def test_rearm_older_than_stop_refused(paper: tuple[Any, FakePrism]) -> None:
     assert list(ag.store.events("rearm")) == []
 
 
+def test_requests_applied_in_store_seq(paper: tuple[Any, FakePrism]) -> None:
+    """R104 (Q-04a-1 B): across kinds requests apply in Store sequence, never by `at`. A stop with an earlier seq
+    but a later `at` than a rearm is applied first, so the rearm (later in the Store) is the one that counts."""
+    ag, _ = paper
+    ag.preflight = lambda: PASS
+    _stop_request(ag, "s-1", NOW + timedelta(seconds=50))  # seq n, late `at`
+    ag.store.append(StoreEvent("rearm_request", NOW, {"request_id": "r-1", "ack": "ok"}))  # seq n+1, early `at`
+    ag.tick(NOW + timedelta(seconds=60))
+    res = [(e.data["request_id"], e.data["result"]) for e in ag.store.events("request_applied")]
+    assert res == [("s-1", "applied"), ("r-1", "applied")]
+    assert ag.risk.state() == (TradingState.ACTIVE, "rearm")
+
+
 def test_rearm_after_stop_rearms(paper: tuple[Any, FakePrism], tmp_path: Path) -> None:
     ag, fake = paper
     ag.preflight = lambda: PASS
@@ -317,8 +330,8 @@ def test_stop_request_after_rearm_only(paper: tuple[Any, FakePrism]) -> None:
     """Only a stop_request newer than the latest applied rearm counts: an older one is marked applied with no
     effect and blocks no send; a newer one stops."""
     ag, fake = paper
-    ag.store.append(StoreEvent("rearm", NOW + timedelta(seconds=1), {"ack": "x", "epoch": 1}))
-    _stop_request(ag, "old", NOW)
+    _stop_request(ag, "old", NOW + timedelta(seconds=9))  # Store order counts, not `at` (Q-04a-1 B)
+    ag.store.append(StoreEvent("rearm", NOW, {"ack": "x", "epoch": 1}))
     assert not ag.ex.stop_requested()
     ag.tick(NOW + timedelta(seconds=10))
     assert ag.risk.state()[0] == TradingState.ACTIVE

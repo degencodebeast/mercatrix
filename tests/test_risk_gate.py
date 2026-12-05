@@ -525,3 +525,5 @@ def test_stop_pending_store_fold(tmp_path: Path) -> None:
     assert stop_pending(s) is False
     s.append(StoreEvent("stop_request", NOW + timedelta(seconds=2), {"request_id": "s2"}))
     assert stop_pending(s) is True
+    s.append(StoreEvent("rearm", NOW, {"epoch": 2}))  # later in the Store, earlier `at`: seq wins
+    assert stop_pending(s) is False

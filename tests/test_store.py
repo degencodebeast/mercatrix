@@ -146,3 +146,16 @@ def test_store_commit_failure_rolls_back(tmp_path: Path) -> None:
         s.append_many([ev(1), ev(2)])
     s.append(ev(3))  # no "cannot start a transaction within a transaction"
     assert [e.data["i"] for e in SqliteStore(str(tmp_path / "s.db")).events("status")] == [0, 3]
+
+
+def test_store_events_carry_seq(tmp_path: Path) -> None:
+    """R104 (Q-04a-1 B): events() fills StoreEvent.seq from the row id; seq orders events across kinds."""
+    s = SqliteStore(str(tmp_path / "s.db"))
+    late = datetime(2026, 12, 5, 12, 0, 5, tzinfo=UTC)
+    early = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
+    s.append(StoreEvent("stop_request", late, {"request_id": "a"}))
+    s.append_many([StoreEvent("rearm_request", early, {"request_id": "b"}), StoreEvent("fill", early, {})])
+    (stop,) = s.events("stop_request")
+    (rearm,) = s.events("rearm_request")
+    assert stop.seq is not None and rearm.seq is not None and stop.seq < rearm.seq
+    assert StoreEvent("fill", early, {}).seq is None  # a new event has no seq until it is read back
