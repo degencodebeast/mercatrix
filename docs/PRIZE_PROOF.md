@@ -11,7 +11,7 @@ Refuse proof: the Refuse results come from the judge-try panel (the dip-to-60k b
 | Rule | Status | Proof | Video |
 |---|---|---|---|
 | Public repo, frequent commits | Covered | Commit history (`git log`): at least one commit per ticket, no squash. <!-- TODO(13): public repo URL --> Repo link: pending the live run | n/a |
-| AI use disclosed; specs, prompts and planning in the repo | Partly: AI use section is in the README; the planning files are pending | [README AI use](../README.md#ai-use) <!-- TODO(13): docs/planning/ after the strip pass --> | n/a |
+| AI use disclosed; specs, prompts and planning in the repo | Partly: AI use section is in the README; the planning files are pending | [README AI use](../README.md#ai-use), [docs/planning/](planning/README.md) (index; the files land after the strip pass) <!-- TODO(21): planning files after the strip pass --> | n/a |
 | Video 2 to 4 min, own voice | Pending the live run | <!-- TODO(13): video link --> pending the live run | <!-- TODO(13) --> |
 | Live deployment for finalists | Pending the live run | <!-- TODO(13): dashboard URL and agent /status URL --> pending the live run | n/a |
 | At most 3 partner prizes | Covered | Hedera Smartest DeFi Agent; ENS (code built, see [README ENS identity](../README.md#ens-identity)) | n/a |
