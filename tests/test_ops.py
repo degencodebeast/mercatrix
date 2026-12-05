@@ -84,6 +84,21 @@ def test_ops_canary_live_login_failure_sends_no_order(tmp_path: Path, no_network
     assert seen == [w.GET_CHALLENGE]
 
 
+def test_ops_canary_cancels_on_chain_then_off_chain(tmp_path: Path, no_network: None) -> None:
+    """R115 with the real encoder and a chain: the canary place carries a signature; the cancel is the on-chain
+    cancelAuthorization first, then the off-chain request."""
+    p, _ = load_policy(str(PAPER_POLICY))
+    fake = fake_with_market()
+    fake.seed(M, [order("01a21f85-7676-7505-957a-962e3c1ac61c", "BUY_YES", 520_000)])
+    signer = throwaway_signer()
+    chain = FakeChain(signer=signer, account_id="0.0.1001")
+    read, orders = clients(fake, signer, chain=chain)
+    intent, r = ops.ops_canary(_rt(tmp_path, "PAPER"), p, Secrets(role="kit"), M, True, read=read, orders=orders,
+                               out=lambda s: None, now=NOW)
+    assert r.status == "SUCCESS" and fake.place_requests[0].signature and fake.cancel_requests[0].signature
+    assert chain.cancelled == [intent] and fake.cancels == [intent]
+
+
 def test_ops_canary_needs_yes_and_a_bid(tmp_path: Path, no_network: None) -> None:
     p, _ = load_policy(str(PAPER_POLICY))
     fake = fake_with_market()
