@@ -40,7 +40,7 @@ export function renderHeader(ctx, view, startedAtMs, nowMs) {
         h("a", { href: "#audit", class: "count" }, counterFlap(d.count), live ? " records on Hedera" : " records in the PAPER log"))),
     h("p", { class: "role" }, ROLE_SENTENCE));
 
-  const more = h("details", { class: "more" }, h("summary", {}, "More"),
+  const more = h("details", { class: "more", "data-key": "more" }, h("summary", {}, "More"),
     h("div", { class: "more-list" }, MORE.map((n) => h("a", { href: n.href, ...(view === n.id ? { "aria-current": "page" } : {}) }, n.text))));
   const row2 = h("div", { class: "hdr-row r2" },
     h("nav", { class: "nav", "aria-label": "Views" }, NAV.map((n) => h("a", { href: n.href, ...(view === n.id ? { "aria-current": "page" } : {}) }, n.text)), more),

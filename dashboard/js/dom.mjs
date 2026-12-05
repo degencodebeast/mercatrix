@@ -78,10 +78,18 @@ export function link(href, text, attrs = {}) {
 
 export const utc = (iso) => (iso ? String(iso).replace("T", " ").replace(/Z$/, "").slice(11, 19) : "");
 
-// Run a redraw of `root` and re-open the details elements (by position) that were open before it.
+// Run a redraw of `root` and re-open the details elements that were open before it. A details element with a
+// data-key (a record seq, or "more") is matched by that key, so a new newest row cannot shift the open state to
+// the wrong row. An element without a key falls back to its position.
 export async function keepOpen(root, redraw) {
+  const idOf = (d) => d.getAttribute?.("data-key") ?? d.attrs?.["data-key"] ?? null;
+  const all = () => [...root.querySelectorAll("details")];
   const open = new Set(root.querySelectorAll("details[open]"));
-  const was = [...root.querySelectorAll("details")].map((d) => open.has(d));
+  const was = all().map((d, i) => ({ key: idOf(d), open: open.has(d) }));
+  const openKeys = new Set(was.filter((w) => w.key !== null && w.open).map((w) => w.key));
   await redraw();
-  [...root.querySelectorAll("details")].forEach((d, i) => { if (was[i]) d.setAttribute("open", ""); });
+  all().forEach((d, i) => {
+    const key = idOf(d);
+    if (key !== null ? openKeys.has(key) : was[i]?.key === null && was[i].open) d.setAttribute("open", "");
+  });
 }
