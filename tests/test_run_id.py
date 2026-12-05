@@ -36,7 +36,7 @@ def _rt(tmp_path: Path) -> RuntimeConfig:
 
 
 def _records(path: str) -> list[dict[str, Any]]:
-    return [json.loads(rec) for _, rec in read_paper_log(path)]
+    return [r for _, rec in read_paper_log(path) if (r := json.loads(rec))["k"] != "identity"]  # identity: ticket 5
 
 
 def _short(uaid: str) -> str:
@@ -51,7 +51,7 @@ def test_run_id_on_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_n
     ag.tick(T0)
     ag.tick(T0 + timedelta(seconds=10))
     recs = _records(ag.rt.jsonl_path)
-    assert [r["k"] for r in recs] == ["config", "hold", "hold"]
+    assert [r["k"] for r in recs] == ["config", "hold"]  # R50: the second Hold repeats the first
     cfg = recs[0]
     assert cfg["run"] == ag.run_id
     assert cfg["ri"] == ag.run_id.replace("-", "")[-8:]
@@ -60,7 +60,7 @@ def test_run_id_on_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_n
     ag2 = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
     ag2.startup()
     ag2.tick(T0 + timedelta(seconds=20))
-    recs2 = _records(ag.rt.jsonl_path)[3:]
+    recs2 = _records(ag.rt.jsonl_path)[2:]
     assert [r["k"] for r in recs2] == ["config", "hold"]
     assert recs2[0]["ri"] != cfg["ri"]
     assert {r["ri"] for r in recs2} == {recs2[0]["ri"]}

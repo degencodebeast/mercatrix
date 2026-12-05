@@ -163,6 +163,7 @@ class Agent:
         if self.policy.mode == "LIVE":
             self.ex.login()  # LIVE: signs the challenge (R123); a failed login raises and the start stops here
         self.log.commit_policy(self.policy, self.policy_hash_hex, self.run_id)
+        self.log.commit_identity(self.uaid)  # R47: `identity` right after `config`
         left = executor_mod.cancel_all_and_wait(
             self.read, self.ex, self.rt.evm_address or "", self.policy.gone_after_missed_reads,
             self.policy.cancel_all_timeout_s,
@@ -635,8 +636,8 @@ def paper_uaid(run_id: str) -> str:
 
 
 def compute_uaid(account_id: str, network: Literal["mainnet", "testnet"]) -> str:
-    """R48 (ticket 5). Stub: a marked placeholder, never a real HCS-14 id."""
-    return f"uaid:stub;nativeId=hedera:{network}:{account_id}"
+    """R48: the HCS-14 Agent ID (see hcslog.compute_uaid)."""
+    return hcslog_mod.compute_uaid(account_id, network)
 
 
 def build(rt: RuntimeConfig, secrets: Secrets, commit_policy: bool = False) -> Agent:

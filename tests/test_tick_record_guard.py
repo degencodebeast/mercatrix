@@ -103,7 +103,7 @@ def test_record_error_never_crashes_tick(tmp_path: Path, monkeypatch: pytest.Mon
     assert [d.code for d in out] == ["record_error", "record_error", "record_error", "reprice_cancel"]
     assert ex.applied == [good]
     recs = _records(tmp_path)
-    assert [r.get("code") for r in recs[1:]] == ["record_error", "record_error", "record_error", "reprice_cancel"]
+    assert [r.get("code") for r in recs[1:]] == ["record_error", "reprice_cancel"]  # R50: one Hold per code
     assert all(len(json.dumps(r)) < 1024 for r in recs)
     assert len(list(ag.store.events("status"))) == 1  # type: ignore[attr-defined]
     ag.tick(NOW + timedelta(seconds=10))  # type: ignore[attr-defined]  # and the next tick runs too

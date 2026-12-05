@@ -69,7 +69,7 @@ def _build(tmp_path: Path) -> agent_mod.Agent:
 
 
 def _records(tmp_path: Path) -> list[dict[str, Any]]:
-    return [json.loads(rec) for _, rec in read_paper_log(str(tmp_path / "r.jsonl"))]
+    return [r for _, rec in read_paper_log(str(tmp_path / "r.jsonl")) if (r := json.loads(rec))["k"] != "identity"]  # identity: ticket 5
 
 
 class Spy:
@@ -312,8 +312,8 @@ def test_e2e_tick_real_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no
     # the network block ends here: the in-process ASGI client needs asyncio's local socketpair
     monkeypatch.undo()
     served = TestClient(make_app(ag.policy, ag.rt.jsonl_path)).get("/records").json()
-    assert [s["rec"] for s in served] == recs
-    assert [s["seq"] for s in served] == [1, 2]
+    assert [s["rec"] for s in served if s["rec"]["k"] != "identity"] == recs  # identity: ticket 5
+    assert [s["seq"] for s in served] == [1, 2, 3]
 
 
 def test_factory_swap_through_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
@@ -377,7 +377,7 @@ def test_paper_never_submits_hcs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ag.tick(NOW)
     ag.tick(NOW)
     assert chain.hcs_calls == 0
-    assert [r["k"] for r in _records(tmp_path)] == ["config", "hold", "hold"]
+    assert [r["k"] for r in _records(tmp_path)] == ["config", "hold"]  # R50: the same Hold is not logged twice
 
 
 def test_no_stub_agent() -> None:

@@ -120,7 +120,7 @@ def _rt(tmp_path: Path) -> RuntimeConfig:
 
 
 def _records(tmp_path: Path) -> list[dict[str, Any]]:
-    return [json.loads(rec) for _, rec in read_paper_log(str(tmp_path / "r.jsonl"))]
+    return [r for _, rec in read_paper_log(str(tmp_path / "r.jsonl")) if (r := json.loads(rec))["k"] != "identity"]  # identity: ticket 5
 
 
 def _agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gate: type[RiskGate], order: list[str]) -> Any:
