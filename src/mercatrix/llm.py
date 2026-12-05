@@ -6,6 +6,7 @@ Plain `anthropic` SDK (ADR 0003). Every failure returns no read, so the caller R
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING, Any
 
 import anthropic
@@ -59,10 +60,20 @@ SYSTEM = (
 )
 
 
+# Any opening or closing tag of our two blocks, with spaces or other case, inside untrusted text.
+_TAG = re.compile(r"<\s*(/?)\s*(rule_text|venue_metadata)\b", re.IGNORECASE)
+
+
+def _neutralize(s: str) -> str:
+    """Untrusted text cannot open or close our blocks: `<rule_text` becomes `[rule_text`. A quote of
+    that span then fails the span check, so the read fails closed."""
+    return _TAG.sub(lambda m: f"[{m.group(1)}{m.group(2)}", s)
+
+
 def _prompt(title: str, text: str, venue_metadata: dict[str, str]) -> str:
-    out = f"<rule_text>\nTitle: {title}\n\n{text}\n</rule_text>"
+    out = f"<rule_text>\nTitle: {_neutralize(title)}\n\n{_neutralize(text)}\n</rule_text>"
     if venue_metadata:
-        out += f"\n<venue_metadata>\n{json.dumps(venue_metadata)}\n</venue_metadata>"
+        out += f"\n<venue_metadata>\n{_neutralize(json.dumps(venue_metadata))}\n</venue_metadata>"
     return out
 
 
