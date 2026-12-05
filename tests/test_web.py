@@ -493,3 +493,32 @@ def test_no_key_and_cap_answers_have_no_match_and_are_not_cached(tmp_path: Path)
                           feeds=make_feeds(p, rt, transport=httpx.MockTransport(feed_router)))
     assert panel.answer(None, "dip_to_60k", "v").cached is False
     assert panel.answer(None, "dip_to_60k", "v").cached is False  # not served from a cache
+
+
+class AlwaysFailReader:
+    """Every read fails; counts the reads per rule text."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    def read(self, title: str, text: str, venue_metadata: dict[str, str]) -> Any:
+        self.texts.append(text)
+        return None, Usd(0.01), "max_tokens"
+
+
+def test_failed_read_hold_covers_shared_text_across_keys(tmp_path: Path) -> None:
+    """F-11-3 gate fix: one failing text is read once per hold window, across all buttons and the market picker."""
+    reader = AlwaysFailReader()
+    rig = Rig(tmp_path, reader=reader, mono=lambda: 0.0)
+    for body in ({"planted": "dip_to_60k"}, {"planted": "planted_1"}, {"planted": "planted_2"},
+                 {"market": str(WALKING_MARKET)}):
+        assert rig.client.post("/try", json=body).status_code == 200
+    for t in set(reader.texts):
+        assert reader.texts.count(t) == 1
+
+
+def test_held_presses_do_not_count_toward_rate_limit(tmp_path: Path) -> None:
+    reader = AlwaysFailReader()
+    rig = Rig(tmp_path, reader=reader, mono=lambda: 0.0)
+    for _ in range(RATE_MAX + 4):
+        assert rig.client.post("/try", json={"planted": "dip_to_60k"}).status_code == 200
