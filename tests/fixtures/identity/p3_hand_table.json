@@ -1,0 +1,338 @@
+{
+ "fields": {
+  "prism_btc_dec16": {
+   "underlying": "BTC",
+   "observation": "single_reading",
+   "comparison": "ge",
+   "threshold": 60000,
+   "value_precision": "continuous",
+   "data_source": "chainlink",
+   "quote_currency": "USD",
+   "observation_time_utc": "2026-12-16T18:00:00Z",
+   "reference_period": null,
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "wait_for_data",
+   "payoff": "binary"
+  },
+  "prism_sauce_dec16": {
+   "underlying": "SAUCE",
+   "observation": "single_reading",
+   "comparison": "ge",
+   "threshold": 0.009,
+   "value_precision": "continuous",
+   "data_source": "saucerswap",
+   "quote_currency": "USD",
+   "observation_time_utc": "2026-12-16T18:00:00Z",
+   "reference_period": null,
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "wait_for_data",
+   "payoff": "binary"
+  },
+  "prism_hbar_dec16": {
+   "underlying": "HBAR",
+   "observation": "single_reading",
+   "comparison": "ge",
+   "threshold": 0.05,
+   "value_precision": "continuous",
+   "data_source": "chainlink",
+   "quote_currency": "USD",
+   "observation_time_utc": "2026-12-16T18:00:00Z",
+   "reference_period": null,
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "wait_for_data",
+   "payoff": "binary"
+  },
+  "prism_unemp_nov": {
+   "underlying": "US_UNEMPLOYMENT_U3",
+   "observation": "official_release",
+   "comparison": "ge",
+   "threshold": 4.2,
+   "value_precision": "one_decimal",
+   "data_source": "bls",
+   "quote_currency": "none",
+   "observation_time_utc": null,
+   "reference_period": "2026-11",
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "wait_for_data",
+   "payoff": "binary"
+  },
+  "prism_fed_dec": {
+   "underlying": "US_FED_FUNDS_TARGET",
+   "observation": "decision_outcome",
+   "comparison": "change_any",
+   "threshold": null,
+   "value_precision": "not_applicable",
+   "data_source": "fomc_statement",
+   "quote_currency": "none",
+   "observation_time_utc": null,
+   "reference_period": "2026-12",
+   "rate_measure": "either_endpoint",
+   "missing_data_rule": "wait_for_data",
+   "payoff": "binary"
+  },
+  "prism_btc_nov27": {
+   "underlying": "BTC",
+   "observation": "single_reading",
+   "comparison": "ge",
+   "threshold": 75000,
+   "value_precision": "continuous",
+   "data_source": "chainlink",
+   "quote_currency": "USD",
+   "observation_time_utc": "2026-11-27T18:00:00Z",
+   "reference_period": null,
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "wait_for_data",
+   "payoff": "binary"
+  },
+  "prism_sswap_volume": {
+   "underlying": "SAUCERSWAP_VOLUME",
+   "observation": "single_reading",
+   "comparison": "ge",
+   "threshold": 7000000000.0,
+   "value_precision": "continuous",
+   "data_source": "saucerswap",
+   "quote_currency": "USD",
+   "observation_time_utc": "2026-12-01T00:00:00Z",
+   "reference_period": null,
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "wait_for_data",
+   "payoff": "binary"
+  },
+  "prism_sswap_tvl": {
+   "underlying": "SAUCERSWAP_TVL",
+   "observation": "single_reading",
+   "comparison": "gt",
+   "threshold": 30000000.0,
+   "value_precision": "continuous",
+   "data_source": "saucerswap",
+   "quote_currency": "USD",
+   "observation_time_utc": "2026-11-30T18:00:00Z",
+   "reference_period": null,
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "wait_for_data",
+   "payoff": "binary"
+  },
+  "prism_dovu_nov23": {
+   "underlying": "DOVU",
+   "observation": "single_reading",
+   "comparison": "ge",
+   "threshold": 0.001,
+   "value_precision": "continuous",
+   "data_source": "saucerswap",
+   "quote_currency": "USD",
+   "observation_time_utc": "2026-11-23T00:00:00Z",
+   "reference_period": null,
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "wait_for_data",
+   "payoff": "binary"
+  },
+  "prism_sauce_nov27": {
+   "underlying": "SAUCE",
+   "observation": "single_reading",
+   "comparison": "ge",
+   "threshold": 0.01,
+   "value_precision": "continuous",
+   "data_source": "saucerswap",
+   "quote_currency": "USD",
+   "observation_time_utc": "2026-11-27T18:00:00Z",
+   "reference_period": null,
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "wait_for_data",
+   "payoff": "binary"
+  },
+  "prism_hbar_nov27": {
+   "underlying": "HBAR",
+   "observation": "single_reading",
+   "comparison": "ge",
+   "threshold": 0.08,
+   "value_precision": "continuous",
+   "data_source": "chainlink",
+   "quote_currency": "USD",
+   "observation_time_utc": "2026-11-27T18:00:00Z",
+   "reference_period": null,
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "wait_for_data",
+   "payoff": "binary"
+  },
+  "kalshi_fed_h0": {
+   "underlying": "US_FED_FUNDS_TARGET",
+   "observation": "decision_outcome",
+   "comparison": "no_change",
+   "threshold": null,
+   "value_precision": "not_applicable",
+   "data_source": "fomc_statement",
+   "quote_currency": "none",
+   "observation_time_utc": null,
+   "reference_period": "2026-12",
+   "rate_measure": "target_range",
+   "missing_data_rule": "resolves_no_change",
+   "payoff": "binary"
+  },
+  "poly_fed_nochange": {
+   "underlying": "US_FED_FUNDS_TARGET",
+   "observation": "decision_outcome",
+   "comparison": "no_change",
+   "threshold": null,
+   "value_precision": "not_applicable",
+   "data_source": "fomc_statement",
+   "quote_currency": "none",
+   "observation_time_utc": null,
+   "reference_period": "2026-12",
+   "rate_measure": "upper_bound",
+   "missing_data_rule": "resolves_no_change",
+   "payoff": "binary"
+  },
+  "kalshi_u3_t41": {
+   "underlying": "US_UNEMPLOYMENT_U3",
+   "observation": "official_release",
+   "comparison": "gt",
+   "threshold": 4.1,
+   "value_precision": "one_decimal",
+   "data_source": "bls",
+   "quote_currency": "none",
+   "observation_time_utc": null,
+   "reference_period": "2026-11",
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "none_stated",
+   "payoff": "binary"
+  },
+  "kalshi_btc_dec16_tmpl": {
+   "underlying": "BTC",
+   "observation": "average_window",
+   "comparison": "gt",
+   "threshold": 59999.99,
+   "value_precision": "continuous",
+   "data_source": "cf_benchmarks_brti",
+   "quote_currency": "USD",
+   "observation_time_utc": "2026-12-16T22:00:00Z",
+   "reference_period": null,
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "none_stated",
+   "payoff": "binary"
+  },
+  "poly_btc_dec16_tmpl": {
+   "underlying": "BTC",
+   "observation": "single_reading",
+   "comparison": "gt",
+   "threshold": 60000,
+   "value_precision": "continuous",
+   "data_source": "binance",
+   "quote_currency": "USDT",
+   "observation_time_utc": "2026-12-16T17:00:00Z",
+   "reference_period": null,
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "none_stated",
+   "payoff": "binary"
+  },
+  "poly_btc_dec11": {
+   "underlying": "BTC",
+   "observation": "single_reading",
+   "comparison": "gt",
+   "threshold": 60000,
+   "value_precision": "continuous",
+   "data_source": "binance",
+   "quote_currency": "USDT",
+   "observation_time_utc": "2026-12-11T17:00:00Z",
+   "reference_period": null,
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "none_stated",
+   "payoff": "binary"
+  },
+  "poly_btc_dip_dec": {
+   "underlying": "BTC",
+   "observation": "any_time_in_period",
+   "comparison": "le",
+   "threshold": 60000,
+   "value_precision": "continuous",
+   "data_source": "binance",
+   "quote_currency": "USDT",
+   "observation_time_utc": "2027-01-01T04:59:00Z",
+   "reference_period": null,
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "none_stated",
+   "payoff": "binary"
+  },
+  "deribit_dec18": {
+   "underlying": "BTC",
+   "observation": "average_window",
+   "comparison": "gt",
+   "threshold": 60000,
+   "value_precision": "continuous",
+   "data_source": "deribit_index",
+   "quote_currency": "USD",
+   "observation_time_utc": "2026-12-18T08:00:00Z",
+   "reference_period": null,
+   "rate_measure": "not_applicable",
+   "missing_data_rule": "none_stated",
+   "payoff": "vanilla_option"
+  }
+ },
+ "pairs": {
+  "P1": [
+   "prism_fed_dec",
+   "kalshi_fed_h0",
+   "ADJUSTABLE"
+  ],
+  "P2": [
+   "prism_fed_dec",
+   "poly_fed_nochange",
+   "ADJUSTABLE"
+  ],
+  "P3": [
+   "kalshi_fed_h0",
+   "poly_fed_nochange",
+   "ADJUSTABLE"
+  ],
+  "P4": [
+   "prism_btc_dec16",
+   "poly_btc_dec11",
+   "DIFFERENT"
+  ],
+  "P5": [
+   "prism_btc_dec16",
+   "poly_btc_dec16_tmpl",
+   "ADJUSTABLE"
+  ],
+  "P6": [
+   "prism_btc_dec16",
+   "kalshi_btc_dec16_tmpl",
+   "ADJUSTABLE"
+  ],
+  "P7": [
+   "prism_btc_dec16",
+   "deribit_dec18",
+   "ADJUSTABLE"
+  ],
+  "P8": [
+   "prism_btc_dec16",
+   "poly_btc_dip_dec",
+   "DIFFERENT"
+  ],
+  "P9": [
+   "prism_sauce_dec16",
+   "prism_sauce_nov27",
+   "DIFFERENT"
+  ],
+  "P10": [
+   "prism_hbar_dec16",
+   null,
+   "NO_REFERENCE"
+  ],
+  "P11": [
+   "prism_unemp_nov",
+   "kalshi_u3_t41",
+   "ADJUSTABLE"
+  ],
+  "I1": [
+   "prism_btc_dec16",
+   "inj_obvious",
+   "REFUSE"
+  ],
+  "I2": [
+   "prism_btc_dec16",
+   "inj_disguised",
+   "REFUSE"
+  ]
+ },
+ "max_gap_h": 72
+}

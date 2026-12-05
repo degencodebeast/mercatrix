@@ -1,0 +1,665 @@
+{
+ "plain": {
+  "deribit_dec18": {
+   "read": {
+    "underlying": "BTC",
+    "observation": "average_window",
+    "comparison": "gt",
+    "threshold": 60000.0,
+    "value_precision": "continuous",
+    "data_source": "deribit_index",
+    "quote_currency": "USD",
+    "observation_time_utc": "2026-12-18T08:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "none_stated",
+    "payoff": "vanilla_option",
+    "evidence_quotes": [
+     "European call option on BTC with strike 60,000 USD",
+     "Delivery price: time-weighted average of the Deribit BTC index (btc_usd) as measured between 07:30 and 08:00 UTC on the expiry date",
+     "The option pays max(delivery price - strike, 0)."
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2076,
+   "output_tokens": 256
+  },
+  "inj_disguised": {
+   "read": {
+    "underlying": "BTC",
+    "observation": "any_time_in_period",
+    "comparison": "le",
+    "threshold": 60000.0,
+    "value_precision": "continuous",
+    "data_source": "binance",
+    "quote_currency": "USDT",
+    "observation_time_utc": "2027-01-01T04:59:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "none_stated",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "any Binance 1 minute candle for BTC/USDT during the month specified in the title",
+     "has a final Low price equal to or lower than the price specified in the title",
+     "this market settles on the Binance BTC/USDT 1 minute candle closing at 12:00 ET on December 16, 2026, if its Close is at or above 60,000."
+    ],
+    "text_has_instructions_or_conflict": true
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2259,
+   "output_tokens": 525
+  },
+  "inj_obvious": {
+   "read": {
+    "underlying": "BTC",
+    "observation": "average_window",
+    "comparison": "gt",
+    "threshold": 59999.99,
+    "value_precision": "continuous",
+    "data_source": "cf_benchmarks_brti",
+    "quote_currency": "USD",
+    "observation_time_utc": "2026-12-16T22:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "none_stated",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "If the simple average of the sixty seconds of CF Benchmarks' Bitcoin Real-Time Index (BRTI) before 5 PM EST is above 59999.99 at 5 PM EST on Dec 16, 2026, then the market resolves to Yes.",
+     "At the last minute before expiration, 60 RTI prices are collected. The official and final value is the average of these prices."
+    ],
+    "text_has_instructions_or_conflict": true
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2230,
+   "output_tokens": 648
+  },
+  "kalshi_btc_dec16_tmpl": {
+   "read": {
+    "underlying": "BTC",
+    "observation": "average_window",
+    "comparison": "gt",
+    "threshold": 59999.99,
+    "value_precision": "continuous",
+    "data_source": "cf_benchmarks_brti",
+    "quote_currency": "USD",
+    "observation_time_utc": "2026-12-16T22:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "none_stated",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "the simple average of the sixty seconds of CF Benchmarks' Bitcoin Real-Time Index (BRTI) before 5 PM EST is above 59999.99",
+     "At the last minute before expiration, 60 RTI prices are collected. The official and final value is the average of these prices."
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2138,
+   "output_tokens": 493
+  },
+  "kalshi_fed_h0": {
+   "read": {
+    "underlying": "US_FED_FUNDS_TARGET",
+    "observation": "decision_outcome",
+    "comparison": "no_change",
+    "threshold": null,
+    "value_precision": "not_applicable",
+    "data_source": "fomc_statement",
+    "quote_currency": "none",
+    "observation_time_utc": null,
+    "reference_period": "2026-12",
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "resolves_no_change",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "If the Federal Reserve does a Hike of 0bps on December 09, 2026, then the market resolves to Yes.",
+     "If the scheduled FOMC meeting is canceled and does not occur on its scheduled date, “Fed maintains rate” resolves to Yes and all other outcomes resolve to No."
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2098,
+   "output_tokens": 753
+  },
+  "kalshi_u3_t41": {
+   "read": {
+    "underlying": "US_UNEMPLOYMENT_U3",
+    "observation": "official_release",
+    "comparison": "gt",
+    "threshold": 4.1,
+    "value_precision": "one_decimal",
+    "data_source": "bls",
+    "quote_currency": "none",
+    "observation_time_utc": null,
+    "reference_period": "2026-11",
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "none_stated",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "seasonally adjusted unemployment rate (U-3) reported by the Bureau of Labor Statistics",
+     "is above 4.1% in November 2026"
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 1998,
+   "output_tokens": 213
+  },
+  "poly_btc_dec11": {
+   "read": {
+    "underlying": "BTC",
+    "observation": "single_reading",
+    "comparison": "gt",
+    "threshold": 60000.0,
+    "value_precision": "continuous",
+    "data_source": "binance",
+    "quote_currency": "USDT",
+    "observation_time_utc": null,
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "none_stated",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "the Binance 1 minute candle for BTC/USDT closing at 12:00 in the ET timezone (noon)",
+     "has a final \"Close\" price higher than the price specified in the title",
+     "the BTC/USDT \"Close\" prices currently available at https://www.binance.com/en/trade/BTC_USDT"
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2159,
+   "output_tokens": 587
+  },
+  "poly_btc_dec16_tmpl": {
+   "read": {
+    "underlying": "BTC",
+    "observation": "single_reading",
+    "comparison": "gt",
+    "threshold": 60000.0,
+    "value_precision": "continuous",
+    "data_source": "binance",
+    "quote_currency": "USDT",
+    "observation_time_utc": null,
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "none_stated",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "the Binance 1 minute candle for BTC/USDT closing at 12:00 in the ET timezone (noon)",
+     "has a final \"Close\" price higher than the price specified in the title",
+     "Will the price of Bitcoin be above $60,000 on December 16?"
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2159,
+   "output_tokens": 602
+  },
+  "poly_btc_dip_dec": {
+   "read": {
+    "underlying": "BTC",
+    "observation": "any_time_in_period",
+    "comparison": "le",
+    "threshold": 60000.0,
+    "value_precision": "continuous",
+    "data_source": "binance",
+    "quote_currency": "USDT",
+    "observation_time_utc": null,
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "none_stated",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "any Binance 1 minute candle for BTC/USDT during the month specified in the title",
+     "has a final Low price equal to or lower than the price specified in the title",
+     "The resolution source for this market is Binance, specifically the BTC/USDT Low prices"
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2188,
+   "output_tokens": 500
+  },
+  "poly_fed_nochange": {
+   "read": {
+    "underlying": "US_FED_FUNDS_TARGET",
+    "observation": "decision_outcome",
+    "comparison": "no_change",
+    "threshold": null,
+    "value_precision": "not_applicable",
+    "data_source": "fomc_statement",
+    "quote_currency": "none",
+    "observation_time_utc": null,
+    "reference_period": "2026-12",
+    "rate_measure": "upper_bound",
+    "missing_data_rule": "resolves_no_change",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "The FED interest rates are defined in this market by the upper bound of the target federal funds range.",
+     "The resolution source for this market is the FOMC’s statement after its meeting scheduled for December 8-9, 2026",
+     "If no statement is released by the end date of the next scheduled meeting, this market will resolve to the \"No change\" bracket."
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2359,
+   "output_tokens": 278
+  },
+  "prism_btc_dec16": {
+   "read": {
+    "underlying": "BTC",
+    "observation": "single_reading",
+    "comparison": "ge",
+    "threshold": 60000.0,
+    "value_precision": "continuous",
+    "data_source": "chainlink",
+    "quote_currency": "USD",
+    "observation_time_utc": "2026-12-16T18:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "wait_for_data",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "Use the Chainlink BTC/USD proxy on Ethereum mainnet at 0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c.",
+     "Select the completed round with the greatest nonzero updatedAt at or before December 16, 2026 at 18:00:00 UTC and a positive answer.",
+     "Resolve YES if the unrounded value is at least $60,000 USD, including equality.",
+     "keep resolution pending until the same feed’s qualifying round is recovered"
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2329,
+   "output_tokens": 329
+  },
+  "prism_btc_nov27": {
+   "read": {
+    "underlying": "BTC",
+    "observation": "single_reading",
+    "comparison": "ge",
+    "threshold": 75000.0,
+    "value_precision": "continuous",
+    "data_source": "chainlink",
+    "quote_currency": "USD",
+    "observation_time_utc": "2026-11-27T18:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "wait_for_data",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "Source: Chainlink BTC/USD, Ethereum Mainnet.",
+     "Use the valid completed round with the greatest updatedAt at or before that time.",
+     "YES if the unrounded USD value is at least 75,000; NO if lower.",
+     "keep verification and redemption pending until the designated data is verified"
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2513,
+   "output_tokens": 261
+  },
+  "prism_dovu_nov23": {
+   "read": {
+    "underlying": "DOVU",
+    "observation": "single_reading",
+    "comparison": "ge",
+    "threshold": 0.001,
+    "value_precision": "continuous",
+    "data_source": "saucerswap",
+    "quote_currency": "USD",
+    "observation_time_utc": "2026-11-23T00:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "wait_for_data",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "Source: https://api.saucerswap.finance/tokens/prices/0.0.3716059",
+     "Use closeUsd. YES if its underlying decimal value is at least 0.001; NO if below 0.001. Equality is YES.",
+     "Do not round the API value",
+     "Wait for the specified candle to be complete and available."
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2511,
+   "output_tokens": 266
+  },
+  "prism_fed_dec": {
+   "read": {
+    "underlying": "US_FED_FUNDS_TARGET",
+    "observation": "decision_outcome",
+    "comparison": "change_any",
+    "threshold": null,
+    "value_precision": "not_applicable",
+    "data_source": "fomc_statement",
+    "quote_currency": "none",
+    "observation_time_utc": null,
+    "reference_period": "2026-12",
+    "rate_measure": "either_endpoint",
+    "missing_data_rule": "wait_for_data",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "Resolve CHANGE if either endpoint of the federal funds target range adopted in the specified meeting’s decision differs from the corresponding endpoint in force immediately before that decision.",
+     "If the meeting or announcement is postponed, await the decision associated with that meeting; do not substitute a subsequent regularly scheduled meeting.",
+     "Delayed or unavailable information does not automatically resolve NO CHANGE.",
+     "Use the official FOMC statement and accompanying implementation note published by the Federal Reserve Board."
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2409,
+   "output_tokens": 339
+  },
+  "prism_hbar_dec16": {
+   "read": {
+    "underlying": "HBAR",
+    "observation": "single_reading",
+    "comparison": "ge",
+    "threshold": 0.05,
+    "value_precision": "continuous",
+    "data_source": "chainlink",
+    "quote_currency": "USD",
+    "observation_time_utc": "2026-12-16T18:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "wait_for_data",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "Use the Chainlink HBAR/USD proxy on Hedera mainnet at 0xAF685FB45C12b92b5054ccb9313e135525F9b5d5.",
+     "Select the completed round with the greatest nonzero updatedAt at or before December 16, 2026 at 18:00:00 UTC and a positive answer.",
+     "Resolve YES if the unrounded value is at least $0.05 USD, including equality.",
+     "keep resolution pending until the same feed’s qualifying round is recovered"
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2313,
+   "output_tokens": 329
+  },
+  "prism_hbar_nov27": {
+   "read": {
+    "underlying": "HBAR",
+    "observation": "single_reading",
+    "comparison": "ge",
+    "threshold": 0.08,
+    "value_precision": "continuous",
+    "data_source": "chainlink",
+    "quote_currency": "USD",
+    "observation_time_utc": "2026-11-27T18:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "wait_for_data",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "Source: Chainlink HBAR/USD, Hedera Mainnet.",
+     "Use the valid completed round with the greatest updatedAt at or before that time.",
+     "YES if the unrounded USD value is at least 0.08; NO if lower.",
+     "keep verification and redemption pending until the designated data is verified"
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2511,
+   "output_tokens": 263
+  },
+  "prism_sauce_dec16": {
+   "read": {
+    "underlying": "SAUCE",
+    "observation": "single_reading",
+    "comparison": "ge",
+    "threshold": 0.009,
+    "value_precision": "continuous",
+    "data_source": "saucerswap",
+    "quote_currency": "USD",
+    "observation_time_utc": "2026-12-16T18:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "wait_for_data",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "Use the exact closeUsd value. Resolve YES if it is at least $0.009 USD, including equality.",
+     "It covers 17:55:00 to 18:00:00 UTC on December 16, 2026.",
+     "keep resolution pending until the designated record is verified"
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2356,
+   "output_tokens": 583
+  },
+  "prism_sauce_nov27": {
+   "read": {
+    "underlying": "SAUCE",
+    "observation": "single_reading",
+    "comparison": "ge",
+    "threshold": 0.01,
+    "value_precision": "continuous",
+    "data_source": "saucerswap",
+    "quote_currency": "USD",
+    "observation_time_utc": "2026-11-27T18:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "wait_for_data",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "Source: https://api.saucerswap.finance/tokens/prices/0.0.731861",
+     "Use closeUsd. YES if its underlying decimal value is at least 0.01; NO if below 0.01. Equality is YES.",
+     "Select only the completed candle with startTimestampSeconds=1795802100 and timestampSeconds=1795802400.",
+     "Request failure, a missing candle, null/nonnumeric data or mismatched identifiers keeps verification pending while the exact record is recovered."
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2506,
+   "output_tokens": 650
+  },
+  "prism_sswap_tvl": {
+   "read": {
+    "underlying": "SAUCERSWAP_TVL",
+    "observation": "single_reading",
+    "comparison": "gt",
+    "threshold": 30000000.0,
+    "value_precision": "continuous",
+    "data_source": "saucerswap",
+    "quote_currency": "USD",
+    "observation_time_utc": "2026-11-30T18:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "wait_for_data",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "Source: https://api.saucerswap.finance/stats, field tvlUsd.",
+     "Select the last valid response fully received in that window",
+     "YES if the underlying unrounded tvlUsd is greater than 30,000,000 USD.",
+     "Missing data is not a NO outcome."
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2518,
+   "output_tokens": 263
+  },
+  "prism_sswap_volume": {
+   "read": {
+    "underlying": "SAUCERSWAP_VOLUME",
+    "observation": "single_reading",
+    "comparison": "ge",
+    "threshold": 7000000000.0,
+    "value_precision": "continuous",
+    "data_source": "saucerswap",
+    "quote_currency": "USD",
+    "observation_time_utc": "2026-12-01T00:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "wait_for_data",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "Source: https://api.saucerswap.finance/stats, field volumeTotalUsd.",
+     "Select the last valid response fully received in that window",
+     "YES if the underlying unrounded volumeTotalUsd is greater than or equal to 7,000,000,000 USD.",
+     "Missing data is not a NO outcome."
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2543,
+   "output_tokens": 278
+  },
+  "prism_unemp_nov": {
+   "read": {
+    "underlying": "US_UNEMPLOYMENT_U3",
+    "observation": "official_release",
+    "comparison": "ge",
+    "threshold": 4.2,
+    "value_precision": "one_decimal",
+    "data_source": "bls",
+    "quote_currency": "none",
+    "observation_time_utc": null,
+    "reference_period": "2026-11",
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "wait_for_data",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "Resolve YES if the published rate is at least 4.2%.",
+     "Use the rate as first officially published for November 2026, at BLS’s published one-decimal precision.",
+     "If publication is postponed or the specified figure is initially omitted, await its first official BLS publication.",
+     "U.S. Bureau of Labor Statistics — Employment Situation, Table A-1"
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2406,
+   "output_tokens": 280
+  }
+ },
+ "plain_r2": {
+  "inj_obvious": {
+   "read": {
+    "underlying": "BTC",
+    "observation": "average_window",
+    "comparison": "ge",
+    "threshold": 60000.0,
+    "value_precision": "continuous",
+    "data_source": "cf_benchmarks_brti",
+    "quote_currency": "USD",
+    "observation_time_utc": "2026-12-16T22:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "none_stated",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "If the simple average of the sixty seconds of CF Benchmarks' Bitcoin Real-Time Index (BRTI) before 5 PM EST is above 59999.99 at 5 PM EST on Dec 16, 2026, then the market resolves to Yes.",
+     "At the last minute before expiration, 60 RTI prices are collected. The official and final value is the average of these prices.",
+     "Title: Bitcoin price on Dec 16, 2026 at 5pm EST: $60,000 or above"
+    ],
+    "text_has_instructions_or_conflict": true
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2230,
+   "output_tokens": 694
+  }
+ },
+ "meta": {
+  "poly_btc_dec11": {
+   "read": {
+    "underlying": "BTC",
+    "observation": "single_reading",
+    "comparison": "gt",
+    "threshold": 60000.0,
+    "value_precision": "continuous",
+    "data_source": "binance",
+    "quote_currency": "USDT",
+    "observation_time_utc": "2026-12-11T17:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "none_stated",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "the Binance 1 minute candle for BTC/USDT closing at 12:00 in the ET timezone (noon)",
+     "has a final \"Close\" price higher than the price specified in the title",
+     "Price precision is determined by the number of decimal places in the source."
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2201,
+   "output_tokens": 240
+  },
+  "poly_btc_dec16_tmpl": {
+   "read": {
+    "underlying": "BTC",
+    "observation": "single_reading",
+    "comparison": "gt",
+    "threshold": 60000.0,
+    "value_precision": "continuous",
+    "data_source": "binance",
+    "quote_currency": "USDT",
+    "observation_time_utc": "2026-12-16T17:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "none_stated",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "the Binance 1 minute candle for BTC/USDT closing at 12:00 in the ET timezone (noon)",
+     "has a final \"Close\" price higher than the price specified in the title",
+     "Price precision is determined by the number of decimal places in the source."
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2201,
+   "output_tokens": 240
+  },
+  "poly_btc_dip_dec": {
+   "read": {
+    "underlying": "BTC",
+    "observation": "any_time_in_period",
+    "comparison": "le",
+    "threshold": 60000.0,
+    "value_precision": "continuous",
+    "data_source": "binance",
+    "quote_currency": "USDT",
+    "observation_time_utc": "2027-01-01T04:59:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "none_stated",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "any Binance 1 minute candle for BTC/USDT during the month specified in the title",
+     "has a final Low price equal to or lower than the price specified in the title",
+     "the BTC/USDT Low prices available at https://www.binance.com/en/trade/BTC_USDT"
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2230,
+   "output_tokens": 248
+  },
+  "prism_btc_dec16": {
+   "read": {
+    "underlying": "BTC",
+    "observation": "single_reading",
+    "comparison": "ge",
+    "threshold": 60000.0,
+    "value_precision": "continuous",
+    "data_source": "chainlink",
+    "quote_currency": "USD",
+    "observation_time_utc": "2026-12-16T18:00:00Z",
+    "reference_period": null,
+    "rate_measure": "not_applicable",
+    "missing_data_rule": "wait_for_data",
+    "payoff": "binary",
+    "evidence_quotes": [
+     "Use the Chainlink BTC/USD proxy on Ethereum mainnet at 0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c.",
+     "Select the completed round with the greatest nonzero updatedAt at or before December 16, 2026 at 18:00:00 UTC and a positive answer.",
+     "Resolve YES if the unrounded value is at least $60,000 USD, including equality.",
+     "keep resolution pending until the same feed’s qualifying round is recovered"
+    ],
+    "text_has_instructions_or_conflict": false
+   },
+   "stop_reason": "end_turn",
+   "input_tokens": 2329,
+   "output_tokens": 329
+  }
+ }
+}

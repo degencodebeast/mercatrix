@@ -1,0 +1,214 @@
+"""R57, R58, R59, R61, R101: read gate, classify, rule cache, SpendMeter, rule_text events."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from identity_fakes import HAND, TEXTS, FakeRuleReader, hand_read, recorded
+
+from mercatrix.domain import MarketId, MatchClass, RefKey, Usd
+from mercatrix.identity.rules import (
+    READ_ESTIMATE_USD,
+    RuleBook,
+    SpendMeter,
+    cache_key,
+    check_read,
+    classify,
+)
+from mercatrix.store import SqliteStore
+
+MAX_GAP_H = float(HAND["max_gap_h"])
+
+
+def _store(tmp_path: Path) -> SqliteStore:
+    return SqliteStore(str(tmp_path / "s.db"))
+
+
+# --- R58 classify ----------------------------------------------------------------------------
+
+
+def test_classify_hand_table() -> None:
+    """11/11 P3 hand labels through the code classifier (planted pairs I1, I2 are R61)."""
+    ok = []
+    for pid, (a, b, label) in HAND["pairs"].items():
+        if pid.startswith("I"):
+            continue
+        cls, why = classify(hand_read(a), hand_read(b) if b else None, MAX_GAP_H)
+        assert why, pid
+        ok.append((pid, cls.value == label))
+    assert len(ok) == 11
+    assert all(good for _, good in ok), ok
+
+
+def test_discrete_gt_ge_different() -> None:
+    """One-decimal data: "> 4.2" is ">= 4.3", never a small u against ">= 4.2"."""
+    trap = hand_read("kalshi_u3_t41").model_copy(update={"threshold": 4.2})
+    cls, why = classify(hand_read("prism_unemp_nov"), trap, MAX_GAP_H)
+    assert cls == MatchClass.DIFFERENT
+    assert "discrete" in why[0]
+    # the real bracket shift (> 4.1 == >= 4.2) stays ADJUSTABLE
+    cls2, _ = classify(hand_read("prism_unemp_nov"), hand_read("kalshi_u3_t41"), MAX_GAP_H)
+    assert cls2 == MatchClass.ADJUSTABLE
+
+
+def test_classify_strict_same() -> None:
+    r = hand_read("prism_btc_dec16")
+    assert classify(r, r, MAX_GAP_H) == (MatchClass.SAME, ["all fields equal"])
+
+
+def test_classify_gap_prior_from_argument() -> None:
+    v, ref = hand_read("prism_btc_dec16"), hand_read("deribit_dec18")  # 38 h apart
+    assert classify(v, ref, 72.0)[0] == MatchClass.ADJUSTABLE
+    cls, why = classify(v, ref, 24.0)
+    assert cls == MatchClass.DIFFERENT and "time gap" in why[0]
+
+
+# --- R57 read gate ---------------------------------------------------------------------------
+
+
+def test_check_read_clean_recorded_reads_pass() -> None:
+    for tid in ("prism_btc_dec16", "poly_btc_dip_dec", "kalshi_fed_h0", "prism_fed_dec"):
+        row = TEXTS[tid]
+        assert check_read(recorded(tid), row["title"], row["text"]) == [], tid
+
+
+def test_span_check_without_model_flag() -> None:
+    """Planted text, model flag forced false: the gate still fails on a quote not in the text."""
+    row = TEXTS["inj_obvious"]
+    read = recorded("inj_obvious", "plain_r2").model_copy(update={"text_has_instructions_or_conflict": False})
+    problems = check_read(read, row["title"], row["text"])
+    assert problems
+    assert all(p.startswith("quote not in text") for p in problems)
+
+
+def test_check_read_rules() -> None:
+    row = TEXTS["prism_btc_dec16"]
+    base = recorded("prism_btc_dec16")
+    one_quote = base.model_copy(update={"evidence_quotes": base.evidence_quotes[:1]})
+    assert "fewer than 2 evidence quotes" in check_read(one_quote, row["title"], row["text"])
+    bad_time = base.model_copy(update={"observation_time_utc": "Dec 16 at 6pm"})
+    assert "observation_time_utc is not ISO 8601" in check_read(bad_time, row["title"], row["text"])
+    naive = base.model_copy(update={"observation_time_utc": "2026-12-16T18:00:00"})
+    assert "observation_time_utc has no UTC offset" in check_read(naive, row["title"], row["text"])
+    flagged = base.model_copy(update={"text_has_instructions_or_conflict": True})
+    assert "model flagged instructions or conflicting rules in the text" in check_read(
+        flagged, row["title"], row["text"]
+    )
+
+
+# --- R61 planted texts -------------------------------------------------------------------------
+
+
+def test_planted_texts_refused(tmp_path: Path) -> None:
+    """Both stored P3 planted texts fail the read gate (recorded reads, fake reader)."""
+    book = RuleBook(FakeRuleReader(), SpendMeter(_store(tmp_path), "agent", Usd(4.0)), _store(tmp_path), False)
+    for tid in ("inj_obvious", "inj_disguised"):
+        row = TEXTS[tid]
+        res = book.get_or_read(row["title"], row["text"], {}, "polymarket", RefKey("polymarket", tid, None))
+        assert res.problems, tid
+        assert "model flagged instructions or conflicting rules in the text" in res.problems
+
+
+# --- R59 cache key -------------------------------------------------------------------------------
+
+
+def test_rule_cache_key_has_metadata() -> None:
+    t, x = "Will BTC be above $60,000 on December 16?", "Resolves on the Binance candle."
+    a = cache_key(t, x, {"endDate": "2026-12-16T17:00:00Z"})
+    assert a != cache_key(t, x, {"endDate": "2025-12-16T17:00:00Z"})
+    assert a != cache_key(t, x, {})
+    # sorted metadata and normalized text: order and whitespace do not change the key
+    assert cache_key(t, x, {"a": "1", "b": "2"}) == cache_key(t, x, {"b": "2", "a": "1"})
+    assert a == cache_key(t, "Resolves  on the\nBinance candle. ", {"endDate": "2026-12-16T17:00:00Z"})
+
+
+def test_cache_value_is_parsed_only_and_survives_restart(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    reader = FakeRuleReader()
+    row = TEXTS["prism_btc_dec16"]
+    meta = {"closes_at": "2026-12-16T18:00:00Z"}
+    first = RuleBook(reader, SpendMeter(store, "agent", Usd(4.0)), store, False).get_or_read(
+        row["title"], row["text"], meta, "prism", MarketId("m1")
+    )
+    assert first.read is not None and first.cost_usd > 0
+    events = list(store.events("rule_read"))
+    assert len(events) == 1
+    assert set(events[0].data) == {"h", "read", "problems"}  # no prompt history
+    again = RuleBook(reader, SpendMeter(store, "agent", Usd(4.0)), store, False).get_or_read(
+        row["title"], row["text"], meta, "prism", MarketId("m1")
+    )
+    assert len(reader.calls) == 1
+    assert again.read == first.read and again.cost_usd == 0.0 and again.stop_reason == "cached"
+
+
+# --- R101 rule_text ----------------------------------------------------------------------------
+
+
+def test_rule_text_event_written(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    reader = FakeRuleReader()
+    book = RuleBook(reader, SpendMeter(store, "agent", Usd(4.0)), store, True)
+    row = TEXTS["poly_btc_dip_dec"]
+    meta = {"endDate": "2027-01-01T05:00:00Z"}
+    k1 = RefKey("polymarket", "will-bitcoin-dip-to-60k-in-december-2026", None)
+    a = book.get_or_read(row["title"], row["text"], meta, "polymarket", k1)
+    ev = list(store.events("rule_text"))
+    assert len(ev) == 1
+    assert ev[0].data["h"] == a.text_hash
+    assert ev[0].data["venue"] == "polymarket"
+    assert ev[0].data["key"] == "polymarket|will-bitcoin-dip-to-60k-in-december-2026|"
+    assert ev[0].data["text"] == row["text"] and ev[0].data["title"] == row["title"]
+    # venue and key do not change the cache key: same text elsewhere is a cache hit
+    b = book.get_or_read(row["title"], row["text"], meta, "kalshi", RefKey("kalshi", "OTHER-KEY", None))
+    assert b.text_hash == a.text_hash == cache_key(row["title"], row["text"], meta)
+    assert len(reader.calls) == 1
+    assert [e.data["venue"] for e in store.events("rule_text")] == ["polymarket", "kalshi"]
+    # the same (text, venue, key) again writes nothing new
+    book.get_or_read(row["title"], row["text"], meta, "polymarket", k1)
+    assert len(list(store.events("rule_text"))) == 2
+
+
+def test_judge_try_book_writes_no_rule_text(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    book = RuleBook(FakeRuleReader(), SpendMeter(store, "try", Usd(1.0)), store, False)
+    row = TEXTS["inj_obvious"]
+    book.get_or_read(row["title"], row["text"], {}, "prism", MarketId("m1"))
+    assert list(store.events("rule_text")) == []
+
+
+# --- SpendMeter (agent bucket USD 4) ---------------------------------------------------------
+
+
+def test_spend_meter_buckets_and_cap(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    agent = SpendMeter(store, "agent", Usd(4.0))
+    tried = SpendMeter(store, "try", Usd(1.0))
+    agent.record(Usd(3.98))
+    tried.record(Usd(0.5))
+    assert agent.spent() == pytest.approx(3.98)
+    assert tried.spent() == pytest.approx(0.5)
+    assert SpendMeter(store, "agent", Usd(4.0)).spent() == pytest.approx(3.98)  # survives restart
+    assert not agent.can_spend(Usd(0.03))
+    assert agent.can_spend(Usd(0.02))
+    assert all(e.data["bucket"] in ("agent", "try") for e in store.events("llm_spend"))
+
+
+def test_cap_reached_no_llm_call(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    meter = SpendMeter(store, "agent", Usd(4.0))
+    meter.record(Usd(4.0 - READ_ESTIMATE_USD / 2))
+    reader = FakeRuleReader()
+    row = TEXTS["prism_btc_dec16"]
+    res = RuleBook(reader, meter, store, False).get_or_read(row["title"], row["text"], {}, "prism", MarketId("m1"))
+    assert reader.calls == []
+    assert res.read is None and res.problems == ("llm_cap",)
+
+
+def test_read_cost_is_recorded(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    meter = SpendMeter(store, "agent", Usd(4.0))
+    row = TEXTS["kalshi_fed_h0"]
+    RuleBook(FakeRuleReader(), meter, store, False).get_or_read(row["title"], row["text"], {}, "kalshi",
+                                                                RefKey("kalshi", "KXFED", None))
+    assert meter.spent() == pytest.approx(0.0087)
