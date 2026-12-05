@@ -256,7 +256,7 @@ def encode(r: RecordFields, policy_hash_hex: str, uaid: str, extras: dict[str, o
     merged: dict[str, object] = {**core, **extras}
     rv = merged.get("rv")
     if isinstance(rv, dict) and isinstance(rv.get("c"), str):
-        merged["rv"] = {**rv, "c": cut_bytes(rv["c"], CODE_MAX_BYTES)}
+        merged["rv"] = {**rv, "c": cut_encoded(rv["c"], CODE_MAX_BYTES)}  # model output: encoded form
     t = merged.get("t", default_t)
     if t is None:
         t = datetime.now(UTC)
