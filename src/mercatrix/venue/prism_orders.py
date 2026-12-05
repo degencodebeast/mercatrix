@@ -3,11 +3,11 @@ Lane 1, ticket 3.
 
 `PrismOrdersClient` is the real client shape: login (challenge, signature through the AllowlistSigner, JWT in
 memory only, R115, R123), place, cancel, over gRPC-web POSTs. The request encodings live behind `OrderWire`:
-- `PendingOrderWire` (the LIVE wire until ticket 03w) REFUSES every login, place and cancel before any request
-  is built, signed or sent, and its error names the missing facts.
-- `venue.fake.FakeOrderWire` (PAPER and tests) speaks to FakePrism only.
-Field names follow the research (CreatePredictionIntent, CancelOrderRequest, ChallengeRequest) [E names];
-their real encoding and signatures are [H] until the 03w fact sheet.
+- `prism_order_wire.PrismOrderWire` (LIVE, ticket 03w): the real encodings and signatures through the signer.
+- `venue.fake.FakeOrderWire` (PAPER and tests): the same layout with no signature, to FakePrism only.
+- `PendingOrderWire` refuses everything; it stays as a safe default for a caller that has no signer.
+Cancel is two steps (fact sheet 4): the on-chain `Chain.cancel_authorization`, then the off-chain
+CancelPredictionIntent. The off-chain step goes out only after the on-chain step succeeded.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from mercatrix.venue.endpoints import PRISM_NET
 from mercatrix.venue.prism_wire import CancelFields, OrderWire, PlaceFields, WireFactsMissing
 
 if TYPE_CHECKING:
+    from mercatrix.venue.chain import Chain
     from mercatrix.venue.signer import AllowlistSigner
 
 __all__ = [
@@ -87,7 +88,7 @@ MISSING_FACTS = (
 
 
 class PendingOrderWire:
-    """The LIVE wire until ticket 03w: refuses everything before a request is built, signed or sent."""
+    """Refuses everything before a request is built, signed or sent (no signer, no wire facts)."""
 
     def _refuse(self, what: str) -> WireFactsMissing:
         return WireFactsMissing(f"Prism {what} is not built (ticket 03w, fact sheet W0j); missing: {MISSING_FACTS}")
@@ -144,6 +145,7 @@ class PrismOrdersClient:
         account_id: str,
         evm_address: str,
         net: str = PRISM_NET,
+        chain: Chain | None = None,
     ) -> None:
         self._http = http
         self.wire = wire
@@ -153,6 +155,8 @@ class PrismOrdersClient:
         self.net = net
         self._jwt: str | None = None  # memory only (R115); never logged, never in repr
         self._markets: dict[IntentId, MarketId] = {}
+        self._chain = chain  # LIVE: the on-chain first step of a cancel; None (PAPER, tests): off-chain only
+        self._chain_cancelled: set[IntentId] = set()  # step 1 done: a retry goes straight to step 2
 
     def __repr__(self) -> str:
         return f"PrismOrdersClient(account={self.account_id}, logged_in={self._jwt is not None})"
@@ -170,16 +174,19 @@ class PrismOrdersClient:
     def login(self) -> None:
         """Challenge -> signature through the signer -> JWT in memory. Raises LoginFailed (or
         WireFactsMissing from the pending wire) before any order can go out."""
-        from mercatrix.venue.signer import SignRequest
+        from mercatrix.venue.signer import SignRefused, SignRequest
 
-        req = self.wire.challenge_request(self.account_id, self.net)  # the pending wire refuses here
+        req = self.wire.challenge_request(self.account_id, self.net)
         if self._signer is None:
             raise LoginFailed("login needs the signer")
         r = self._post(w.GET_CHALLENGE, req, auth=False)
         result, std = classify(r)
         if result != "ACCEPTED" or std is None or not std.message:
             raise LoginFailed(f"GetChallenge: HTTP {r.status_code}, result {result}")
-        sig = self._signer.sign(SignRequest("prism_login_challenge", "prism", std.message.encode("ascii"), None))
+        try:
+            sig = self._signer.sign(SignRequest("prism_login_challenge", "prism", std.message.encode("ascii"), None))
+        except SignRefused as e:
+            raise LoginFailed(f"login signature refused: {e}") from None
         r = self._post(w.VERIFY_CHALLENGE, self.wire.verify_request(std.message, sig, self.account_id, self.net),
                        auth=False)
         result, _ = classify(r)
@@ -202,7 +209,7 @@ class PrismOrdersClient:
             limit_yes_price=yes_price_of(side, price), qty_shares=size, account_id=self.account_id,
             evm_address=self.evm_address.lower().removeprefix("0x"), net=self.net,
         )
-        body = self.wire.place_request(fields)  # the pending wire refuses here
+        body = self.wire.place_request(fields)
         self._markets[intent] = market
         return self._send(w.CREATE_INTENT, body, intent, auth=True)
 
@@ -210,6 +217,12 @@ class PrismOrdersClient:
         m = market or self._markets.get(intent)
         if m is None:
             raise OrderNotSent(f"cancel {intent}: market unknown")
+        if self._chain is not None and intent not in self._chain_cancelled:
+            on_chain = self._chain.cancel_authorization(intent)  # step 1; never retried here
+            if on_chain.status != "SUCCESS":  # FAILED: not cancelled; UNKNOWN: it may be. Step 2 does not go out.
+                return SubmitResult(intent=intent, tx=on_chain.tx or None,
+                                    status="UNKNOWN" if on_chain.status == "UNKNOWN" else "REJECTED")
+            self._chain_cancelled.add(intent)
         body = self.wire.cancel_request(CancelFields(market_id=m, tx_id=intent, net=self.net,
                                                      account_id=self.account_id))
         return self._send(w.CANCEL_INTENT, body, intent, auth=False)

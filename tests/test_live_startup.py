@@ -14,9 +14,8 @@ from test_tick import NOW, ApproveAll, Proceed, QuoteStrategy, _build, _records
 from venue_fakes import M, clients, fake_with_market, order
 from walking_feeds import use_recorded_feeds
 
-from mercatrix import executor as executor_mod
 from mercatrix import review as review_mod
-from mercatrix.domain import IntentId, Micros, Shares, StateChange
+from mercatrix.domain import Micros, Shares, StateChange
 from mercatrix.executor import Executor
 from mercatrix.policy import load_policy
 from mercatrix.runtime import RuntimeConfig
@@ -24,7 +23,7 @@ from mercatrix.secrets import Secrets
 from mercatrix.venue import make_venue
 from mercatrix.venue import prism_wire as w
 from mercatrix.venue.fake import FakePrism
-from mercatrix.venue.prism_orders import WireFactsMissing
+from mercatrix.venue.prism_orders import OrderNotSent
 from mercatrix.venue.prism_read import MarketCache, StubPrismRead
 from mercatrix.walking_path import WALKING_MARKET
 
@@ -126,29 +125,47 @@ def test_tick_records_one_sided(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 # --- make_venue ---------------------------------------------------------------------------------
 
 
-def test_live_venue_refuses_orders_until_03w(tmp_path: Path, no_network: None) -> None:
-    """LIVE make_venue: login, place and cancel are refused before any request; the executor turns a refused
-    place into REJECTED (known not sent)."""
-    seen: list[str] = []
-    t = httpx.MockTransport(lambda r: seen.append(r.url.path) or httpx.Response(500))
+def _ecdsa_secrets() -> Secrets:
+    from hiero_sdk_python import PrivateKey
+
+    return Secrets(role="agent", hedera_operator_key=PrivateKey.generate_ecdsa().to_string_der())  # throwaway
+
+
+def test_live_venue_uses_the_real_wire(tmp_path: Path, no_network: None) -> None:
+    """LIVE make_venue: login, then a place, through the real wire and signer onto FakePrism; the place carries
+    a signature field. Without an operator key a place is refused before any request."""
+    fake = FakePrism(account_id="0.0.1001", require_login=True)
     p, _ = load_policy(str(LIVE_POLICY))
-    read, orders, *_ = make_venue(p, _rt(tmp_path, "LIVE"), Secrets(role="agent"), transport=t,
-                                                      mirror_transport=t)
-    ex = executor_mod.Executor(orders, read, None, p, stop_requested=lambda: False)  # type: ignore[arg-type]
-    with pytest.raises(WireFactsMissing, match="03w"):
-        ex.login()
-    with pytest.raises(WireFactsMissing):
-        orders.place(IntentId("01a21f85-7676-7505-957a-962e3c1ac61c"), M, "BUY_YES", Micros(1), Shares(1))
-    with pytest.raises(WireFactsMissing):
-        orders.cancel(IntentId("01a21f85-7676-7505-957a-962e3c1ac61c"), M)
-    assert seen == []
-    assert ex._place(IntentId("x"), M, executor_mod._Leg("BUY_YES", Micros(1), Micros(1), Shares(1))).status \
-        == "REJECTED"
+    secrets = _ecdsa_secrets()
+    rt = _rt(tmp_path, "LIVE")
+    rt = dataclasses.replace(rt, evm_address="0x" + _addr(secrets))
+    _, orders, _, signer, _ = make_venue(p, rt, secrets, transport=httpx.MockTransport(fake),
+                                          mirror_transport=httpx.MockTransport(lambda r: httpx.Response(404)))
+    orders.login()
+    i = orders.new_intent_id(NOW)
+    assert orders.place(i, M, "BUY_YES", Micros(400_000), Shares(2_500_000)).status == "ACCEPTED"
+    r = fake.place_requests[0]
+    assert r.signature and r.public_key == signer.prism_identity()[0] and r.verifying_contract.endswith("a6f747")
+
+    seen: list[str] = []
+    t = httpx.MockTransport(lambda req: seen.append(req.url.path) or httpx.Response(500))
+    _, bare, *_ = make_venue(p, rt, Secrets(role="agent"), transport=t, mirror_transport=t)
+    with pytest.raises(OrderNotSent, match="refused"):
+        bare.place(i, M, "BUY_YES", Micros(1), Shares(1))
     assert seen == []
 
 
-def test_live_agent_start_stops_at_login(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
-    """Until 03w a LIVE start raises at login: no config record and no order request."""
+def _addr(secrets: Secrets) -> str:
+    from hiero_sdk_python import PrivateKey
+
+    assert secrets.hedera_operator_key
+    return PrivateKey.from_string_der(secrets.hedera_operator_key).public_key().to_evm_address().to_string() \
+        .removeprefix("0x")
+
+
+def test_live_agent_start_stops_at_a_failed_login(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                  no_network: None) -> None:
+    """R123: a LIVE start whose login fails raises before the config record and before any order request."""
     fake = fake_with_market()
     use_recorded_feeds(monkeypatch)
     ag = _build(tmp_path)
@@ -156,8 +173,8 @@ def test_live_agent_start_stops_at_login(tmp_path: Path, monkeypatch: pytest.Mon
     seen: list[str] = []
     t = httpx.MockTransport(lambda r: seen.append(r.url.path) or httpx.Response(500))
     p, _ = load_policy(str(LIVE_POLICY))
-    read, orders, *_ = make_venue(p, _rt(tmp_path, "LIVE"), Secrets(role="agent"), transport=t, mirror_transport=t)
+    read, orders, *_ = make_venue(p, _rt(tmp_path, "LIVE"), _ecdsa_secrets(), transport=t, mirror_transport=t)
     ag.ex = Executor(orders, read, ag.ledger, ag.policy, stop_requested=lambda: False)
-    with pytest.raises(WireFactsMissing):
+    with pytest.raises(OrderNotSent):
         ag.startup()
-    assert seen == [] and _records(tmp_path) == [] and fake.requests == []
+    assert seen == [w.GET_CHALLENGE] and _records(tmp_path) == [] and fake.requests == []

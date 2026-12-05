@@ -9,8 +9,8 @@ import it, R7). `make_venue` is the one place that wires the venue for a mode:
   never touch the live account. No fills are simulated. The chain is FakeChain. No key (secrets.py gives PAPER
   none), no signature and no chain client in PAPER. `PAPER_READ_TRANSPORT` is the test seam for the read side (tests give a MockTransport).
 - LIVE: PrismReadHttp and PrismOrdersClient on the Prism endpoint, HieroChain on the mirror node and the SDK.
-  The LIVE order wire is `PendingOrderWire` until ticket 03w: every login, place and cancel is refused before a
-  request is built, signed or sent, so a LIVE start stops at login.
+  The LIVE order wire is `PrismOrderWire` (ticket 03w): login, place and cancel signatures all go through the
+  AllowlistSigner; a cancel is the on-chain `cancel_authorization` first, then the off-chain request.
 """
 
 from __future__ import annotations
@@ -57,13 +57,15 @@ def make_venue(
     from mercatrix.venue.book import BookTracker
     from mercatrix.venue.endpoints import PRISM_BASE_URL
     from mercatrix.venue.fake import FakeChain, FakeOrderWire, FakePrism
-    from mercatrix.venue.prism_orders import PendingOrderWire, PrismOrdersClient
+    from mercatrix.venue.prism_order_wire import PrismOrderWire
+    from mercatrix.venue.prism_orders import PrismOrdersClient
     from mercatrix.venue.prism_read import (
         MarketCache,
         PaperOverlayRead,
         PrismReadHttp,
         ReadOnlyTransport,
     )
+    from mercatrix.venue.prism_sig import long_zero_address
     from mercatrix.venue.prism_wire import OrderWire
     from mercatrix.venue.signer import AllowlistSigner
 
@@ -72,6 +74,8 @@ def make_venue(
         "contract_call_prism": p.prism_contract_id,
         "topic_message_submit": rt.hcs_topic_id or "",  # PAPER: empty -> every topic message refused
         "prism_login_challenge": "prism",
+        "prism_order_intent": long_zero_address(p.prism_contract_id),  # the verifying contract of the order struct
+        "prism_cancel_intent": "prism",
     }
     signer = AllowlistSigner(secrets, allow, p.capital_cap_usd, account_id=rt.account_id or "")  # none -> ValueError
     normalizer = AccountNormalizer(rt.mirror_base_url, p.net_timeout_s, transport=mirror_transport)
@@ -90,7 +94,7 @@ def make_venue(
         from mercatrix.venue.chain import HieroChain
 
         order_transport = transport
-        wire = PendingOrderWire()
+        wire = PrismOrderWire(signer, long_zero_address(p.prism_contract_id))
         hiero = HieroChain(rt.hedera_network, account, rt.mirror_base_url, p.usdc_token_id, p.prism_contract_id,
                            p.capital_cap_usd, signer, p.net_timeout_s, transport=mirror_transport,
                            client_factory=hedera_client_factory)  # None: the SDK Client for rt.hedera_network
@@ -102,6 +106,7 @@ def make_venue(
     if p.mode == "PAPER":
         live_read = PaperOverlayRead(live_read, PrismReadHttp(order_http))  # own rows and portfolio: FakePrism
     read = MarketCache(live_read, p.metadata_refresh)
-    orders = PrismOrdersClient(order_http, wire, signer, account, rt.evm_address or "")
+    orders = PrismOrdersClient(order_http, wire, signer, account, rt.evm_address or "",
+                               chain=chain if p.mode != "PAPER" else None)
     tracker = BookTracker(owner_of=normalizer.to_account_id, start_window=timedelta(seconds=p.tick_s))
     return read, orders, chain, signer, tracker

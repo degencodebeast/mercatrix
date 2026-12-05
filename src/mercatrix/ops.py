@@ -4,8 +4,7 @@
 Chain.approve_usdc and the AllowlistSigner; refuses more than the capital cap (the signer also refuses any
 amount other than the cap).
 `python -m mercatrix.ops canary --market <id> --yes`: Prism login, one USD 1 BUY_YES maker bid at least 2 ticks
-below the best bid after the would_cross check, then its cancel. Until ticket 03w the LIVE order wire refuses
-the login, so the canary stops there and sends nothing.
+below the best bid after the would_cross check, then its cancel (on-chain first, then off-chain).
 Both print ids and links only: never a key, a JWT or a signature. No PRISM_JWT secret exists (R83, R115).
 """
 
@@ -82,7 +81,7 @@ def ops_canary(
         from mercatrix.venue import make_venue
 
         read, orders, _, _, _ = make_venue(p, rt, secrets)
-    orders.login()  # LIVE: refused (WireFactsMissing) until ticket 03w, before any request
+    orders.login()  # before any order (R123)
     tick = next((m.tick for m in read.get_markets() if m.market == market), None)
     if tick is None:
         raise OpsRefused(f"ops canary: market {market} is not listed")

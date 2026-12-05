@@ -10,10 +10,13 @@ from hiero_sdk_python import PrivateKey
 
 from mercatrix.domain import BookOrder, IntentId, MarketId, Micros, PrismMarket, Shares, Side, Usd
 from mercatrix.secrets import Secrets
+from mercatrix.venue.chain import Chain
 from mercatrix.venue.endpoints import PRISM_BASE_URL
-from mercatrix.venue.fake import FakeOrderWire, FakePrism
+from mercatrix.venue.fake import FakePrism
+from mercatrix.venue.prism_order_wire import PrismOrderWire
 from mercatrix.venue.prism_orders import PrismOrdersClient
 from mercatrix.venue.prism_read import PrismReadHttp
+from mercatrix.venue.prism_sig import long_zero_address
 from mercatrix.venue.signer import AllowlistSigner
 
 NOW = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
@@ -26,12 +29,14 @@ ALLOW = {
     "contract_call_prism": "0.0.10942279",
     "topic_message_submit": "0.0.11735488",
     "prism_login_challenge": "prism",
+    "prism_order_intent": long_zero_address("0.0.10942279"),
+    "prism_cancel_intent": "prism",
 }
 
 
 def throwaway_signer() -> AllowlistSigner:
     """A signer over a key made here; it holds no funds and is never stored."""
-    key = PrivateKey.generate("ed25519").to_string_der()
+    key = PrivateKey.generate_ecdsa().to_string_der()  # Prism signatures need an ECDSA key
     return AllowlistSigner(Secrets(role="agent", hedera_operator_key=key), dict(ALLOW), Usd(4.0),  # type: ignore[arg-type]
                            account_id=OWN_ACCOUNT)
 
@@ -40,10 +45,13 @@ def http_over(fake: FakePrism) -> httpx.Client:
     return httpx.Client(base_url=PRISM_BASE_URL, transport=httpx.MockTransport(fake))
 
 
-def clients(fake: FakePrism, signer: AllowlistSigner | None = None) -> tuple[PrismReadHttp, PrismOrdersClient]:
+def clients(fake: FakePrism, signer: AllowlistSigner | None = None, chain: Chain | None = None) -> tuple[PrismReadHttp, PrismOrdersClient]:
     http = http_over(fake)
     read = PrismReadHttp(http, clock=lambda: NOW)
-    orders = PrismOrdersClient(http, FakeOrderWire(), signer or throwaway_signer(), OWN_ACCOUNT, "0x" + "1" * 40)
+    signer = signer or throwaway_signer()
+    wire = PrismOrderWire(signer, long_zero_address("0.0.10942279"))  # the real encoder; FakePrism reads it
+    evm = "0x" + signer.prism_identity()[1]
+    orders = PrismOrdersClient(http, wire, signer, OWN_ACCOUNT, evm, chain=chain)
     return read, orders
 
 

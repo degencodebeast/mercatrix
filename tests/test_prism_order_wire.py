@@ -13,20 +13,20 @@ from wire_vectors import (
     CANCEL_TEXT,
     CLOCK_NOW,
     CONTRACT_HEX,
-    D,
     DEADLINE,
     EVM_ADDRESS,
     KNOWN_SIGNATURE_B64,
     LOGIN_CHALLENGE,
     LOGIN_TEXT,
     MARKET,
-    N,
     ORDER_MESSAGE_HEX,
     ORDER_TEXT,
     PUBLIC_KEY_HEX,
     STRUCT_HASH,
     TX,
     TYPE_HASH,
+    D,
+    N,
     b64d,
     private_key,
     vector_signer,
@@ -35,6 +35,7 @@ from wire_vectors import (
 from mercatrix.domain import IntentId, Micros, Shares, Usd
 from mercatrix.venue import prism_sig as ps
 from mercatrix.venue.chain import cancel_authorization_params
+from mercatrix.venue.prism_order_wire import PrismOrderWire
 from mercatrix.venue.signer import SignRefused, SignRequest
 
 AUTH = ps.OrderAuth(
@@ -186,7 +187,7 @@ def test_kinds_not_on_the_allowlist_are_refused() -> None:
 def test_cancel_kind_checks() -> None:
     s = vector_signer()
     s.check(SignRequest("prism_cancel_intent", "prism", TX.encode(), None))
-    for bad in (b"not-a-uuid", TX.upper().encode(), TX.replace("-", "").encode(), b"", TX.encode() + b"\n"):
+    for bad in (b"not-a-uuid", TX.replace("7000", "7A00").upper().encode(), TX.replace("-", "").encode(), b"", TX.encode() + b"\n"):
         with pytest.raises(SignRefused, match="tx_id"):
             s.check(SignRequest("prism_cancel_intent", "prism", bad, None))
     with pytest.raises(SignRefused, match="target"):
@@ -214,9 +215,7 @@ def test_login_kind_checks_and_each_kind_refuses_the_others_shape() -> None:
 # --- the wire encoders: field numbers and types from the fact sheet -----------------------------
 
 
-def _wire() -> ps.Any:  # noqa: ANN401
-    from mercatrix.venue.prism_order_wire import PrismOrderWire
-
+def _wire() -> PrismOrderWire:
     return PrismOrderWire(vector_signer(), CONTRACT_HEX, clock=lambda: float(CLOCK_NOW), ttl_s=DEADLINE - CLOCK_NOW)
 
 
@@ -236,10 +235,11 @@ def test_place_request_fields_match_fact_sheet_table() -> None:
     got = {num: v for num, v in w.fields(body)}
     assert got[1] == TX.encode() and got[2] == b"mainnet" and got[3] == MARKET.encode()
     assert got[5] == ACCOUNT.encode() and got[9] == PUBLIC_KEY_HEX.encode() and got[10] == EVM_ADDRESS.encode()
-    assert (got[11], got[13], got[15], got[16]) == (2, 295, 0, 0)
+    assert (got[11], got[13]) == (2, 295)
+    assert (got.get(15, 0), got.get(16, 0)) == (0, 0)  # proto3 leaves a zero (YES, BUY) out of the bytes
     assert got[14] == CONTRACT_HEX.encode()
     assert (got[17], got[18], got[19], got[20]) == (10_000, 100_000_000, 1_000_000, DEADLINE)
-    assert set(got) == {1, 2, 3, 5, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20}  # 4, 6, 7, 12 never sent
+    assert set(got) == {1, 2, 3, 5, 8, 9, 10, 11, 13, 14, 17, 18, 19, 20}  # 4, 6, 7, 12 never sent
     sig = base64.b64decode(got[8], validate=True)  # type: ignore[arg-type]
     assert len(got[8]) == 88 and len(sig) == 64  # type: ignore[arg-type]
     _verifies_low_s(sig, bytes.fromhex(ORDER_MESSAGE_HEX))

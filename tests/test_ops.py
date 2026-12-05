@@ -16,7 +16,7 @@ from mercatrix.policy import load_policy
 from mercatrix.secrets import Secrets
 from mercatrix.venue import prism_wire as w
 from mercatrix.venue.fake import FakeChain
-from mercatrix.venue.prism_orders import WireFactsMissing
+from mercatrix.venue.prism_orders import OrderNotSent
 
 
 def _chain() -> FakeChain:
@@ -67,19 +67,21 @@ def test_ops_canary_places_then_cancels(tmp_path: Path, no_network: None) -> Non
     assert fake.jwt is not None and all(fake.jwt not in s for s in lines)
 
 
-def test_ops_canary_refuses_in_live_until_03w(tmp_path: Path, no_network: None) -> None:
-    """LIVE make_venue: the login is refused before any request; nothing is placed."""
+def test_ops_canary_live_login_failure_sends_no_order(tmp_path: Path, no_network: None) -> None:
+    """LIVE make_venue: a failed login stops the canary before any order request."""
     import httpx
+    from hiero_sdk_python import PrivateKey
 
     from mercatrix.venue import make_venue
 
     seen: list[str] = []
     t = httpx.MockTransport(lambda r: seen.append(r.url.path) or httpx.Response(500))
     p, _ = load_policy(str(LIVE_POLICY))
-    read, orders, *_ = make_venue(p, _rt(tmp_path, "LIVE"), Secrets(role="kit"), transport=t, mirror_transport=t)
-    with pytest.raises(WireFactsMissing, match="03w"):
-        ops.ops_canary(_rt(tmp_path, "LIVE"), p, Secrets(role="kit"), M, True, read=read, orders=orders)
-    assert seen == []
+    secrets = Secrets(role="kit", hedera_operator_key=PrivateKey.generate_ecdsa().to_string_der())  # throwaway
+    read, orders, *_ = make_venue(p, _rt(tmp_path, "LIVE"), secrets, transport=t, mirror_transport=t)
+    with pytest.raises(OrderNotSent):
+        ops.ops_canary(_rt(tmp_path, "LIVE"), p, secrets, M, True, read=read, orders=orders)
+    assert seen == [w.GET_CHALLENGE]
 
 
 def test_ops_canary_needs_yes_and_a_bid(tmp_path: Path, no_network: None) -> None:

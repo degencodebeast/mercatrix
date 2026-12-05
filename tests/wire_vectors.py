@@ -51,7 +51,10 @@ def private_key() -> PrivateKey:
     return PrivateKey.from_string_ecdsa(f"{D:064x}")
 
 
-def vector_signer(cap: Usd = Usd(4.0), clock_now: int = CLOCK_NOW) -> AllowlistSigner:
+CAP = Usd(4.0)
+
+
+def vector_signer(cap: Usd = CAP, clock_now: int = CLOCK_NOW) -> AllowlistSigner:
     return AllowlistSigner(Secrets(role="agent", hedera_operator_key=f"{D:064x}"), dict(ALLOW), cap,
                            key_type="ECDSA_SECP256K1", account_id=ACCOUNT, clock=lambda: float(clock_now))
 

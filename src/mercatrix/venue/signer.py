@@ -1,12 +1,19 @@
-"""The ONLY holder of the private key. Deny by default (R9). Lane 1, ticket 3.
+"""The ONLY holder of the private key. Deny by default (R9). Lane 1, tickets 3 and 03w.
 
-The signer signs only four kinds, each with a fixed target from the allowlist (Policy ids and our HCS topic):
+The signer signs only six kinds, each with a fixed target from the allowlist (Policy ids and our HCS topic):
 - `token_approve_usdc`: a CryptoApproveAllowance body with exactly one token allowance: USDC to the Prism
   contract, amount == the capital cap (and the request's amount_usd == cap);
 - `contract_call_prism`: a ContractCall body to the Prism contract that sends no HBAR;
 - `topic_message_submit`: a ConsensusSubmitMessage body to our topic;
-- `prism_login_challenge`: the Prism login challenge, a short numeric string [E research 07: the
-  challenge is a numeric string]. 03w fixes the exact login message; the check here stays.
+- `prism_login_challenge`: the Prism login challenge, a short numeric string [E research 07]. The signer builds
+  the signed message itself: Hedera prefix + base64(keccak256(challenge)); low-S raw r||s;
+- `prism_order_intent`: the twelve struct words of one Prism order (fact sheet 3.1). The signer parses them,
+  checks every field (version 2, chain 295, verifying contract = the allowed target, signer = our key's address,
+  BUY only, price inside (0, 1), collateral cap <= the capital cap, deadline in the next 24 h), builds the
+  struct hash and the Hedera message itself, and signs low-S;
+- `prism_cancel_intent`: the tx_id UUID text of the order to cancel (fact sheet 4); same message form.
+The three Prism kinds need an ECDSA_SECP256K1 key. The EIP-712 ens_consent kind (ticket 18) will be a separate
+kind with its own guard; none of these shapes passes for another.
 Each Hedera kind is checked on the body bytes the SDK asks us to sign (TransactionBody), not on the request
 label, so a transfer or an account update can never pass as an allowed kind. Every refusal message names the
 kind and rule only; it never holds key text.
@@ -15,6 +22,7 @@ kind and rule only; it never holds key text.
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
@@ -26,8 +34,10 @@ from hiero_sdk_python.hapi.services import transaction_pb2  # type: ignore[impor
 
 from mercatrix.domain import MICROS_PER_UNIT, Usd, usd_micros
 from mercatrix.secrets import Secrets
+from mercatrix.venue import prism_sig as ps
 
-TxKind = Literal["token_approve_usdc", "contract_call_prism", "topic_message_submit", "prism_login_challenge"]
+TxKind = Literal["token_approve_usdc", "contract_call_prism", "topic_message_submit", "prism_login_challenge",
+                 "prism_order_intent", "prism_cancel_intent"]
 KeyType = Literal["ED25519", "ECDSA_SECP256K1"]
 
 LOGIN_TARGET = "prism"
@@ -42,6 +52,11 @@ FEE_CAP_TINYBARS: dict[str, int] = {
 MAX_GAS = 300_000
 PRISM_FUNCTIONS = frozenset({bytes.fromhex("40526e47")})  # cancelAuthorization(uint128) [E research 07]
 MAX_CHALLENGE_BYTES = 128
+PRISM_ORDER_VERSION = 2
+PRISM_CHAIN_ID = 295  # Hedera mainnet [E fact sheet 3]
+MAX_ORDER_TTL_S = 86_400
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_PRISM_OFFCHAIN: frozenset[str] = frozenset({"prism_login_challenge", "prism_order_intent", "prism_cancel_intent"})
 
 
 class SignRefused(Exception):
@@ -61,10 +76,10 @@ def _id3(shard: int, realm: int, num: int) -> str:
 
 
 class AllowlistSigner:
-    """Signs only the four kinds above, each with a fixed target."""
+    """Signs only the six kinds above, each with a fixed target."""
 
     def __init__(self, secrets: Secrets, allow: dict[TxKind, str], cap: Usd, key_type: KeyType | None = None,
-                 *, account_id: str) -> None:
+                 *, account_id: str, clock: Callable[[], float] = time.time) -> None:
         if not isinstance(account_id, str) or not _ACCOUNT_ID.match(account_id):
             raise ValueError("AllowlistSigner needs our account id (0.0.x): the payer and approve owner checks")
         self._secrets = secrets  # key from Secrets (R83), never an env read
@@ -74,6 +89,7 @@ class AllowlistSigner:
         self.account_id = account_id  # the payer of every transaction and the approve owner must be this account
         self.key_type_source: Callable[[], KeyType] | None = None  # LIVE: the mirror node's key type, read once
         self._key: PrivateKey | None = None
+        self._clock = clock  # order deadline check; tests inject a fixed clock
 
     def __repr__(self) -> str:
         return f"AllowlistSigner(kinds={sorted(self.allow)})"
@@ -85,9 +101,9 @@ class AllowlistSigner:
             text = self._secrets.hedera_operator_key
             if not text:
                 raise SignRefused("no operator key loaded (HEDERA_OPERATOR_KEY)")
-            if self.key_type is None and self.key_type_source is not None:
-                self.key_type = self.key_type_source()  # a raw 32-byte hex key is ED25519 or ECDSA: ask the chain
             raw = text.removeprefix("0x")
+            if self.key_type is None and self.key_type_source is not None and len(raw) <= 64:
+                self.key_type = self.key_type_source()  # a raw 32-byte hex key is ED25519 or ECDSA: ask the chain
             try:
                 if len(raw) > 64:  # DER carries its own key type
                     self._key = PrivateKey.from_string_der(raw)
@@ -104,6 +120,17 @@ class AllowlistSigner:
     def public_key(self) -> PublicKey:
         return self._private_key().public_key()
 
+    def _ecdsa_key(self) -> PrivateKey:
+        key = self._private_key()
+        if not key.is_ecdsa():
+            raise SignRefused("Prism signatures need an ECDSA_SECP256K1 key")
+        return key
+
+    def prism_identity(self) -> tuple[str, str]:
+        """(compressed public key hex, EVM address hex 40 chars), both lower case, no 0x. Public values only."""
+        pub = self._ecdsa_key().public_key()
+        return pub.to_string_ecdsa(), pub.to_evm_address().to_string().removeprefix("0x").lower()
+
     # --- the check ----------------------------------------------------------------------------
 
     def check(self, req: SignRequest) -> None:
@@ -115,9 +142,8 @@ class AllowlistSigner:
             raise SignRefused(f"{req.kind}: target {req.target!r} is not the allowed target")
         if req.kind != "token_approve_usdc" and req.amount_usd is not None:
             raise SignRefused(f"{req.kind}: an amount is only allowed on the USDC approve")
-        if req.kind == "prism_login_challenge":
-            if not (0 < len(req.body) <= MAX_CHALLENGE_BYTES and req.body.isdigit()):
-                raise SignRefused("prism_login_challenge: the challenge must be a short numeric string")
+        if req.kind in _PRISM_OFFCHAIN:
+            self._check_prism(req, target)
             return
         try:
             body = transaction_pb2.TransactionBody.FromString(req.body)
@@ -158,6 +184,43 @@ class AllowlistSigner:
             if _id3(t.shardNum, t.realmNum, t.topicNum) != target:
                 raise SignRefused("topic_message_submit: other topic")
 
+    def _check_prism(self, req: SignRequest, target: str) -> None:
+        if req.kind == "prism_login_challenge":
+            if not (0 < len(req.body) <= MAX_CHALLENGE_BYTES and req.body.isdigit()):
+                raise SignRefused("prism_login_challenge: the challenge must be a short numeric string")
+        elif req.kind == "prism_cancel_intent":
+            if not _UUID.fullmatch(req.body.decode("ascii", "replace")):
+                raise SignRefused("prism_cancel_intent: tx_id must be a lower-case UUID")
+        else:
+            self._check_order(req, target)
+        self._ecdsa_key()
+
+    def _check_order(self, req: SignRequest, target: str) -> None:
+        try:
+            a = ps.parse_order_words(req.body)
+        except ValueError as e:
+            raise SignRefused(f"prism_order_intent: {e}") from None
+        _, mine = self.prism_identity()
+        rules = (
+            (a.version == PRISM_ORDER_VERSION, "version must be 2"),
+            (a.chain_id == PRISM_CHAIN_ID, "chain id must be 295"),
+            (a.verifying_contract == target, "verifying contract is not the allowed target"),
+            (a.signer == mine, "signer address is not our key's address"),
+            (a.market_id != "00000000-0000-0000-0000-000000000000", "market id is zero"),
+            (a.tx_id != "00000000-0000-0000-0000-000000000000", "tx_id is zero"),
+            (a.side in (0, 1), "side must be 0 (YES) or 1 (NO)"),
+            (a.action == 0, "action must be 0 (BUY)"),
+            (0 < a.limit_yes_price < MICROS_PER_UNIT, "limit price must be inside (0, 1)"),
+            (a.qty_shares > 0, "quantity must be positive"),
+            (0 < a.collateral_cap <= usd_micros(self.cap), "collateral cap must be positive and within the capital cap"),
+        )
+        for ok, why in rules:
+            if not ok:
+                raise SignRefused(f"prism_order_intent: {why}")
+        now = self._clock()
+        if not now < a.deadline <= now + MAX_ORDER_TTL_S:
+            raise SignRefused("prism_order_intent: deadline must be in the next 24 hours")
+
     def _check_approve(self, req: SignRequest, body: transaction_pb2.TransactionBody, data: str | None,
                        token: str) -> None:
         cap = usd_micros(self.cap)
@@ -183,4 +246,12 @@ class AllowlistSigner:
 
     def sign(self, req: SignRequest) -> bytes:
         self.check(req)
+        if req.kind in _PRISM_OFFCHAIN:  # the message is built here from the checked body, never taken from the caller
+            if req.kind == "prism_login_challenge":
+                message = ps.login_message(req.body.decode("ascii"))
+            elif req.kind == "prism_cancel_intent":
+                message = ps.cancel_message(req.body.decode("ascii"))
+            else:
+                message = ps.order_message(req.body)
+            return ps.low_s(self._ecdsa_key().sign(message))  # the SDK signs keccak256(message) and does not force low-S
         return self._private_key().sign(req.body)

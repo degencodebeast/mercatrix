@@ -3,8 +3,8 @@
 FakePrism behaves like the venue where we know the venue [E research 01, 07]: `place` keeps the client-made
 `tx_id` and GetBook shows that same id; a cancel of an unknown id is refused; a cancel of a non-live order
 answers its current state; slow cancels, never-removed orders, dropped reads and HTTP faults can be injected.
-Reads use the real codec (prism_wire). Place, cancel and login use `FakeOrderWire`, a TEST-ONLY encoding: the real
-one is ticket 03w. FakePrism never verifies signatures. It does not import prism_orders (R7).
+Reads use the real codec (prism_wire). Place, cancel and login read the real field layout (prism_order_wire);
+FakePrism never verifies signatures. It does not import prism_orders (R7).
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from mercatrix.domain import (
     usd_micros,
     yes_price_of,
 )
+from mercatrix.venue import prism_order_wire as ow
 from mercatrix.venue import prism_wire as w
 from mercatrix.venue.chain import approve_body, cancel_authorization_params, contract_call_body, topic_submit_body
 
@@ -40,37 +41,37 @@ FakeState = Literal["OPEN", "CANCELED", "FILLED"]
 
 
 class FakeOrderWire:
-    """TEST-ONLY request encodings for FakePrism. Login and cancel use the research field numbers [E names];
-    the place message numbering here is our own (the real one is a 03w fact)."""
+    """PAPER and test-seam wire: the real field layout (prism_order_wire) with no signature and no key, so FakePrism
+    reads the same bytes the real wire writes. Never used in LIVE."""
 
     def challenge_request(self, account_id: str, net: str) -> bytes:
-        return w.enc_str(1, account_id) + w.enc_str(2, net)
+        return ow.encode_challenge_request(account_id, net)
 
     def verify_request(self, challenge: str, signature: bytes, account_id: str, net: str) -> bytes:
-        return w.enc_bytes(1, signature) + w.enc_str(2, challenge) + w.enc_bytes(3, self.challenge_request(account_id,
-                                                                                                         net))
+        return ow.encode_verify_request("", challenge, account_id, net)
 
     def place_request(self, f: w.PlaceFields) -> bytes:
-        return (
-            w.enc_str(1, f.tx_id) + w.enc_str(2, f.market_id) + w.enc_int(3, f.side) + w.enc_int(4, f.action)
-            + w.enc_int(5, f.limit_yes_price) + w.enc_int(6, f.qty_shares) + w.enc_str(7, f.account_id)
-        )
+        return ow.encode_place_request(ow.PlaceRequest(
+            tx_id=f.tx_id, net=f.net, market_id=f.market_id, account_id=f.account_id, signature="", public_key="",
+            evm_address=f.evm_address, version=ow.SIGNING_SCHEME, chain_id=ow.CHAIN_ID, verifying_contract="",
+            side=f.side, action=f.action, limit_yes_price=f.limit_yes_price, qty_shares=f.qty_shares,
+            collateral_cap=ow.collateral_cap(f.side, f.limit_yes_price, f.qty_shares), deadline=0,
+        ))
 
     def cancel_request(self, f: w.CancelFields) -> bytes:
-        return w.enc_str(1, f.market_id) + w.enc_str(2, f.tx_id) + w.enc_str(3, f.net) + w.enc_str(4, f.account_id)
+        return ow.encode_cancel_request(ow.CancelRequest(
+            market_id=f.market_id, tx_id=f.tx_id, net=f.net, account_id=f.account_id, signature="", public_key="",
+            scheme=ow.SIGNING_SCHEME,
+        ))
 
     @staticmethod
     def decode_place(b: bytes) -> w.PlaceFields:
-        v = dict(w.fields(b))
-        return w.PlaceFields(
-            tx_id=_s(v.get(1)), market_id=_s(v.get(2)), side=_i(v.get(3)), action=_i(v.get(4)),
-            limit_yes_price=_i(v.get(5)), qty_shares=_i(v.get(6)), account_id=_s(v.get(7)), evm_address="", net="",
-        )
+        return ow.place_fields_of(ow.decode_place_request(b))
 
     @staticmethod
     def decode_cancel(b: bytes) -> w.CancelFields:
-        v = dict(w.fields(b))
-        return w.CancelFields(market_id=_s(v.get(1)), tx_id=_s(v.get(2)), net=_s(v.get(3)), account_id=_s(v.get(4)))
+        r = ow.decode_cancel_request(b)
+        return w.CancelFields(market_id=r.market_id, tx_id=r.tx_id, net=r.net, account_id=r.account_id)
 
 
 def _s(v: int | bytes | None) -> str:
@@ -99,6 +100,9 @@ class FakePrism:
     cancel_delay_reads: int = 0  # slow cancels: book reads that still show a cancelled order
     requests: list[str] = field(default_factory=list)  # every path, in order
     places: list[w.PlaceFields] = field(default_factory=list)
+    place_requests: list[ow.PlaceRequest] = field(default_factory=list)  # every field the wire sent
+    cancel_requests: list[ow.CancelRequest] = field(default_factory=list)
+    verify_requests: list[ow.VerifyRequest] = field(default_factory=list)
     cancels: list[str] = field(default_factory=list)
     crossed: list[str] = field(default_factory=list)  # places that would match a resting order (must stay [])
     never_remove: set[str] = field(default_factory=set)  # orders a cancel never removes
@@ -190,6 +194,7 @@ class FakePrism:
         return _reply(w.encode_std(self.challenge))
 
     def _verify(self, req: httpx.Request, body: bytes) -> httpx.Response:
+        self.verify_requests.append(ow.decode_verify_request(body))
         self.jwt = f"fake-jwt-{len(self.requests)}"
         return _reply(w.encode_std("ok"), headers={"authorization": self.jwt})
 
@@ -201,6 +206,7 @@ class FakePrism:
             return httpx.Response(401)
         f = FakeOrderWire.decode_place(body)
         self.places.append(f)
+        self.place_requests.append(ow.decode_place_request(body))
         if f.tx_id in self._own:
             return _reply(w.encode_std("duplicate tx_id", 6))
         side: Side = "BUY_YES" if f.side == w.WIRE_SIDE_YES else "BUY_NO"
@@ -226,6 +232,7 @@ class FakePrism:
 
     def _cancel(self, req: httpx.Request, body: bytes) -> httpx.Response:
         f = FakeOrderWire.decode_cancel(body)
+        self.cancel_requests.append(ow.decode_cancel_request(body))
         self.cancels.append(f.tx_id)
         o = self._own.get(f.tx_id)
         if o is None:

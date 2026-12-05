@@ -3,17 +3,18 @@ order wire until ticket 03w (no request can be signed or sent)."""
 
 from __future__ import annotations
 
+import base64
 from datetime import timedelta
 
 import httpx
 import pytest
 from venue_fakes import MARKET, NOW, OWN_ACCOUNT, M, clients, fake_with_market, order, throwaway_signer
 
-from mercatrix.domain import IntentId, MarketId, Micros, PrismMarket, Shares
+from mercatrix.domain import IntentId, MarketId, Micros, PrismMarket, Shares, TxId, TxResult
 from mercatrix.venue import prism_wire as w
 from mercatrix.venue.endpoints import PRISM_BASE_URL
 from mercatrix.venue.fake import FakeOrderWire
-from mercatrix.venue.prism_orders import PendingOrderWire, PrismOrdersClient, WireFactsMissing, classify
+from mercatrix.venue.prism_orders import OrderNotSent, PendingOrderWire, PrismOrdersClient, WireFactsMissing, classify
 from mercatrix.venue.prism_read import MarketCache, PrismReadError
 from mercatrix.venue.signer import AllowlistSigner, SignRequest
 
@@ -36,7 +37,9 @@ def test_fake_prism_contract(no_network: None) -> None:
     assert p.read_ok and [o.intent for o in p.open_intents] == [x]
 
     assert fake.state("not-an-id") is None
-    assert orders.cancel(IntentId("not-an-id"), M).status == "REJECTED"
+    with pytest.raises(OrderNotSent, match="tx_id"):  # the real signer refuses a malformed id: nothing is sent
+        orders.cancel(IntentId("not-an-id"), M)
+    assert orders.cancel(IntentId("01a21f85-7676-7505-957a-962e3c1ac61c"), M).status == "REJECTED"  # unknown id
     assert orders.cancel(x).status == "ACCEPTED"
     assert fake.state(x) == "CANCELED"
     assert [o.intent for o in read.get_book(M).orders] == [x]  # slow cancel: one more read shows it
@@ -119,22 +122,106 @@ class SpySigner(AllowlistSigner):
         return super().sign(req)
 
 
-def test_live_wire_refuses_until_03w(no_network: None) -> None:
-    """Until ticket 03w the real wire refuses every login, place and cancel before any request is built, signed
-    or sent; the error names the missing facts."""
+def test_pending_wire_still_refuses_everything(no_network: None) -> None:
+    """The refusing wire (no signer, no wire facts) signs and sends nothing."""
     seen: list[httpx.Request] = []
     http = httpx.Client(base_url=PRISM_BASE_URL, transport=httpx.MockTransport(lambda r: seen.append(r) or
                                                                                 httpx.Response(500)))
     signer = SpySigner()
     c = PrismOrdersClient(http, PendingOrderWire(), signer, OWN_ACCOUNT, "0x" + "1" * 40)
-    with pytest.raises(WireFactsMissing, match="03w") as e:
+    with pytest.raises(WireFactsMissing, match="03w"):
         c.login()
-    assert "CreatePredictionIntent" in str(e.value) and "VerifyChallenge" in str(e.value)
     with pytest.raises(WireFactsMissing, match="place"):
         c.place(c.new_intent_id(NOW), M, "BUY_YES", Micros(400_000), Shares(1_000_000))
     with pytest.raises(WireFactsMissing, match="cancel"):
         c.cancel(IntentId("01a21f85-7676-7505-957a-962e3c1ac61c"), M)
     assert seen == [] and signer.calls == [] and not c.logged_in
+
+
+def test_real_wire_sends_signed_login_place_and_cancel(no_network: None) -> None:
+    """Through FakePrism with the real encoder: login, place and cancel carry signatures that verify under the
+    signer's public key over the Hedera messages (fact sheet 2, 3.2, 4)."""
+    from mercatrix.venue import prism_sig as ps
+
+    signer = throwaway_signer()
+    fake = fake_with_market(require_login=True)
+    _, orders = clients(fake, signer)
+    pub = signer.public_key()
+    orders.login()
+    assert orders.logged_in
+    v = fake.verify_requests[0]
+    pub.verify_ecdsa(base64.b64decode(v.signature, validate=True), ps.login_message(v.challenge))
+    x = orders.new_intent_id(NOW)
+    assert orders.place(x, M, "BUY_YES", Micros(400_000), Shares(2_500_000)).status == "ACCEPTED"
+    pr = fake.place_requests[0]
+    assert (pr.version, pr.chain_id, pr.deadline > 0, pr.collateral_cap) == (2, 295, True, 1_000_000)
+    auth = ps.OrderAuth(pr.version, pr.chain_id, pr.verifying_contract, pr.evm_address, pr.market_id, pr.tx_id,
+                        pr.side, pr.action, pr.limit_yes_price, pr.qty_shares, pr.collateral_cap, pr.deadline)
+    pub.verify_ecdsa(base64.b64decode(pr.signature, validate=True), ps.order_message(ps.order_words(auth)))
+    assert orders.cancel(x).status == "ACCEPTED"
+    cr = fake.cancel_requests[0]
+    pub.verify_ecdsa(base64.b64decode(cr.signature, validate=True), ps.cancel_message(x))
+    assert (cr.public_key, cr.scheme) == (pr.public_key, 2) and pr.public_key == pub.to_string_ecdsa()
+
+
+class _Chain:
+    """FakeChain stand-in that records the order of the two cancel steps."""
+
+    def __init__(self, log: list[str], status: str = "SUCCESS") -> None:
+        self.log, self.status = log, status
+
+    def cancel_authorization(self, intent: IntentId) -> TxResult:
+        self.log.append(f"chain:{intent}")
+        return TxResult(tx=TxId("0.0.1-1-1" if self.status == "SUCCESS" else ""), status=self.status)  # type: ignore[arg-type]
+
+
+def test_cancel_is_two_steps_in_order(no_network: None) -> None:
+    """Fact sheet 4: the on-chain cancelAuthorization first, then the off-chain CancelPredictionIntent."""
+    log: list[str] = []
+    fake = fake_with_market()
+    _, orders = clients(fake, chain=_Chain(log))  # type: ignore[arg-type]
+    x = orders.new_intent_id(NOW)
+    orders.place(x, M, "BUY_YES", Micros(400_000), Shares(2_500_000))
+    log.append("placed")
+    assert orders.cancel(x).status == "ACCEPTED"
+    assert log == ["placed", f"chain:{x}"] and fake.cancels == [x] and fake.state(x) == "CANCELED"
+    assert orders.cancel(x).status == "ACCEPTED"  # step 1 is done once: a retry sends only step 2
+    assert log == ["placed", f"chain:{x}"] and fake.cancels == [x, x]
+
+
+@pytest.mark.parametrize(("chain_status", "expect"), [("UNKNOWN", "UNKNOWN"), ("FAILED", "REJECTED")])
+def test_failed_or_unknown_chain_step_sends_no_off_chain_cancel(chain_status: str, expect: str,
+                                                                 no_network: None) -> None:
+    """A failed or unknown first step: no off-chain request, no retry; the ledger's cancel_not_working path
+    (R134) owns what comes next."""
+    log: list[str] = []
+    fake = fake_with_market()
+    _, orders = clients(fake, chain=_Chain(log, chain_status))  # type: ignore[arg-type]
+    x = orders.new_intent_id(NOW)
+    orders.place(x, M, "BUY_YES", Micros(400_000), Shares(2_500_000))
+    fake.requests.clear()
+    r = orders.cancel(x)
+    assert r.status == expect and len(log) == 1
+    assert w.CANCEL_INTENT not in fake.requests and fake.state(x) == "OPEN"
+
+
+def test_cancel_through_fake_chain_signs_the_allowed_call_and_failure_stops_step_two(no_network: None) -> None:
+    """FakeChain with the real signer: step 1 is the one allowed Prism contract call; a failed write (R134
+    cancel_not_working path) leaves the order open and sends no off-chain cancel."""
+    from mercatrix.venue.fake import FakeChain
+
+    signer = throwaway_signer()
+    chain = FakeChain(signer=signer, account_id=OWN_ACCOUNT)
+    fake = fake_with_market()
+    _, orders = clients(fake, signer, chain=chain)
+    x = orders.new_intent_id(NOW)
+    orders.place(x, M, "BUY_YES", Micros(400_000), Shares(2_500_000))
+    chain.fail_writes = True
+    assert orders.cancel(x).status == "REJECTED"
+    assert chain.cancelled == [] and fake.cancels == [] and fake.state(x) == "OPEN"
+    chain.fail_writes = False
+    assert orders.cancel(x).status == "ACCEPTED"
+    assert chain.cancelled == [x] and fake.cancels == [x] and fake.state(x) == "CANCELED"
 
 
 @pytest.mark.parametrize(("resp", "expect"), [

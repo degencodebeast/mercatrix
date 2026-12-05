@@ -105,7 +105,10 @@ def test_signer_rejects_transfer(name: str) -> None:
     assert text not in str(e.value) and k.to_string_raw() not in str(e.value)
 
 
-@pytest.mark.parametrize("req", GOOD, ids=[r.kind for r in GOOD])
+_HEDERA_GOOD = [r for r in GOOD if r.kind != "prism_login_challenge"]  # the Prism kinds are in test_prism_order_wire
+
+
+@pytest.mark.parametrize("req", _HEDERA_GOOD, ids=[r.kind for r in _HEDERA_GOOD])
 def test_signer_signs_allowed_kinds(req: SignRequest) -> None:
     k, text = _key()
     sig = _signer(text).sign(req)
@@ -238,12 +241,17 @@ def test_signer_signs_hcs_submit_to_our_topic() -> None:
     k.public_key().verify(sig, body)
 
 
-def test_signer_signs_login_challenge_but_live_login_is_03w() -> None:
-    """The signer has the login kind today (a numeric challenge). The LIVE client never reaches it until 03w:
-    PendingOrderWire refuses login before any request or signature (test_live_wire_refuses_until_03w)."""
-    k, text = _key()
-    sig = _bound(text).sign(SignRequest("prism_login_challenge", "prism", b"4815162342", None))
-    k.public_key().verify(sig, b"4815162342")
+def test_signer_signs_login_challenge_as_a_hedera_message() -> None:
+    """The login kind signs the Hedera message built from the challenge (fact sheet 2), with an ECDSA key; an
+    ED25519 key is refused."""
+    from mercatrix.venue.prism_sig import login_message
+
+    k = PrivateKey.generate_ecdsa()
+    s = _signer(k.to_string_der())
+    sig = s.sign(SignRequest("prism_login_challenge", "prism", b"4815162342", None))
+    k.public_key().verify_ecdsa(sig, login_message("4815162342"))
+    with pytest.raises(SignRefused, match="ECDSA"):
+        _signer().sign(SignRequest("prism_login_challenge", "prism", b"4815162342", None))
 
 
 def test_bound_signer_signs_sdk_built_bodies() -> None:
