@@ -94,8 +94,10 @@ export async function keepOpen(root, redraw) {
   });
 }
 
-// Keep open details only across a poll redraw of the same view; a view change starts with them closed.
+// Keep open details and the scroll position only across a poll redraw of the same view; a view change starts closed, at the top.
 export async function redrawKeeping(root, redraw, sameView) {
-  if (sameView) await keepOpen(root, redraw);
-  else await redraw();
+  if (!sameView) return redraw();
+  const y = globalThis.window?.scrollY ?? 0; // emptying the page resets the scroll to the top: put it back
+  await keepOpen(root, redraw);
+  if (y > 0) globalThis.window.scrollTo(0, y);
 }
