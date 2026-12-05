@@ -195,3 +195,70 @@ def test_hold_change_by_code(make: str, tmp_path: Path) -> None:
     st["st"] = "REDUCING"  # Trading state changed
     log.submit(json.dumps(st).encode(), 1.0)
     assert n() == 8
+
+
+def test_uaid_matches_sdk_vector() -> None:
+    """F1 (gate 05): the hash uses the HCS-14 SDK key order (skills, name, nativeId, protocol, registry, version),
+    checked against the UAID the SDK made for CashETH (a published ETHGlobal Hedera winner)."""
+    got = hcslog_mod.uaid_aid("casheth", "CashETH Seller", "1", "mcp", "hedera:testnet:0.0.11337987", [],
+                              uid="0.0.11337987", proto="mcp")
+    assert got == ("uaid:aid:3qySZMLB3Vi66NPMjb6xxahguEQmxLktaQSSZhLY2ec6xoaR5mTezhZcg368sn2kby;"
+                   "uid=0.0.11337987;registry=casheth;proto=mcp;nativeId=hedera:testnet:0.0.11337987")
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("recompute_uaid", REPO_ROOT / "scripts" / "recompute_uaid.py")
+    assert spec and spec.loader
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    assert script.uaid_aid("casheth", "CashETH Seller", "1", "mcp", "hedera:testnet:0.0.11337987", [],
+                           uid="0.0.11337987", proto="mcp") == got
+
+
+def test_state_record_resets_hold_gate() -> None:
+    """F3 (R50): a Trading state change (a real ACTIVE -> REDUCING `state` record) makes the next identical Hold log."""
+    from mercatrix.domain import StateChange, TradingState
+
+    chain = FakeChain()
+    log = HcsLog(TOPIC, chain, UAID, hold_every=timedelta(minutes=15))
+    log.submit(_hold("a"), 1.0)
+    log.submit(_hold("a", at=T0 + timedelta(seconds=5)), 1.0)
+    assert log.last_sequence() == 1
+    change = StateChange(TradingState.ACTIVE, TradingState.REDUCING, "session_loss", "gate", "half stop",
+                         T0 + timedelta(seconds=6))
+    log.submit(encode(change, HASH, UAID, {}), 1.0)
+    log.submit(_hold("a", at=T0 + timedelta(seconds=10)), 1.0)
+    assert _kinds(chain) == ["hold", "state", "hold"]
+
+
+def test_failed_config_skips_identity_cancel_all_runs_then_halts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None
+) -> None:
+    """Q-05-2 A (R47, R49, R27): a FAILED config receipt skips `identity`; the startup cancel-all still runs;
+    then the agent halts `hcs_config_failed` (no order without a logged config)."""
+    from walking_feeds import use_recorded_feeds
+
+    from mercatrix import agent as agent_mod
+    from mercatrix import executor as executor_mod
+    from mercatrix.runtime import RuntimeConfig
+    from mercatrix.secrets import Secrets
+
+    use_recorded_feeds(monkeypatch)
+    chain = FakeChain(fail_writes=True)
+    monkeypatch.setattr(hcslog_mod, "make_record_log",
+                        lambda p, _c, _t, _path, uaid: HcsLog(TOPIC, chain, uaid))
+    order: list[str] = []
+    monkeypatch.setattr(executor_mod, "cancel_all_and_wait", lambda *a, **k: order.append("cancel_all") or 0)
+    rt = RuntimeConfig(
+        role="agent", mode="PAPER", policy_path=str(PAPER_POLICY), store_path=str(tmp_path / "s.db"),
+        jsonl_path=str(tmp_path / "r.jsonl"), hedera_network="testnet", account_id="0.0.1",
+        evm_address="0x" + "0" * 40, hcs_topic_id=TOPIC, mirror_base_url="https://mirror.invalid", cors_origin=None,
+    )
+    ag = agent_mod.build(rt, Secrets(role="agent"))
+    real_identity = ag.log.commit_identity
+    monkeypatch.setattr(ag.log, "commit_identity", lambda u: order.append("identity") or real_identity(u))
+    halts: list[str] = []
+    real_halt = ag.risk.halt
+    monkeypatch.setattr(ag.risk, "halt", lambda c, d: halts.append(c) or real_halt(c, d))
+    ag.startup()
+    assert order == ["cancel_all"]
+    assert halts == ["hcs_config_failed"]
