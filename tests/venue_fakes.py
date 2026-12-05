@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 from hiero_sdk_python import PrivateKey
@@ -55,3 +56,27 @@ def fake_with_market(**kw: object) -> FakePrism:
     f = FakePrism(**kw)  # type: ignore[arg-type]
     f.markets.append(MARKET)
     return f
+
+
+def paper_order_fakes(monkeypatch: Any, read: FakePrism | None = None) -> list[FakePrism]:
+    """PAPER make_venue (Q-06-2) reads Prism through its `transport` and sends our paper orders to a FakePrism it
+    makes itself. This routes the reads to `read` (default: the walking-path FakePrism) and returns the list that
+    receives each order FakePrism make_venue makes; after agent.build, `[-1]` is the one holding our orders."""
+    from mercatrix import venue as venue_mod
+    from mercatrix.venue import fake as fake_mod
+    from mercatrix.venue.prism_read import StubPrismRead
+
+    reads = read if read is not None else FakePrism(upstream=StubPrismRead())
+    made: list[FakePrism] = []
+    real_cls = fake_mod.FakePrism
+
+    def capture(*a: Any, **k: Any) -> FakePrism:
+        f = real_cls(*a, **k)
+        made.append(f)
+        return f
+
+    real_venue = venue_mod.make_venue
+    monkeypatch.setattr(fake_mod, "FakePrism", capture)
+    monkeypatch.setattr(venue_mod, "make_venue",
+                        lambda p, rt, s, **k: real_venue(p, rt, s, transport=httpx.MockTransport(reads)))
+    return made

@@ -828,7 +828,9 @@ def test_first_reprice_place_after_restart_reviewed(tmp_path: Path, monkeypatch:
         assert order.count("veto") == 1, run  # the first placement only, not the second tick's
         monkeypatch.undo()
         monkeypatch.setattr("mercatrix.strategy.make_strategy", lambda p: _Script(place_d()))
-    recs = [r for r in _records(tmp_path / "a") if r["k"] != "config"]
+    # Decision records only: since 4a the first run's orders really rest, so the second run's reconcile may HALT on
+    # them (a `state` record), which is not what this test counts
+    recs = [r for r in _records(tmp_path / "a") if r["k"] not in ("config", "state")]
     assert [r.get("rv") for r in recs] == [{"v": "proceed", "c": "ok"}, None] * 2
 
 

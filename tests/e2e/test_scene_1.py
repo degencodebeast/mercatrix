@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 from conftest import PAPER_POLICY
+from veto_fakes import use_proceed_veto
 from walking_feeds import use_recorded_feeds
 
 from mercatrix import agent as agent_mod
@@ -38,6 +39,7 @@ STUBS = [m.__name__ for m in (venue_mod, ledger_mod, executor_mod, risk_mod, rev
 @pytest.mark.skipif(bool(STUBS), reason=f"stubs: {', '.join(STUBS)} (tickets 2, 3, 4a, 10)")
 def test_scene_1_reprice_with_cancel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     use_recorded_feeds(monkeypatch)
+    use_proceed_veto(monkeypatch)  # the first Quote is reviewed (R68): a recorded proceed at the LLM port
     rt = RuntimeConfig(
         role="agent", mode="PAPER", policy_path=str(PAPER_POLICY), store_path=str(tmp_path / "s.db"),
         jsonl_path=str(tmp_path / "r.jsonl"), hedera_network="testnet", account_id="0.0.1",

@@ -21,7 +21,7 @@ from mercatrix.executor import cancel_all_and_wait, make_executor
 from mercatrix.ledger import OrderLedger
 from mercatrix.policy import Policy, load_policy
 from mercatrix.secrets import Secrets
-from mercatrix.store import SqliteStore
+from mercatrix.store import SqliteStore, StoreEvent
 from mercatrix.venue import prism_wire as w
 from mercatrix.venue.book import BookTracker
 from mercatrix.venue.chain import contract_call_body
@@ -323,18 +323,23 @@ def test_second_leg_error_halts_through_tick(tmp_path: Path, monkeypatch: pytest
 # --- M2 -------------------------------------------------------------------------------------
 
 
-def test_executor_stop_requested_until_4a(tmp_path: Path, no_network: None) -> None:
-    """R40 guard: make_executor's stop check blocks every place until ticket 4a builds it from the Store."""
+def test_make_executor_stop_check_from_store(tmp_path: Path, no_network: None) -> None:
+    """R40 (4a replaces the fail-closed always-True check): a fresh Store with no stop_request lets a send through;
+    a stop_request in the Store blocks every later place."""
     fake = fake_with_market()
     read, orders = clients(fake)
     p = Policy(mode="PAPER")
     ledger = OrderLedger(p, SqliteStore(str(tmp_path / "s.db")))
     ex = make_executor(p, orders, MarketCache(read, p.metadata_refresh), ledger, ledger.store)
-    assert ex.stop_requested() is True
+    assert ex.stop_requested() is False
     d = quote(400_000, 600_000)
-    assert ex.apply(d) == []
-    assert fake.places == [] and w.CREATE_INTENT not in fake.requests
-    assert ex.as_sent(d).code == "stop_requested"
+    assert [r.status for r in ex.apply(d)] == ["ACCEPTED", "ACCEPTED"]
+    ledger.store.append(StoreEvent("stop_request", NOW, {"request_id": "s-1", "source": "cli"}))
+    assert ex.stop_requested() is True
+    d2 = quote(300_000, 700_000)
+    assert ex.apply(d2) == []
+    assert len(fake.places) == 2
+    assert ex.as_sent(d2).code == "stop_requested"
 
 
 # --- L1 -------------------------------------------------------------------------------------

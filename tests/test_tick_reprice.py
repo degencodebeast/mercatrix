@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from test_tick import NOW, ApproveAll, HoldAll, Proceed, _build
+from test_tick_money_path import DropAll
 from walking_feeds import use_recorded_feeds
 
 from mercatrix import agent as agent_mod
@@ -178,7 +179,8 @@ class FakeEx:
 def test_ready_gate_drop_clears_same_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     ag = _agent(tmp_path, monkeypatch)
     _make_ready(ag.ledger)
-    ag.strategy = RepricePlace()  # the stub RiskGate drops every new-order Decision
+    ag.strategy = RepricePlace()
+    ag.risk = DropAll(ag.policy, ag.store)  # a gate that drops every new-order Decision
     seen = _spy_finished(ag, monkeypatch)
     ag.tick(NOW)
     assert seen == [(WALKING_MARKET, TAG, "gate_drop")]

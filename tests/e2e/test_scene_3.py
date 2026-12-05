@@ -19,6 +19,7 @@ from conftest import PAPER_POLICY
 from identity_fakes import walking_dated_key, walking_reader
 from test_feeds_make import router as feed_router
 from veto_fakes import use_proceed_veto
+from walking_feeds import use_recorded_prism_reads
 
 from mercatrix import agent as agent_mod
 from mercatrix import review as review_mod
@@ -45,6 +46,7 @@ def test_scene_3_rejected_reference_with_clause(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None
 ) -> None:
     use_proceed_veto(monkeypatch)
+    use_recorded_prism_reads(monkeypatch)  # PAPER reads Prism through PAPER_READ_TRANSPORT (Q-06-2): no network
     real_feeds = feeds_hub.make_feeds
     monkeypatch.setattr(feeds_hub, "make_feeds",
                         lambda p, rt: real_feeds(p, rt, transport=httpx.MockTransport(feed_router)))

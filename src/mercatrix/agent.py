@@ -155,7 +155,8 @@ class Agent:
             change = self.risk.halt("resting_after_cancel_all",
                                     f"{left} own orders still resting {self.policy.cancel_all_timeout_s:g} s "
                                     "after the startup cancel-all")
-            self._submit(change, {"ri": self.ri})
+            if change is not None:
+                self._submit(change, {"ri": self.ri})
 
     def apply_requests(self, now: datetime) -> list[StateChange]:
         """Ticket 4a: stop, rearm and cash-adjust requests (R104). None applied yet."""
@@ -200,7 +201,7 @@ class Agent:
         if portfolio.read_ok:
             problems = self.ledger.reconcile(books, portfolio, now)
             if problems:  # R18 (Q-02-1): one halt, cause by rank, every problem in the detail
-                changes.append(self.risk.halt(ledger_mod.halt_cause(problems), ledger_mod.halt_detail(problems)))
+                changes += _some(self.risk.halt(ledger_mod.halt_cause(problems), ledger_mod.halt_detail(problems)))
         else:
             self.ledger.on_read_failed()
         due = self.ledger.due_resends(now)
@@ -267,7 +268,7 @@ class Agent:
         for mk, rid in ready.items():
             self.ledger.reprice_finished(mk, rid, self._reprice_outcome(mk, decisions, final, sent), now)
         for cause, detail in self.ex.take_halts():  # R13 (gate M1): a failed cancel after a leg error
-            changes.append(self.risk.halt(cause, detail))
+            changes += _some(self.risk.halt(cause, detail))
 
         for c in changes:
             self._submit(c, {"ri": self.ri})
@@ -430,6 +431,11 @@ class Agent:
 def _acting(d: Decision) -> bool:
     """The executor acts on Quote, Reprice, Pull, Take, and on a Refuse or Hold that carries cancels (R134)."""
     return d.kind in ACTING_KINDS or d.reprice_phase == "cancel"
+
+
+def _some(c: StateChange | None) -> list[StateChange]:
+    """A HALT on an already HALTED gate changes nothing and writes no record."""
+    return [] if c is None else [c]
 
 
 def _yes(no_price: Micros) -> Micros:

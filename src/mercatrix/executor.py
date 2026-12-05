@@ -45,6 +45,7 @@ from mercatrix.domain import (
     yes_price_of,
 )
 from mercatrix.ledger import PlaceRefused
+from mercatrix.risk import stop_pending
 from mercatrix.venue.prism_orders import OrderNotSent, PrismOrders
 
 if TYPE_CHECKING:
@@ -392,6 +393,6 @@ def stop(
 
 
 def make_executor(p: Policy, orders: PrismOrders, read: PrismRead, ledger: OrderLedger, store: Store) -> Executor:
-    """The stop check from the Store (an unapplied stop_request newer than the last rearm) is ticket 4a (R40).
-    Until then every place is blocked (fail closed); cancels are never blocked."""
-    return Executor(orders, read, ledger, p, stop_requested=lambda: True)
+    """R40: the stop check reads the Store before EACH send: a `stop_request` newer than the last applied rearm
+    blocks every place (cancels are never blocked)."""
+    return Executor(orders, read, ledger, p, stop_requested=lambda: stop_pending(store))

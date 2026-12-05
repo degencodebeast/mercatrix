@@ -29,7 +29,7 @@ from mercatrix.domain import (
 from mercatrix.feeds.hub import FeedHub
 from mercatrix.pricer import PriceBook
 from mercatrix.review import Reviewer
-from mercatrix.risk import RiskGate
+from mercatrix.risk import RiskGate, is_new_order
 
 
 class RecordingEx:
@@ -69,9 +69,17 @@ def _agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, risk: type[RiskGate]
     return ag, ex
 
 
+class DropAll(RiskGate):
+    """A gate that drops every new order (the old 4a stub behaviour), to test the money path around it."""
+
+    def check(self, decisions: Sequence[Decision], *a: object, **k: object) -> GateVerdict:
+        return GateVerdict(approved=tuple(d for d in decisions if not is_new_order(d)),
+                           fired=tuple(f"drop:{d.market}" for d in decisions if is_new_order(d)))
+
+
 def test_gate_drop_never_reaches_executor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
-    """The (stub) RiskGate drops every Quote: nothing is sent and no Quote record is written."""
-    ag, ex = _agent(tmp_path, monkeypatch, RiskGate, Proceed)
+    """A RiskGate that drops every Quote: nothing is sent and no Quote record is written."""
+    ag, ex = _agent(tmp_path, monkeypatch, DropAll, Proceed)
     out = ag.tick(NOW)
     assert out == []
     assert ex.applied == []
