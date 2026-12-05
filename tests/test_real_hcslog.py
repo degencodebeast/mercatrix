@@ -55,3 +55,36 @@ def test_fee_watch_starts_once_last_sequence_is_known(tmp_path: Path) -> None:
     watch.count = log2_count
     watch.step(NOW + timedelta(hours=1))
     assert [e.data["code"] for e in store.events("warning")] == ["hcs_fee"]
+
+
+def _live(tmp_path: Path, chain: FakeChain) -> tuple[object, ...]:
+    pol = tmp_path / "live.toml"
+    shutil.copy(LIVE_POLICY, pol)
+    pol.chmod(0o444)
+    p, h = load_policy(str(pol))
+    log = HcsLog(TOPIC, chain, UAID)
+    signer = AllowlistSigner(Secrets(role="agent"), {}, p.capital_cap_usd, account_id="0.0.1")
+    r = preflight_mod.preflight(p, h, str(pol), chain, log, SqliteStore(str(tmp_path / "s.db")), signer)
+    return tuple(c for c in r.checks if c.name in ("policy_hash", "store_missing")) + (log,)
+
+
+def test_first_mirror_read_error_fails_closed(tmp_path: Path) -> None:
+    """Q-04b-G: a topic read that raises is UNKNOWN, not a first run: policy_hash and store_missing FAIL with a read
+    error reason (R37: any read error is a FAIL)."""
+    chain = FakeChain()
+
+    def down(topic: str, after: int | None) -> list[bytes]:
+        raise RuntimeError("mirror down")
+
+    chain.topic_messages = down  # type: ignore[method-assign]
+    *checks, log = _live(tmp_path, chain)
+    assert [(c.name, c.result) for c in checks] == [("policy_hash", "FAIL"), ("store_missing", "FAIL")]  # type: ignore[attr-defined]
+    assert all("read" in c.detail for c in checks)  # type: ignore[attr-defined]
+    assert log.read_error() is not None  # type: ignore[attr-defined]
+
+
+def test_empty_topic_still_passes_as_first_run(tmp_path: Path) -> None:
+    """Control: the read works and the topic has no messages: a first run, both checks PASS."""
+    *checks, log = _live(tmp_path, FakeChain())
+    assert [(c.name, c.result) for c in checks] == [("policy_hash", "PASS"), ("store_missing", "PASS")]  # type: ignore[attr-defined]
+    assert log.read_error() is None  # type: ignore[attr-defined]
