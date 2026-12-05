@@ -7,6 +7,7 @@ import ast
 import dataclasses
 import json
 import math
+import re
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -45,13 +46,14 @@ from mercatrix.feeds.keys import dated_key, record_ref
 from mercatrix.identity import rules as rules_mod
 from mercatrix.policy import Policy, load_policy
 from mercatrix.pricer import PriceBook, record_extras
-from mercatrix.records import decode, encode
+from mercatrix.records import decode, encode, encoded_len
 from mercatrix.strategy import (
     MercatrixStrategy,
     decide_take,
     half_spread,
     needs_reprice,
     quote_prices,
+    yes_price,
 )
 
 P, _ = load_policy(str(PAPER_POLICY))
@@ -887,25 +889,57 @@ def test_strategy_imports_no_network_module() -> None:
         assert not {u.split(".")[0] for u in used} & {"httpx", "requests", "socket", "urllib", "anthropic"}, name
 
 
+def _named(why: str, orders: Sequence[OwnOrder]) -> list[str]:
+    """The `bid Xc` / `ask Yc` name of each order (the YES price), as the record writes it."""
+    return [f"{'bid' if o.side == 'BUY_YES' else 'ask'} {yes_price(o.side, o.price) / 10_000:g}c" for o in orders]
+
+
 def test_cancel_record_names_all_cancelled() -> None:
-    """F3 (gate 09): a Reprice or an R134 cancel cancels EVERY live order of the market (the executor sends
-    cancel_all_ids), also on a legal side. The record names every cancelled order, so the HCS record matches what
-    was sent, also after the hedge line and the 120 B `why` cut."""
-    # Reprice: only the bid moved (F 40c -> 30c), the ask 52c is also cancelled
-    bid, ask = own("i-1", "BUY_YES", 38, 0.40), own("i-2", "BUY_NO", 52, 0.40)
-    out = STRAT.decide(view(fair(0.30), own_orders=[bid, ask]), P)
-    rep = [d for d in out if d.reprice_phase == "cancel"]
-    assert len(rep) == 1
-    why = str(record(rep[0])["why"])
-    assert "bid 38c" in why and "ask 52c" in why
-    # the same with the hedge line (HBAR) and a long reason: the cancelled orders survive the cut
-    hb = STRAT.decide(view(fair(0.30, src=HBAR), (usable(HBAR),), own_orders=[bid, ask], inventory=0.6), P)
-    why_h = str(record(next(d for d in hb if d.reprice_phase == "cancel"))["why"])
-    assert "bid 38c" in why_h and "ask 52c" in why_h and why_h.endswith("Hedge: skipped, below minimum (USD 2)")
-    # R134 exit step: only the ask side has no legal quote, the bid side is legal; both are cancelled and named
-    hold = Decision(M, DecisionKind.HOLD, "would_cross", "z" * 200, None, None, None, None, None, None, None)
-    v = view(fair(0.40), own_orders=[bid, ask])
-    ex = strategy_mod._exit_step(v, [hold], Micros(380_000), None)
-    assert [(d.reprice_phase, d.reprice_id) for d in ex] == [("cancel", "i-1")]
-    why_x = str(record(ex[0])["why"])
-    assert "bid 38c" in why_x and "ask 52c" in why_x
+    """F3 (gate 09, controller condition): a Reprice or an R134 cancel cancels EVERY live order of the market that is
+    not already PENDING_CANCEL (the executor sends cancel_all_ids and skips PENDING_CANCEL), also on a legal side.
+    The ENCODED record names each of them after the 120 B `why` cut, with escape-heavy text and the hedge line in
+    play; when they cannot all fit, the why ends with "+N more" with the right N. No silent drops."""
+    evil = '"\\é€' * 60  # quotes, backslashes, non-ASCII: 2+2+2+3 encoded bytes per 4 characters
+    # the most one market holds: a live bid and ask, plus a bid and an ask already PENDING_CANCEL (no 2nd cancel)
+    live = [own("i-1", "BUY_YES", 38, 0.40), own("i-2", "BUY_NO", 52, 0.40)]
+    pending = [own("i-0", "BUY_YES", 33, 0.40, OrderState.PENDING_CANCEL),
+               own("i-3", "BUY_NO", 57, 0.40, OrderState.PENDING_CANCEL)]
+    cases = {
+        # Reprice: only the bid moved (F 40c -> 30c); the ask 52c is cancelled too
+        "reprice": STRAT.decide(view(fair(0.30), own_orders=live), P),
+        "reprice_hedge": STRAT.decide(view(fair(0.30, src=HBAR), (usable(HBAR),), own_orders=live, inventory=0.6), P),
+        # R134: Refuse with a pending cancel beside the live orders
+        "refuse": STRAT.decide(view(None, own_orders=[*pending, *live]), P),
+        "refuse_hedge": STRAT.decide(view(None, (usable(HBAR),), own_orders=[*pending, *live], inventory=0.6), P),
+    }
+    for name, out in cases.items():
+        cancel = [d for d in out if d.reprice_phase == "cancel"]
+        assert len(cancel) == 1, name
+        why = str(record(cancel[0])["why"])
+        assert encoded_len(why) <= 120, name
+        for n in _named(live):
+            assert n in why, (name, n, why)
+        for n in _named(pending):
+            assert n not in why, (name, n, why)  # not sent again (R134 b), so not named
+    # the R134 exit step with an escape-heavy reason and the hedge: the names survive the cut
+    hold = Decision(M, DecisionKind.HOLD, "would_cross", evil, None, None, None, None, None, None, None)
+    for hedge in (None, "Hedge: skipped, below minimum (USD 2)"):
+        ex = strategy_mod._exit_step(view(fair(0.40), own_orders=[*pending, *live]), [hold], Micros(380_000), None)
+        d = strategy_mod._finish(view(fair(0.40), own_orders=[*pending, *live]), ex[0], hedge)
+        why = str(record(d)["why"])
+        assert encoded_len(why) <= 120 and all(n in why for n in _named(live)), why
+        assert why.startswith("cancelled ") and (hedge is None or why.endswith(hedge))
+    # more live orders than fit in 120 B: the why names what fits and ends with "+N more", N right
+    many = [own(f"i-{k:02d}", "BUY_YES" if k % 2 else "BUY_NO", 10 + k * 3, 0.40) for k in range(24)]
+    big = Decision(M, DecisionKind.HOLD, "would_cross", evil, None, None, None, None, None, None, None)
+    v = view(fair(0.40), own_orders=many)
+    for hedge in (None, "Hedge: skipped, below minimum (USD 2)"):
+        d = strategy_mod._finish(v, strategy_mod._exit_step(v, [big], None, None)[0], hedge)
+        why = str(record(d)["why"])
+        assert encoded_len(why) <= 120
+        names = _named(sorted(many, key=lambda o: o.intent))
+        shown = [n for n in names if n in why]
+        m = re.search(r", \+(\d+) more$", why)
+        assert m is not None, why
+        assert int(m.group(1)) == len(many) - len(shown) > 0
+        assert shown == names[: len(shown)]  # in IntentId order, none skipped in between
