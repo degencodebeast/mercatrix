@@ -80,8 +80,9 @@ from mercatrix.venue.chain import Chain
 from mercatrix.venue.prism_read import PrismRead
 from mercatrix.venue.signer import AllowlistSigner
 
-# The veto sees only these (R68: Take and first Quote; R71: never a Pull, a Reprice cancel or a stop).
-REVIEWED_KINDS = frozenset({DecisionKind.QUOTE, DecisionKind.TAKE})
+# The veto is offered only these (R68: Take and the first placement, a Quote or a Reprice place; Q-10-6). The
+# reviewer's needs_review decides the rest: never a Reprice cancel (R71); a Pull or a stop never gets here.
+REVIEWED_KINDS = review_mod.REVIEWED_KINDS
 # Decisions the executor acts on; Hold and Refuse send nothing.
 ACTING_KINDS = frozenset({DecisionKind.QUOTE, DecisionKind.REPRICE, DecisionKind.PULL, DecisionKind.TAKE})
 
