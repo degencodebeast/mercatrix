@@ -168,6 +168,32 @@ export function whySentence(rec, title, prev = null) {
   }
 }
 
+// One sentence about one record, from its own fields and the previous priced record of the market (event card).
+// `name` is the market's short name. Returns { text, tx }; `tx` is the cancel/order transaction to link, if the record has one.
+export function eventLine(rec, name, prev = null) {
+  const parts = [kindWord(rec.k), name];
+  const act = orderAction(rec);
+  if (rec.k === "hold") { if (rec.code) parts.push(rec.code); }
+  else if (rec.k === "refuse") { if (rec.mc ?? rec.code) parts.push(rec.mc ?? rec.code); }
+  else {
+    for (const [key, word] of [["b", "bid"], ["a", "ask"]]) {
+      if (!isNum(rec[key])) continue;
+      if (prev && isNum(prev[key])) { if (prev[key] !== rec[key]) parts.push(`${word} ${cents(prev[key])} \u2192 ${cents(rec[key])}`); }
+      else parts.push(`${word} ${cents(rec[key])}`);
+    }
+    if (isNum(rec.f)) {
+      if (prev && isNum(prev.f)) { if (prev.f !== rec.f) parts.push(`fair ${cents(prev.f)} \u2192 ${cents(rec.f)}`); }
+      else parts.push(`fair ${cents(rec.f)}`);
+    }
+    if (act.kind === "cancel") parts.push(rec.tx ? "cancel on-chain" : act.step);
+    else if (act.kind === "place") {
+      const sides = [isNum(rec.b) ? "bid" : null, isNum(rec.a) ? "ask" : null].filter(Boolean).join(" and ") || "order";
+      parts.push(`new ${sides} signed off-chain`);
+    } else if (rec.k === "pull" && rec.tx) parts.push("cancel on-chain");
+  }
+  return { text: parts.join(" \u00b7 "), tx: rec.tx ?? null };
+}
+
 // The timed proof line of a decision: only facts the record carries. `rec.t` is the decision time; the HCS step gets
 // "+N s" only when the mirror node gave a consensus time (LIVE). No field gives order latency, so none is shown.
 export function proofSteps(rec, seq, consensus) {

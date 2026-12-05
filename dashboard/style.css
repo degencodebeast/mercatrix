@@ -275,3 +275,6 @@ table.t .flap { vertical-align: middle; }
 .d3-lead { font-size: 20px; font-weight: 600; margin: 6px 0; }
 .d3-planted { font-size: 18px; font-weight: 600; margin: 10px 0 4px; }
 .hdr-row.r3 .srcline { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--ink2); }
+.event-card { border: 1px solid var(--rule); padding: 10px 14px; margin: 14px 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.event-card .event-line { margin: 0; font-weight: 600; }
+.event-card .event-actions { display: flex; align-items: center; gap: 10px; }

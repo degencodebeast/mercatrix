@@ -15,7 +15,7 @@ const repricePlace = rec("reprice", "mA", { f: 33, u: 2, b: 28, a: 31 });
 
 test("25-7: the event sentence: kind, market, price moves from the previous record, what happened at the venue", () => {
   const e = M.eventLine(repricePlace, "HBAR", prev);
-  assert.equal(e.text, "REPRICE · HBAR · bid 25c → 28c · fair 30c → 33c · new bid signed off-chain");
+  assert.equal(e.text, "REPRICE · HBAR · bid 25c → 28c · fair 30c → 33c · new bid and ask signed off-chain");
   const c = M.eventLine(repriceCancel, "HBAR", prev);
   assert.equal(c.text, "REPRICE · HBAR · fair 30c → 33c · cancel on-chain");
   assert.equal(c.tx, "0.0.1@9.9");

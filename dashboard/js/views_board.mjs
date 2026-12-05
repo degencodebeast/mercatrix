@@ -1,7 +1,7 @@
 // The /board main view: board rows, ladder grid, selected strip with the why sentence, receipt, timeline.
 import { h, flap, link, utc } from "./dom.mjs";
 import {
-  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, pipelineFor, clausePreview,
+  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, eventLine, pipelineFor, clausePreview,
   shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps,
 } from "./model.mjs";
 import { ladderSvg, timelineSvg } from "./charts.mjs";
@@ -95,6 +95,8 @@ export function renderBoard(ctx) {
 
   // design order: market rows, the selected decision, the timeline, ONE ladder, the decision feed, record details
   if (ctx.selRec) {
+    const card = renderEventCard(ctx);
+    if (card) root.append(card);
     root.append(renderDecision(ctx));
     root.append(renderTimeline(ctx));
   }
@@ -104,6 +106,19 @@ export function renderBoard(ctx) {
     root.append(renderReceipt(ctx, { detailOnly: true }));
   }
   return root;
+}
+
+// A past record was picked (a marker or a feed row): one sentence about it, a way back to the live board, a link to share.
+// The newest decision is the live state: no card.
+export function renderEventCard(ctx) {
+  const d = ctx.selRec;
+  const newest = ctx.run.decisions[ctx.run.decisions.length - 1];
+  if (!d || !newest || d.seq === newest.seq) return null;
+  const row = ctx.rows.find((r) => r.market === d.rec.m);
+  const e = eventLine(d.rec, ticker(row?.title, d.rec.m), prevRec(ctx, d));
+  return h("section", { class: "event-card", "aria-label": "Event card" },
+    h("p", { class: "event-line" }, `#${d.seq} · ${e.text}`, e.tx ? [" ", link(hashscanTx(ctx, e.tx), "\u2197")] : null),
+    h("div", { class: "event-actions" }, h("a", { class: "btn ghost", href: `${ctx.baseUrl ?? ""}#board` }, "Back to live"), copyLink(ctx, d.seq)));
 }
 
 // The selected decision: flap word, the one why sentence, the timed proof line, the pipeline with its caption.
