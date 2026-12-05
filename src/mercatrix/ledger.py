@@ -183,6 +183,7 @@ class OrderLedger:
         self._cancel_first: dict[IntentId, datetime] = {}  # R128 F3: first cancel send, for the R23 assertion
         self._reported: set[tuple[CauseTag, IntentId]] = set()  # each problem is reported once
         self._missing_now: set[IntentId] = set()  # live orders not shown in the read being applied
+        self._used: set[IntentId] = set()  # every intent id ever sent (Store create events): never sent again (R24)
         self._rebuild()
 
     def _rebuild(self) -> None:
@@ -218,6 +219,7 @@ class OrderLedger:
         for e in st.events("order_create_pending"):
             d = e.data
             i = IntentId(str(d["intent"]))
+            self._used.add(i)
             if i in final or acks.get(i) == "REJECTED":
                 continue
             side: Side = "BUY_YES" if d["side"] == "BUY_YES" else "BUY_NO"
@@ -311,7 +313,7 @@ class OrderLedger:
     ) -> None:
         """Appends order_create_pending, then holds the order as PENDING_CREATE. A place with a reprice id
         ends that market's Reprice (E7): its tags are dropped."""
-        if intent in self._orders:
+        if intent in self._orders or intent in self._used:
             raise PlaceRefused(f"intent {intent} was sent before (R24: never retried blind)")
         if any(o.market == market and o.state == OrderState.PENDING_CANCEL for o in self._orders.values()):
             raise PlaceRefused(f"market {market} has an order in PENDING_CANCEL (R23)")
@@ -319,6 +321,7 @@ class OrderLedger:
             "intent": intent, "market": market, "side": side, "price": price, "size": size, "fair": fair,
             "rid": reprice_id,
         }))
+        self._used.add(intent)
         self._orders[intent] = OwnOrder(
             intent=intent, tx=None, market=market, side=side, price=price, size=size, filled=Shares(0),
             state=OrderState.PENDING_CREATE, missed_reads=0, created_at=now, ack_at=None, cancel_sent_at=None,
