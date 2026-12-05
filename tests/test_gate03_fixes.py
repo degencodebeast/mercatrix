@@ -357,3 +357,55 @@ def test_canary_unknown_place_still_cancels(tmp_path: Path, no_network: None) ->
                                out=lines.append, now=NOW)
     assert fake.cancels == [intent] and r.status == "UNKNOWN"
     assert lines[:2] == [f"place UNKNOWN intent {intent}", f"cancel REJECTED intent {intent}"]
+
+
+# --- reviewer signer probes (lows, under 10 min) ---------------------------------------------
+
+OWN = "0.0.10976519"
+
+
+def _bound_signer() -> object:
+    """A throwaway signer bound to our account (as make_venue binds it)."""
+    from mercatrix.domain import Usd
+    from mercatrix.venue.signer import AllowlistSigner
+
+    base = throwaway_signer()
+    return AllowlistSigner(base._secrets, base.allow, Usd(4.0), account_id=OWN)  # type: ignore[call-arg]
+
+
+def _with_payer(body: bytes, account: str) -> bytes:
+    from hiero_sdk_python.hapi.services import basic_types_pb2 as bt
+    from hiero_sdk_python.hapi.services import transaction_pb2
+
+    b = transaction_pb2.TransactionBody.FromString(body)
+    s, r, n = (int(x) for x in account.split("."))
+    b.transactionID.accountID.CopyFrom(bt.AccountID(shardNum=s, realmNum=r, accountNum=n))
+    return b.SerializeToString()
+
+
+def test_signer_checks_payer() -> None:
+    call = contract_call_body(PRISM, bytes.fromhex("40526e47") + bytes(32))
+    s = _bound_signer()
+    assert s.sign(SignRequest("contract_call_prism", PRISM, _with_payer(call, OWN), None))  # type: ignore[attr-defined]
+    with pytest.raises(SignRefused, match="payer"):
+        s.sign(SignRequest("contract_call_prism", PRISM, _with_payer(call, "0.0.666"), None))  # type: ignore[attr-defined]
+
+
+def test_signer_checks_selector() -> None:
+    """Only cancelAuthorization(uint128) may be called on the Prism contract (Take settlement is below the cut)."""
+    with pytest.raises(SignRefused, match="function"):
+        throwaway_signer().sign(SignRequest("contract_call_prism", PRISM,
+                                            contract_call_body(PRISM, bytes.fromhex("a9059cbb") + bytes(64)), None))
+
+
+def test_signer_checks_approve_owner() -> None:
+    from mercatrix.domain import Usd
+    from mercatrix.venue.chain import approve_body
+
+    usdc = ALLOW["token_approve_usdc"]
+    s = _bound_signer()
+    ok = _with_payer(approve_body(usdc, OWN, PRISM, 4_000_000), OWN)
+    assert s.sign(SignRequest("token_approve_usdc", usdc, ok, Usd(4.0)))  # type: ignore[attr-defined]
+    bad = _with_payer(approve_body(usdc, "0.0.666", PRISM, 4_000_000), OWN)
+    with pytest.raises(SignRefused, match="owner"):
+        s.sign(SignRequest("token_approve_usdc", usdc, bad, Usd(4.0)))  # type: ignore[attr-defined]
