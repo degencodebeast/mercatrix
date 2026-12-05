@@ -557,3 +557,38 @@ def test_veto_set_ready_for_b9(tmp_path: Path) -> None:
     assert (yes_man.correct, yes_man.false_proceed, yes_man.false_hold) == (5, 5, 0)
     with pytest.raises(ValueError, match="budget"):
         run([resp("end_turn", answer())], budget=worst * 0.5)
+
+
+def _veto_script() -> Any:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("veto_test", Path(__file__).parent.parent / "scripts" / "veto_test.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_veto_test_script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+                          no_network: None) -> None:
+    """B9 runner: no key -> stops before any call; with a key (fake client here) it scores the set and charges the
+    agent bucket of the given Store."""
+    script = _veto_script()
+    db = str(tmp_path / "agent.db")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    def boom(**kw: object) -> None:
+        raise AssertionError("no client without a key")
+
+    monkeypatch.setattr(anthropic, "Anthropic", boom)
+    assert script.main(["--store", db]) == 2
+    cases = review_mod.load_veto_set(VETO_SET)
+    c, msgs = client(*[resp("end_turn", answer() if k.expect == "proceed" else answer("hold", "other_risk"))
+                       for k in cases])
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: c)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-key")
+    assert script.main(["--store", db]) == 0
+    out = capsys.readouterr().out
+    assert "veto score 10/10; false proceed 0; false hold 0" in out and len(msgs.calls) == 10
+    assert SpendMeter(SqliteStore(db), "agent", Usd(4.0)).spent() > 0
+    assert script.main(["--store", db, "--budget", "0.01"]) == 2 and len(msgs.calls) == 10  # over budget: no call
