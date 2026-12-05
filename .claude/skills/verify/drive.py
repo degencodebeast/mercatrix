@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -171,6 +172,7 @@ def serve(jsonl: Path, store: Path, port: int, banner: str | None = None):
     from mercatrix.policy import load_policy
     from mercatrix.store import SqliteStore
     from mercatrix.trypanel import make_trypanel
+    from mercatrix.livemarket import LiveMarket
     from mercatrix.venue.prism_read import StubPrismRead
     from mercatrix.web import OwnKindsStore, make_app
     from mercatrix.secrets import Secrets
@@ -181,7 +183,8 @@ def serve(jsonl: Path, store: Path, port: int, banner: str | None = None):
     feeds = make_feeds(p, rt, transport=httpx.MockTransport(feed_router))
     panel = make_trypanel(p, rt, Secrets(role="web"), web_store, reader=walking_reader(), read=StubPrismRead(), feeds=feeds)
     ask = AskPanel(p, ph, lambda: paper_records(str(jsonl)), lambda: _last_status(store), AskStandIn(), web_store)
-    app = make_app(p, str(jsonl), store=web_store, panel=panel, ask=ask)
+    live = LiveMarket(lambda: _last_status(store))  # ticket 26: the live view, built only from /status
+    app = make_app(p, str(jsonl), store=web_store, panel=panel, ask=ask, live=live)
     dash = ROOT / "dashboard"
 
     def page(name: str):
@@ -256,6 +259,19 @@ def main() -> int:
                 failures.append("no config or too few decision records")
             ri = cfg[-1]["ri"] if cfg else "?"
             market = next((r["rec"]["m"] for r in decisions if r["rec"]["m"] != HBAR), "?")
+            try:
+                live_ok = json.load(urllib.request.urlopen(base + f"/live/{market}", timeout=5))
+                if live_ok.get("market") != market or "bids" not in live_ok.get("book", {}) or "fair" not in live_ok:
+                    failures.append(f"live: bad shape for a listed market: {str(live_ok)[:200]}")
+                print(f"live: 200 for {market[-8:]}, book source {live_ok['book']['source']['state']}")
+            except Exception as e:  # noqa: BLE001
+                failures.append(f"live: a listed market did not answer 200: {e}")
+            try:
+                urllib.request.urlopen(base + "/live/not-a-listed-market", timeout=5)
+                failures.append("live: an unlisted market answered 200, want 404")
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    failures.append(f"live: an unlisted market answered {e.code}, want 404")
             hbar_seq = next((r["seq"] for r in decisions if r["rec"]["m"] == HBAR and r["rec"]["k"] == "hold"), 0)
             wide, tall = "1440,900", "1440,2900"
 

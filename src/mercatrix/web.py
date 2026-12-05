@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from mercatrix.ask import QUESTION_MAX, AskPanel, AskRateLimited
 from mercatrix.domain import MarketId, MatchClass, PlantedId, RuleDiff, TryAnswer
 from mercatrix.hcslog import read_paper_log
+from mercatrix.livemarket import LiveMarket, UnknownLiveMarket
 from mercatrix.store import EventKind, Store, StoreEvent
 from mercatrix.trypanel import (
     TryPanel,
@@ -187,6 +188,7 @@ def make_app(
     ask: AskPanel | None = None,
     stop_secret: str | None = None,
     cors_origin: str | None = None,
+    live: LiveMarket | None = None,
 ) -> FastAPI:
     """`make_app(p, jsonl_path)` serves /records only (ticket 1b). With a Store: /status, /stop, /rules; with a
     panel too: /try. CORS goes to `cors_origin` only (R74, R110); none given: no CORS header at all."""
@@ -202,6 +204,17 @@ def make_app(
         if out is None:
             raise HTTPException(status_code=404, detail="records are PAPER only; LIVE reads the mirror node")
         return out
+
+    @app.get("/live/{market}")
+    def live_market(market: str) -> dict[str, Any]:
+        """Ticket 26: depth, reference quotes and the agent's fair price of one open market, each with the age of the agent's
+        read. Built only from the newest /status: no outward read. A market not in the newest /status is a 404."""
+        if live is None:
+            raise HTTPException(status_code=404, detail="no live market layer")
+        try:
+            return live.snapshot(MarketId(market))
+        except UnknownLiveMarket:
+            raise HTTPException(status_code=404, detail="not an open market") from None
 
     if own is None:
         return app
@@ -270,7 +283,12 @@ def build_app(rt: RuntimeConfig, secrets: Secrets) -> FastAPI:
     store = OwnKindsStore(lambda: store_mod.make_store(rt))
     ask = ask_mod.make_ask(p, p_hash, rt, secrets, store, lambda: _last_status(store, datetime.now(UTC)))
     return make_app(p, rt.jsonl_path, store=store, panel=trypanel_mod.make_trypanel(p, rt, secrets, store), ask=ask,
-                    stop_secret=secrets.stop_secret, cors_origin=rt.cors_origin)
+                    stop_secret=secrets.stop_secret, cors_origin=rt.cors_origin, live=_build_live(store))
+
+
+def _build_live(store: Store) -> LiveMarket:
+    """The live view of the board: built only from the newest /status in the Store. It reads nothing outward."""
+    return LiveMarket(lambda: _last_status(store, datetime.now(UTC)))
 
 
 def main() -> int:
