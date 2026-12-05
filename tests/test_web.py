@@ -57,7 +57,7 @@ def _rt(tmp_path: Path) -> RuntimeConfig:
 
 class Rig:
     def __init__(self, tmp_path: Path, *, secret: str | None = SECRET, reader: Any = None,
-                 mono: Any = None) -> None:
+                 mono: Any = None, clock: Any = None) -> None:
         self.p, _ = load_policy(str(PAPER_POLICY))
         self.rt = _rt(tmp_path)
         self.store = SqliteStore(self.rt.store_path)
@@ -66,7 +66,8 @@ class Rig:
         self.web_store = OwnKindsStore(lambda: SqliteStore(self.rt.store_path))  # one connection per worker thread
         self.panel = make_trypanel(self.p, self.rt, Secrets(role="web"), self.web_store,
                                    reader=self.reader, read=StubPrismRead(), feeds=feeds,
-                                   **({"mono": mono} if mono is not None else {}))
+                                   **({"mono": mono} if mono is not None else {}),
+                                   **({"clock": clock} if clock is not None else {}))
         self.app = make_app(self.p, self.rt.jsonl_path, store=self.web_store, panel=self.panel, stop_secret=secret,
                             cors_origin=ORIGIN)
         self.client = TestClient(self.app)
@@ -522,3 +523,47 @@ def test_held_presses_do_not_count_toward_rate_limit(tmp_path: Path) -> None:
     rig = Rig(tmp_path, reader=reader, mono=lambda: 0.0)
     for _ in range(RATE_MAX + 4):
         assert rig.client.post("/try", json={"planted": "dip_to_60k"}).status_code == 200
+
+
+class _Clocks:
+    """One fake time for both clocks: the panel's monotonic clock and the RuleBook's wall clock."""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+        self.t0 = datetime.now(UTC)
+
+    def mono(self) -> float:
+        return self.t
+
+    def wall(self) -> datetime:
+        return self.t0 + timedelta(seconds=self.t)
+
+
+def test_shared_text_not_reread_inside_a_live_hold_when_another_key_expires(tmp_path: Path) -> None:
+    """F-11-3 round 2: the hold is per TEXT. A hold that ends on one key does not free a text another key holds."""
+    c = _Clocks()
+    reader = AlwaysFailReader()
+    rig = Rig(tmp_path, reader=reader, mono=c.mono, clock=c.wall)
+    post = lambda body: rig.client.post("/try", json=body).status_code  # noqa: E731
+    shared = PLANTED["dip_to_60k"].text
+    post({"planted": "dip_to_60k"})  # t=0: reads the text
+    n0 = reader.texts.count(shared)
+    c.t = 30.0
+    post({"planted": "planted_1"})
+    c.t = 61.0
+    post({"planted": "dip_to_60k"})  # the t=0 hold is over: one new read of this text
+    n1 = reader.texts.count(shared)
+    assert n1 == n0 + 1
+    c.t = 91.0
+    post({"planted": "planted_1"})  # its own hold ended at 90, but the t=61 read still holds the shared text
+    assert reader.texts.count(shared) == n1
+
+
+def test_stale_failure_does_not_block_a_first_press(tmp_path: Path) -> None:
+    c = _Clocks()
+    reader = FlakyReader()
+    rig = Rig(tmp_path, reader=reader, mono=c.mono, clock=c.wall)
+    assert rig.client.post("/try", json={"planted": "dip_to_60k"}).json()["reasons"][0] == "llm_fail"
+    c.t = 100.0
+    ok = rig.client.post("/try", json={"planted": "planted_2"}).json()  # same text as dip, first press of this button
+    assert ok["match"] is not None and reader.calls == 2
