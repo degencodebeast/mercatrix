@@ -13,7 +13,7 @@ import httpx
 from mercatrix.feeds.hub import FeedError
 
 # Errors that bad data can raise while a reply is parsed. Network code is not wrapped in these.
-PARSE_ERRORS = (ValueError, TypeError, KeyError, IndexError, OverflowError, OSError, ArithmeticError)
+PARSE_ERRORS = (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError, OSError, ArithmeticError)
 
 
 @contextmanager

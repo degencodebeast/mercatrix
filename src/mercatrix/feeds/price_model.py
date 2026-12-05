@@ -8,6 +8,7 @@ from typing import Literal
 from mercatrix.domain import Prob, RefKey, RefMarket, RefQuote, RefRequest, RefVenue, Usd
 from mercatrix.feeds._http import parsing
 from mercatrix.feeds.hub import FeedError
+from mercatrix.feeds.keys import TARGET_SEP, strike_text, target_text
 from mercatrix.feeds.model import YEAR_S, EwmaVol, digital_prob
 from mercatrix.feeds.spot import SpotFeed, SpotRead
 
@@ -24,23 +25,20 @@ SAUCE_CLOSE_FRAC = 0.01  # SAUCE: thin pool, the 5-minute candle close can sit a
 MODEL_U_CAP = 0.5  # dF/dS blows up as T -> 0
 
 
-def strike_text(strike: float) -> str:
-    """Canonical strike text for a price model RefKey: `f"{strike:.10g}"`, e.g. 0.25 -> "0.25".
-
-    Must equal the text the Identity check puts in the key (same format), or the hub lookup misses.
-    """
-    return f"{strike:.10g}"
-
-
-def _check_key(venue: str, req: RefRequest) -> None:
-    """R1: a model quote belongs to one strike. The key must carry the strike the request asks for."""
+def _check_key(asset: str, venue: str, req: RefRequest) -> None:
+    """R1, B1: a model quote belongs to one strike and one target time. The key must be the one the
+    Identity check builds with `feeds.keys.dated_key`: base `<ASSET>-USD`, strike text, target time."""
     text = req.key.strike_or_bucket
     try:
-        ok = text is not None and req.strike is not None and float(text) == float(strike_text(req.strike))
+        ok = (
+            text is not None and req.strike is not None
+            and float(text) == float(strike_text(req.strike))
+            and req.key.market == f"{asset}-USD{TARGET_SEP}{target_text(req.target_time)}"
+        )
     except ValueError:
         ok = False
     if not ok:
-        raise FeedError(f"{venue}: key strike {text!r} does not match request strike {req.strike!r}")
+        raise FeedError(f"{venue}: key {req.key.market!r}/{text!r} does not match the request")
 
 
 class PriceModelFeed:
@@ -62,7 +60,7 @@ class PriceModelFeed:
     def markets(self) -> Sequence[RefMarket]:
         """One model market per asset, for the Identity check (ticket 9) to match as ADJUSTABLE.
 
-        Its key has no strike. A quote request must use a key with the strike (see `strike_text`).
+        Its key has no strike. A quote request must use a key with the strike and target time (`feeds.keys.dated_key`).
         """
         return [RefMarket(
             venue=self.venue,
@@ -95,7 +93,7 @@ class PriceModelFeed:
             raise FeedError(f"{self.venue}: no spot read yet")
         if req.strike is None or req.strike <= 0:
             raise FeedError(f"{self.venue}: request has no strike")
-        _check_key(self.venue, req)
+        _check_key(self.asset, self.venue, req)
         with parsing(self.venue):
             t_years = (req.target_time - read.read_at).total_seconds() / YEAR_S
             p = digital_prob(read.price_usd, req.strike, self.vol.sigma, t_years)
