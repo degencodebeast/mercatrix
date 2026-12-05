@@ -23,7 +23,8 @@ IntentId = NewType("IntentId", str)  # Prism prediction intent (order) id
 TxId = NewType("TxId", str)  # Hedera transaction id, e.g. 0.0.123@1733400000.000000001
 TextHash = NewType("TextHash", str)  # sha256 of normalized rule text (LLM cache key)
 Micros = NewType("Micros", int)  # Prism wire price unit: 1_000_000 = 1.00; 10_000 = 1c
-Usd = NewType("Usd", float)
+Usd = NewType("Usd", float)  # money (caps, cash, loss); compare only through usd_micros() (R129)
+Shares = NewType("Shares", int)  # R129: integer MICRO-shares (venue unit): 1_000_000 = one share
 Prob = NewType("Prob", float)  # 0..1, YES probability (F, u, delta live here; orders use Micros)
 
 MICROS_PER_UNIT = 1_000_000
@@ -36,6 +37,35 @@ def prob_to_micros(p: Prob) -> Micros:
     if not 0.0 <= p <= 1.0:
         raise ValueError("probability outside [0, 1]")
     return Micros(round(p * MICROS_PER_UNIT))
+
+
+def usd_micros(x: Usd) -> int:
+    """R129: the one way to compare or add money. Usd is float USD; every check (cap, loss, size) rounds it to
+    integer micro-USD here first, so no check needs a tolerance."""
+    return round(x * MICROS_PER_UNIT)
+
+
+def paid_micros(side: Side, yes_price: Micros) -> int:
+    """Micro-USD paid per share: the yes price for BUY_YES, 1 - yes price for BUY_NO (our ask)."""
+    if not 0 < yes_price < MICROS_PER_UNIT:
+        raise ValueError("yes price outside (0, 1_000_000)")
+    return yes_price if side == "BUY_YES" else MICROS_PER_UNIT - yes_price
+
+
+def yes_price_of(side: Side, price: Micros) -> Micros:
+    """An order's YES price. Order prices are the price paid for the side bought: BUY_NO at p is YES at 1 - p."""
+    return price if side == "BUY_YES" else Micros(MICROS_PER_UNIT - price)
+
+
+def to_micro_shares(usd: Usd, side: Side, yes_price: Micros) -> Shares:
+    """R129: the one USD -> Shares conversion, at send. Integer and floored, so exposure <= the USD size:
+    QTY = COLLATERAL * 1_000_000 // PRICE with PRICE the micro-USD paid per share."""
+    return Shares(usd_micros(usd) * MICROS_PER_UNIT // paid_micros(side, yes_price))
+
+
+def exposure_usd(shares: Shares, side: Side, yes_price: Micros) -> Usd:
+    """R129: the one Shares -> USD cost: BUY_YES shares x yes price; BUY_NO shares x (1 - yes price)."""
+    return Usd(shares * paid_micros(side, yes_price) / MICROS_PER_UNIT / MICROS_PER_UNIT)
 
 
 def micros_to_prob(m: Micros) -> Prob:
@@ -204,10 +234,10 @@ class BookOrder:
     intent: IntentId
     owner: str  # 0.0.x form
     side: Side
-    price: Micros
-    size: Usd
-    filled: Usd
-    remaining: Usd
+    price: Micros  # paid for the side bought (BUY_NO: the NO price)
+    size: Shares
+    filled: Shares
+    remaining: Shares
     placed_at: datetime | None
 
 
@@ -230,7 +260,7 @@ class PrismMarket:
 @dataclass(frozen=True)
 class Portfolio:
     open_intents: tuple[BookOrder, ...]
-    positions: dict[PrismKey, Usd]
+    positions: dict[PrismKey, Shares]  # yes and no positions, micro-shares (R128, R129)
     read_ok: bool
 
 
@@ -351,9 +381,9 @@ class OwnOrder:
     tx: TxId | None
     market: MarketId
     side: Side
-    price: Micros
-    size: Usd
-    filled: Usd
+    price: Micros  # paid for the side bought (BUY_NO: the NO price)
+    size: Shares
+    filled: Shares
     state: OrderState
     missed_reads: int
     created_at: datetime
@@ -371,17 +401,21 @@ RepriceState = Literal["none", "cancel_pending", "ready"]
 @dataclass(frozen=True)
 class LedgerView:
     orders: tuple[OwnOrder, ...]
-    inventory: dict[MarketId, Usd]  # signed YES-equivalent USD per market
+    inventory: dict[MarketId, Usd]  # signed YES-equivalent USD (cost of the net position) per market
     repricing: dict[MarketId, tuple[RepriceState, IntentId]]
 
     def exposure(self, market: MarketId | None = None) -> Usd:
-        """|position| + live resting size (LIVE_STATES incl. UNKNOWN_SUBMIT)."""
+        """|position| + the USD cost of live resting shares (LIVE_STATES incl. UNKNOWN_SUBMIT), R129."""
         markets = {market} if market is not None else set(self.inventory) | {o.market for o in self.orders}
-        total = 0.0
+        total = 0
         for m in markets:
-            total += abs(self.inventory.get(m, Usd(0.0)))
-            total += sum(o.size - o.filled for o in self.orders if o.market == m and o.state in LIVE_STATES)
-        return Usd(total)
+            total += abs(usd_micros(self.inventory.get(m, Usd(0.0))))
+            total += sum(
+                usd_micros(exposure_usd(Shares(o.size - o.filled), o.side, yes_price_of(o.side, o.price)))
+                for o in self.orders
+                if o.market == m and o.state in LIVE_STATES
+            )
+        return Usd(total / MICROS_PER_UNIT)
 
     def cancel_pending(self, market: MarketId) -> bool:
         return any(o.market == market and o.state == OrderState.PENDING_CANCEL for o in self.orders)
@@ -393,7 +427,7 @@ class FillEvent:
     intent: IntentId
     market: MarketId
     side: Side
-    shares_usd: Usd
+    shares: Shares
     price: Micros
     fee_usd: Usd
 

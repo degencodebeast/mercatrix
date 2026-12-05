@@ -59,6 +59,8 @@ from mercatrix.domain import (
     SubmitResult,
     TradingState,
     Usd,
+    exposure_usd,
+    yes_price_of,
 )
 from mercatrix.executor import Executor
 from mercatrix.feeds.hub import FeedHub
@@ -349,7 +351,8 @@ class Agent:
                     best_bid=_best(o.price for o in book.orders if o.side == "BUY_YES"),
                     best_ask=_best((_yes(o.price) for o in book.orders if o.side == "BUY_NO"), low=True),
                     foreign=tuple(
-                        (o.price if o.side == "BUY_YES" else _yes(o.price), o.remaining,
+                        (o.price if o.side == "BUY_YES" else _yes(o.price),
+                         exposure_usd(o.remaining, o.side, yes_price_of(o.side, o.price)),  # USD (R129)
                          o.owner in self.policy.seed_accounts)
                         for o in book.orders
                         if o.intent not in own_ids

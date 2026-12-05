@@ -27,6 +27,7 @@ from mercatrix.domain import (
     PrismMarket,
     Prob,
     QuotePair,
+    Shares,
     StateChange,
     SubmitResult,
     TradingState,
@@ -61,7 +62,7 @@ class OneBookRead:
 
 
 def _own(intent: str, price: int) -> BookOrder:
-    return BookOrder(IntentId(intent), "0.0.1", "BUY_YES", Micros(price), Usd(1.0), Usd(0.0), Usd(1.0), None)
+    return BookOrder(IntentId(intent), "0.0.1", "BUY_YES", Micros(price), Shares(1_000_000), Shares(0), Shares(1_000_000), None)
 
 
 def _agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> agent_mod.Agent:
@@ -92,8 +93,8 @@ def test_halt_cause_rank(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_net
     higher-ranked cause; both problems in the detail."""
     ag = _agent(tmp_path, monkeypatch)
     led = ag.ledger
-    led.before_send(IntentId("i-a"), WALKING_MARKET, "BUY_YES", Micros(400_000), Usd(1.0), Prob(0.5), _t(-300))
-    led.before_send(IntentId("i-z"), WALKING_MARKET, "BUY_YES", Micros(410_000), Usd(1.0), Prob(0.5), _t(-300))
+    led.before_send(IntentId("i-a"), WALKING_MARKET, "BUY_YES", Micros(400_000), Shares(1_000_000), Prob(0.5), _t(-300))
+    led.before_send(IntentId("i-z"), WALKING_MARKET, "BUY_YES", Micros(410_000), Shares(1_000_000), Prob(0.5), _t(-300))
     led.before_cancel(IntentId("i-z"), _t(-300))
     for s in (-240, -180, -120):
         assert led.on_resend(IntentId("i-z"), _t(s)) is False
@@ -117,8 +118,8 @@ def test_halt_cause_rank_order() -> None:
 
 def _make_ready(led: OrderLedger) -> None:
     """A two-sided Reprice on the walking market whose cancels are done: the market is `ready`, tag i-ask."""
-    led.before_send(IntentId("i-bid"), WALKING_MARKET, "BUY_YES", Micros(400_000), Usd(1.0), Prob(0.5), _t(-100))
-    led.before_send(IntentId("i-ask"), WALKING_MARKET, "BUY_NO", Micros(500_000), Usd(1.0), Prob(0.5), _t(-100))
+    led.before_send(IntentId("i-bid"), WALKING_MARKET, "BUY_YES", Micros(400_000), Shares(1_000_000), Prob(0.5), _t(-100))
+    led.before_send(IntentId("i-ask"), WALKING_MARKET, "BUY_NO", Micros(500_000), Shares(1_000_000), Prob(0.5), _t(-100))
     for i in ("i-bid", "i-ask"):
         led.before_cancel(IntentId(i), _t(-90), TAG)
     for s in (-80, -70):

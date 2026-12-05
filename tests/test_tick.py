@@ -35,6 +35,7 @@ from mercatrix.domain import (
     Prob,
     QuotePair,
     ReviewResult,
+    Shares,
     Usd,
 )
 from mercatrix.hcslog import JsonlLog, read_paper_log
@@ -214,10 +215,14 @@ class TwoMarketRead:
         if market != WALKING_MARKET:
             return Book(market, (), NOW)
         orders = (
-            BookOrder(IntentId("own-1"), "0.0.1", "BUY_YES", Micros(450_000), Usd(1.0), Usd(0.0), Usd(1.0), None),
-            BookOrder(IntentId("seed-1"), SEED, "BUY_YES", Micros(520_000), Usd(5.0), Usd(0.0), Usd(5.0), None),
-            BookOrder(IntentId("f-1"), "0.0.777", "BUY_YES", Micros(400_000), Usd(2.0), Usd(0.5), Usd(1.5), None),
-            BookOrder(IntentId("f-2"), "0.0.778", "BUY_NO", Micros(300_000), Usd(3.0), Usd(0.0), Usd(3.0), None),
+            BookOrder(IntentId("own-1"), "0.0.1", "BUY_YES", Micros(450_000), Shares(2_222_222), Shares(0),
+                      Shares(2_222_222), None),
+            BookOrder(IntentId("seed-1"), SEED, "BUY_YES", Micros(520_000), Shares(10_000_000), Shares(0),
+                      Shares(10_000_000), None),
+            BookOrder(IntentId("f-1"), "0.0.777", "BUY_YES", Micros(400_000), Shares(5_000_000), Shares(1_250_000),
+                      Shares(3_750_000), None),
+            BookOrder(IntentId("f-2"), "0.0.778", "BUY_NO", Micros(300_000), Shares(10_000_000), Shares(0),
+                      Shares(10_000_000), None),
         )
         return Book(market, orders, NOW)
 
@@ -227,7 +232,7 @@ class TwoMarketRead:
 
 class OwnBid(OrderLedger):
     def view(self) -> LedgerView:
-        own = OwnOrder(IntentId("own-1"), None, WALKING_MARKET, "BUY_YES", Micros(450_000), Usd(1.0), Usd(0.0),
+        own = OwnOrder(IntentId("own-1"), None, WALKING_MARKET, "BUY_YES", Micros(450_000), Shares(2_222_222), Shares(0),
                        OrderState.OPEN, 0, NOW, NOW, None, None, Prob(0.5), None, 0)
         return LedgerView(orders=(own,), inventory={}, repricing={})
 
@@ -245,8 +250,8 @@ def test_status_has_market_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     assert w["title"] == WALKING_PRISM_MARKET.title
     assert (w["best_bid"], w["best_ask"]) == (520_000, 700_000)  # BUY_NO 30c = YES ask 70c
     assert (w["our_bid"], w["our_ask"]) == (450_000, None)
-    # other orders only (own intent left out), as YES price, remaining size, Seed flag
-    assert sorted(map(tuple, w["foreign"])) == [(400_000, 1.5, False), (520_000, 5.0, True), (700_000, 3.0, False)]
+    # other orders only (own intent left out), as YES price, remaining size in USD (R129), Seed flag
+    assert sorted(map(tuple, w["foreign"])) == [(400_000, 1.5, False), (520_000, 5.2, True), (700_000, 3.0, False)]
     assert w["pulled"] is False
     o = rows["m-other"]
     assert (o["best_bid"], o["best_ask"], o["foreign"], o["fair"]) == (None, None, [], None)

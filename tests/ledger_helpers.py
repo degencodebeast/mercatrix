@@ -14,9 +14,9 @@ from mercatrix.domain import (
     Portfolio,
     PrismKey,
     Prob,
+    Shares,
     Side,
     SubmitResult,
-    Usd,
 )
 from mercatrix.ledger import OrderLedger
 from mercatrix.policy import Policy
@@ -26,6 +26,11 @@ T0 = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
 M = MarketId("m-1")
 M2 = MarketId("m-2")
 OWNER = "0.0.5005"
+
+
+def sh(shares: float) -> Shares:
+    """Whole shares (test readability) -> integer micro-shares (R129)."""
+    return Shares(round(shares * 1_000_000))
 
 
 def at(s: float) -> datetime:
@@ -49,7 +54,7 @@ def place(
     ack: str | None = "ACCEPTED",
 ) -> IntentId:
     i = IntentId(intent)
-    led.before_send(i, market, side, Micros(price), Usd(size), Prob(0.5), now,
+    led.before_send(i, market, side, Micros(price), sh(size), Prob(0.5), now,
                     IntentId(rid) if rid is not None else None)
     if ack is not None:
         led.on_submit(i, SubmitResult(i, None, ack), now)  # type: ignore[arg-type]
@@ -57,7 +62,8 @@ def place(
 
 
 def bo(intent: str, side: Side = "BUY_YES", price: int = 450_000, size: float = 1.0, filled: float = 0.0) -> BookOrder:
-    return BookOrder(IntentId(intent), OWNER, side, Micros(price), Usd(size), Usd(filled), Usd(size - filled), None)
+    return BookOrder(IntentId(intent), OWNER, side, Micros(price), sh(size), sh(filled), Shares(sh(size) - sh(filled)),
+                     None)
 
 
 def book(market: MarketId, now: datetime, *orders: BookOrder) -> Book:
@@ -67,9 +73,9 @@ def book(market: MarketId, now: datetime, *orders: BookOrder) -> Book:
 def reconcile(led: OrderLedger, now: datetime, books: dict[MarketId, tuple[BookOrder, ...]],
               open_intents: tuple[BookOrder, ...] = (),
               positions: dict[PrismKey, float] | None = None) -> list[tuple[str, str]]:
-    """One good read at `now`: every listed market's book, plus a portfolio read (positions: R128)."""
+    """One good read at `now`: every listed market's book, plus a portfolio read (positions in shares: R128)."""
     snap = {m: Book(m, orders, now) for m, orders in books.items()}
-    pos = {k: Usd(v) for k, v in (positions or {}).items()}
+    pos = {k: sh(v) for k, v in (positions or {}).items()}
     return list(led.reconcile(snap, Portfolio(open_intents, pos, True), now))
 
 

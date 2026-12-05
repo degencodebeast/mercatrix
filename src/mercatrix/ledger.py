@@ -33,9 +33,12 @@ from mercatrix.domain import (
     PrismKey,
     Prob,
     RepriceState,
+    Shares,
     Side,
     SubmitResult,
     Usd,
+    exposure_usd,
+    yes_price_of,
 )
 from mercatrix.store import StoreEvent
 
@@ -43,8 +46,7 @@ if TYPE_CHECKING:
     from mercatrix.policy import Policy
     from mercatrix.store import Store
 
-EPS = 1e-9  # USD sizes come from the venue as decimals; compare with a tolerance far below one Micro
-SHARE_TOL = 1.0 / MICROS_PER_UNIT  # R128: the venue rounds positions to whole micro-shares
+SHARE_TOL = 1  # R128: the venue rounds positions to whole micro-shares; sizes are exact integers (R129)
 
 # R15 (Q1): status ranks. An update to a lower rank is stale and is rejected. Two exceptions, both explicit:
 # a cancel REJECTED by the API (PENDING_CANCEL -> OPEN/PARTIAL) and a fill (any live state -> FILLED).
@@ -94,33 +96,40 @@ class PlaceRefused(ValueError):
     order in PENDING_CANCEL (R23, no new place while a cancel is pending)."""
 
 
-def _micro(x: float) -> int:
-    return round(x * MICROS_PER_UNIT)
-
-
-def fill_id(intent: IntentId, cumulative_filled: float) -> str:
-    """R19 (Q4): the stable fill id when Prism gives none: sha256(IntentId, cumulative filled), the filled
-    size in whole micro-USD so float noise cannot make two ids for one fill."""
-    return hashlib.sha256(f"{intent}:{_micro(cumulative_filled)}".encode()).hexdigest()
+def fill_id(intent: IntentId, cumulative_filled: Shares) -> str:
+    """R19 (Q4), R128: the stable fill id when Prism gives none: sha256(IntentId, cumulative filled
+    micro-shares). A second read or a restart makes the same id for the same fill."""
+    return hashlib.sha256(f"{intent}:{int(cumulative_filled)}".encode()).hexdigest()
 
 
 def yes_price(side: Side, price: Micros) -> Prob:
     """YES-equivalent price: a BUY_NO at p is a sell of YES at 1 - p."""
-    return Prob((price if side == "BUY_YES" else MICROS_PER_UNIT - price) / MICROS_PER_UNIT)
+    return Prob(yes_price_of(side, price) / MICROS_PER_UNIT)
 
 
-def signed_size(side: Side, size: float) -> float:
-    """Signed YES-equivalent USD: BUY_YES adds, BUY_NO (short YES) subtracts."""
-    return size if side == "BUY_YES" else -size
+def signed_size(side: Side, shares: int) -> int:
+    """Signed YES-equivalent micro-shares: BUY_YES adds, BUY_NO (short YES) subtracts."""
+    return shares if side == "BUY_YES" else -shares
 
 
-def next_entry(q: float, entry: float | None, dq: float, x: float) -> tuple[float, float | None]:
-    """R21 (Q9): new (position, entry) after a signed fill dq at YES price x. Add on the same side ->
-    size-weighted average; reduce -> keep entry; flip -> the fill price; flat -> no entry."""
+def net_usd(q: int, entry: float | None) -> Usd:
+    """The USD cost of a net position of q YES-equivalent micro-shares at its entry (R129, via exposure_usd):
+    long YES pays the entry, short YES (held NO) pays 1 - entry. Signed like q."""
+    if q == 0 or entry is None:
+        return Usd(0.0)
+    yes = Micros(min(max(round(entry * MICROS_PER_UNIT), 1), MICROS_PER_UNIT - 1))
+    if q > 0:
+        return exposure_usd(Shares(q), "BUY_YES", yes)
+    return Usd(-exposure_usd(Shares(-q), "BUY_NO", yes))
+
+
+def next_entry(q: int, entry: float | None, dq: int, x: float) -> tuple[int, float | None]:
+    """R21 (Q9): new (position, entry) after a signed fill dq (micro-shares) at YES price x. Add on the same
+    side -> share-weighted average; reduce -> keep entry; flip -> the fill price; flat -> no entry."""
     q_new = q + dq
-    if abs(q_new) <= EPS:
-        return 0.0, None
-    if abs(q) <= EPS or entry is None:
+    if q_new == 0:
+        return 0, None
+    if q == 0 or entry is None:
         return q_new, x
     if q * dq > 0:
         return q_new, (abs(q) * entry + abs(dq) * x) / (abs(q) + abs(dq))
@@ -132,7 +141,7 @@ def next_entry(q: float, entry: float | None, dq: float, x: float) -> tuple[floa
 def _fill_data(f: FillEvent) -> dict[str, object]:
     return {
         "fill_id": f.fill_id, "intent": f.intent, "market": f.market, "side": f.side,
-        "shares_usd": f.shares_usd, "price": f.price, "fee_usd": f.fee_usd,
+        "shares": f.shares, "price": f.price, "fee_usd": f.fee_usd,
     }
 
 
@@ -142,11 +151,17 @@ def _num(v: object) -> float:
     return float(v)
 
 
+def _int(v: object) -> int:
+    if not isinstance(v, int) or isinstance(v, bool):
+        raise TypeError("fill event holds a non-integer size or price")
+    return v
+
+
 def _fill_from(d: dict[str, object]) -> FillEvent:
     side: Side = "BUY_YES" if d["side"] == "BUY_YES" else "BUY_NO"
     return FillEvent(
         fill_id=str(d["fill_id"]), intent=IntentId(str(d["intent"])), market=MarketId(str(d["market"])),
-        side=side, shares_usd=Usd(_num(d["shares_usd"])), price=Micros(int(_num(d["price"]))),
+        side=side, shares=Shares(_int(d["shares"])), price=Micros(_int(d["price"])),
         fee_usd=Usd(_num(d["fee_usd"])),
     )
 
@@ -161,14 +176,14 @@ class OrderLedger:
         self.store = store
         self._orders: dict[IntentId, OwnOrder] = {}  # every order of this run, finished ones too (R15)
         self._fills: dict[str, FillEvent] = {}  # by fill id, in Store order (R19)
-        self._inv: dict[MarketId, float] = {}
+        self._inv: dict[MarketId, int] = {}  # net YES-equivalent micro-shares
         self._entry: dict[MarketId, float | None] = {}
         self._book_at: dict[MarketId, datetime] = {}  # read time of the last book applied per market (R18)
         self.reconciled_through: datetime | None = None  # R19 complete-through mark: last full good read
-        self._pos: dict[PrismKey, float] = {}  # R128: positions from the last good portfolio read
-        self._counted: dict[PrismKey, float] = {}  # R128: fill size counted per position key, all time
-        self._counted_at_read: dict[PrismKey, float] = {}  # R128: _counted as it was at the last good read
-        self._base: dict[IntentId, tuple[float, float]] = {}  # R128: (position, counted) when last seen
+        self._pos: dict[PrismKey, int] = {}  # R128: positions (micro-shares) from the last good portfolio read
+        self._counted: dict[PrismKey, int] = {}  # R128: fill micro-shares counted per position key, all time
+        self._counted_at_read: dict[PrismKey, int] = {}  # R128: _counted as it was at the last good read
+        self._base: dict[IntentId, tuple[int, int]] = {}  # R128: (position, counted) when last seen
         self._reported: set[tuple[CauseTag, IntentId]] = set()  # each problem is reported once
         for e in store.events("fill"):
             self._fold(_fill_from(e.data))
@@ -182,7 +197,7 @@ class OrderLedger:
     def view(self) -> LedgerView:
         """Live orders plus finished orders that still carry a reprice tag (the derivation needs them)."""
         orders = tuple(o for o in self._orders.values() if o.state in LIVE_STATES or o.reprice_tag is not None)
-        inventory = {m: Usd(q) for m, q in self._inv.items() if q != 0.0}
+        inventory = {m: net_usd(q, self._entry.get(m)) for m, q in self._inv.items() if q != 0}
         return LedgerView(orders=orders, inventory=inventory, repricing=self._repricing())
 
     def _repricing(self) -> dict[MarketId, tuple[RepriceState, IntentId]]:
@@ -206,6 +221,10 @@ class OrderLedger:
         """Deduped by fill id (R19)."""
         return tuple(self._fills.values())
 
+    def position(self, market: MarketId) -> Shares:
+        """Net YES-equivalent micro-shares from the counted fills: BUY_YES adds, BUY_NO subtracts (R129)."""
+        return Shares(self._inv.get(market, 0))
+
     def entry_price(self, market: MarketId) -> Prob | None:
         """R21: YES-equivalent entry price of the market position; None when flat."""
         e = self._entry.get(market)
@@ -226,7 +245,7 @@ class OrderLedger:
         market: MarketId,
         side: Side,
         price: Micros,
-        size: Usd,
+        size: Shares,
         fair: Prob,
         now: datetime,
         reprice_id: IntentId | None = None,
@@ -242,12 +261,12 @@ class OrderLedger:
             "rid": reprice_id,
         }))
         self._orders[intent] = OwnOrder(
-            intent=intent, tx=None, market=market, side=side, price=price, size=size, filled=Usd(0.0),
+            intent=intent, tx=None, market=market, side=side, price=price, size=size, filled=Shares(0),
             state=OrderState.PENDING_CREATE, missed_reads=0, created_at=now, ack_at=None, cancel_sent_at=None,
             gone_at=None, fair_at_quote=fair, reprice_tag=None, cancel_sends=0,
         )
         key = position_key(market, side)  # position and counted fills from the same moment: the last read
-        self._base[intent] = (self._pos.get(key, 0.0), self._counted_at_read.get(key, 0.0))
+        self._base[intent] = (self._pos.get(key, 0), self._counted_at_read.get(key, 0))
         if reprice_id is not None:
             self._drop_tags(market, reprice_id)
 
@@ -292,7 +311,7 @@ class OrderLedger:
         if r.status != "REJECTED" or o.state != OrderState.PENDING_CANCEL:
             return None
         had_tag = o.reprice_tag is not None
-        self._set(o, state=OrderState.PARTIAL if o.filled > EPS else OrderState.OPEN, reprice_tag=None,
+        self._set(o, state=OrderState.PARTIAL if o.filled > 0 else OrderState.OPEN, reprice_tag=None,
                   cancel_sent_at=None, cancel_sends=0, missed_reads=0)
         if had_tag and not any(x.market == o.market and x.reprice_tag is not None for x in self._orders.values()):
             return o.market
@@ -363,7 +382,7 @@ class OrderLedger:
                 hit = (o.market, listed[o.intent])
             if hit is not None and (hit[0] in fresh or o.market in fresh):
                 m, x = hit
-                if m != o.market or x.side != o.side or x.price != o.price or abs(x.size - o.size) > EPS:
+                if m != o.market or x.side != o.side or x.price != o.price or x.size != o.size:
                     self._report(problems, "reconcile_mismatch", o.intent,
                                  f"identity conflict {o.intent}: ours {o.market} {o.side} {o.price} {o.size}, "
                                  f"venue {m} {x.side} {x.price} {x.size}")
@@ -400,18 +419,18 @@ class OrderLedger:
             self._reported.add((cause, intent))
             problems.append((cause, detail))
 
-    def _snapshot(self, key: PrismKey) -> tuple[float, float]:
-        return self._pos.get(key, 0.0), self._counted.get(key, 0.0)
+    def _snapshot(self, key: PrismKey) -> tuple[int, int]:
+        return self._pos.get(key, 0), self._counted.get(key, 0)
 
     def _seen(self, o: OwnOrder, x: BookOrder, now: datetime, problems: list[Problem]) -> None:
-        if x.filled > o.filled + EPS:  # filled size never decreases (R15): a lower value is stale
+        if x.filled > o.filled:  # filled size never decreases (R15): a lower value is stale
             self._book_fill(o, x.filled, now)
             o = self._orders[o.intent]
             if o.state in FINISHED:
                 return
         state = o.state
         if state in (OrderState.PENDING_CREATE, OrderState.UNKNOWN_SUBMIT, OrderState.OPEN):
-            state = OrderState.PARTIAL if o.filled > EPS else OrderState.OPEN
+            state = OrderState.PARTIAL if o.filled > 0 else OrderState.OPEN
         self._set(o, state=state, missed_reads=0)  # PENDING_CANCEL stays while the book shows it (R15)
         if (
             state == OrderState.PENDING_CANCEL
@@ -460,7 +479,7 @@ class OrderLedger:
                                                     "window; position growth cannot be split")))
             return
         o = orders[0]
-        base_pos, base_counted = self._base.get(o.intent, (0.0, 0.0))
+        base_pos, base_counted = self._base.get(o.intent, (0, 0))
         pos, counted = self._snapshot(key)
         growth = (pos - base_pos) - (counted - base_counted)
         rest = o.size - o.filled
@@ -470,14 +489,14 @@ class OrderLedger:
         if growth > SHARE_TOL:
             self._infer_fill(o, growth, now)
         self._set(self._orders[o.intent], state=OrderState.CANCELED, gone_at=now)
-        problems.append(("reconcile_mismatch", (f"{o.intent} gone with {rest:.6f} open, {key.outcome} position "
-                                                f"grew {max(growth, 0.0):.6f}")))
+        problems.append(("reconcile_mismatch", (f"{o.intent} gone with {rest} micro-shares open, {key.outcome} "
+                                                f"position grew {max(growth, 0)}")))
 
-    def _infer_fill(self, o: OwnOrder, size: float, now: datetime) -> None:
+    def _infer_fill(self, o: OwnOrder, size: int, now: datetime) -> None:
         """The inferred fill uses the order's limit price; its id comes from the cumulative filled size, so a
         second read or a restart never counts it twice (R128)."""
-        cum = o.filled + size
-        self.on_fill(FillEvent(fill_id(o.intent, cum), o.intent, o.market, o.side, Usd(size), o.price, Usd(0.0)),
+        cum = Shares(o.filled + size)
+        self.on_fill(FillEvent(fill_id(o.intent, cum), o.intent, o.market, o.side, Shares(size), o.price, Usd(0.0)),
                      now)
 
     # --- fills (R19, R21) ---------------------------------------------------------------------
@@ -491,28 +510,28 @@ class OrderLedger:
         self._fold(f)
         o = self._orders.get(f.intent)
         if o is not None and o.state not in FINISHED:
-            filled = o.filled + f.shares_usd
-            if filled >= o.size - EPS:
-                self._set(o, filled=Usd(o.size), state=OrderState.FILLED, gone_at=now)
+            filled = o.filled + f.shares
+            if filled >= o.size:
+                self._set(o, filled=Shares(o.size), state=OrderState.FILLED, gone_at=now)
             else:
                 state = OrderState.PARTIAL if o.state in (OrderState.OPEN,) else o.state
-                self._set(o, filled=Usd(filled), state=state)
+                self._set(o, filled=Shares(filled), state=state)
         return True
 
-    def _book_fill(self, o: OwnOrder, cumulative: float, now: datetime) -> None:
+    def _book_fill(self, o: OwnOrder, cumulative: Shares, now: datetime) -> None:
         """A book read shows more filled size than we hold: the difference is one fill, id from the cumulative
         filled size. A fill another source already counted has raised o.filled, so it is not counted twice."""
-        f = FillEvent(fill_id(o.intent, cumulative), o.intent, o.market, o.side, Usd(cumulative - o.filled),
+        f = FillEvent(fill_id(o.intent, cumulative), o.intent, o.market, o.side, Shares(cumulative - o.filled),
                       o.price, Usd(0.0))
         if not self.on_fill(f, now):
-            self._set(self._orders[o.intent], filled=Usd(max(o.filled, cumulative)))
+            self._set(self._orders[o.intent], filled=Shares(max(o.filled, cumulative)))
 
     def _fold(self, f: FillEvent) -> None:
         self._fills[f.fill_id] = f
         key = position_key(f.market, f.side)
-        self._counted[key] = self._counted.get(key, 0.0) + f.shares_usd
-        q, e = next_entry(self._inv.get(f.market, 0.0), self._entry.get(f.market),
-                          signed_size(f.side, f.shares_usd), yes_price(f.side, f.price))
+        self._counted[key] = self._counted.get(key, 0) + f.shares
+        q, e = next_entry(self._inv.get(f.market, 0), self._entry.get(f.market),
+                          signed_size(f.side, f.shares), yes_price(f.side, f.price))
         self._inv[f.market] = q
         self._entry[f.market] = e
 

@@ -7,7 +7,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 import pytest
-from ledger_helpers import M2, T0, M, at, bo, new_ledger, no, place, reconcile, state_of, yes
+from ledger_helpers import M2, T0, M, at, bo, new_ledger, no, place, reconcile, sh, state_of, yes
 
 from mercatrix import ledger as ledger_mod
 from mercatrix.domain import (
@@ -37,8 +37,8 @@ def _cancel_ok(led: ledger_mod.OrderLedger, intent: str, now: object, tag: str |
 
 
 def test_exposure_counts_pending(tmp_path: Path) -> None:
-    """All PENDING_* and UNKNOWN_SUBMIT count as exposure; finished orders do not. Sizes are powers of two, so
-    the total shows exactly which orders were counted."""
+    """All PENDING_* and UNKNOWN_SUBMIT count as exposure; finished orders do not. Share counts are powers of
+    two at 45c, so the total (shares x 0.45) shows exactly which orders were counted."""
     led, _ = new_ledger(tmp_path)
     place(led, "i-create", size=1.0, ack=None)  # PENDING_CREATE
     place(led, "i-unknown", size=2.0, ack="UNKNOWN")  # UNKNOWN_SUBMIT
@@ -52,9 +52,9 @@ def test_exposure_counts_pending(tmp_path: Path) -> None:
         OrderState.FAILED,
     ]
     v = led.view()
-    assert v.exposure(M) == 15.0
-    assert v.exposure(M2) == 64.0
-    assert v.exposure() == 79.0
+    assert v.exposure(M) == pytest.approx(15 * 0.45)
+    assert v.exposure(M2) == pytest.approx(64 * 0.45)
+    assert v.exposure() == pytest.approx(79 * 0.45)
     assert v.cancel_pending(M) is True
     assert v.cancel_pending(M2) is False
 
@@ -65,7 +65,7 @@ def test_exposure_partial_counts_inventory_and_rest(tmp_path: Path) -> None:
     reconcile(led, at(10), {M: (bo("i-p", size=8.0, filled=3.0),)})
     v = led.view()
     assert state_of(led, "i-p") == OrderState.PARTIAL
-    assert (v.inventory[M], v.exposure(M)) == (3.0, 8.0)  # 3 held + 5 resting
+    assert (v.inventory[M], v.exposure(M)) == (pytest.approx(3 * 0.45), pytest.approx(8 * 0.45))  # 3 held + 5 resting
 
 
 # --- R15 --------------------------------------------------------------------------------------
@@ -77,8 +77,8 @@ def test_ledger_fill_regression_rejected(tmp_path: Path) -> None:
     reconcile(led, at(10), {M: (bo("i-1", filled=0.4),)})
     reconcile(led, at(20), {M: (bo("i-1", filled=0.2),)})  # stale lower filled size: rejected
     o = led.order(IntentId("i-1"))
-    assert (o.filled, o.state) == (0.4, OrderState.PARTIAL)
-    assert led.view().inventory[M] == 0.4
+    assert (o.filled, o.state) == (400_000, OrderState.PARTIAL)
+    assert led.view().inventory[M] == pytest.approx(0.4 * 0.45)
     assert len(_ev(store, "fill")) == 1
 
 
@@ -106,7 +106,7 @@ def test_cancel_rejected_returns_open(tmp_path: Path) -> None:
         led.on_cancel_result(IntentId(i), SubmitResult(IntentId(i), None, "REJECTED"), at(7))
     a, b = led.order(IntentId("i-open")), led.order(IntentId("i-part"))
     assert (a.state, a.cancel_sent_at, a.cancel_sends) == (OrderState.OPEN, None, 0)
-    assert (b.state, b.filled) == (OrderState.PARTIAL, 0.5)
+    assert (b.state, b.filled) == (OrderState.PARTIAL, 500_000)
     assert [d["status"] for d in _ev(store, "order_cancel_result")] == ["REJECTED", "REJECTED"]
     # only an explicit API rejection reopens: an accepted or unknown cancel result keeps PENDING_CANCEL
     place(led, "i-x", market=M2)
@@ -219,30 +219,30 @@ def test_ledger_merge_idempotent(tmp_path: Path) -> None:
 
 
 def test_partial_fill_counts(tmp_path: Path) -> None:
-    """USD 1 quote fills 0.4 -> limits use 0.4 held plus 0.6 resting."""
+    """USD 1 quote fills 0.4 -> limits use 0.4 held plus 0.6 resting. USD 1 at 50c = 2 shares; 0.8 filled."""
     led, store = new_ledger(tmp_path)
-    place(led, "i-1", size=1.0, price=450_000)
-    reconcile(led, at(10), {M: (bo("i-1", size=1.0, filled=0.4),)})
+    place(led, "i-1", size=2.0, price=500_000)
+    reconcile(led, at(10), {M: (bo("i-1", size=2.0, price=500_000, filled=0.8),)})
     v = led.view()
     assert v.inventory[M] == 0.4
     assert v.exposure(M) == 1.0
     o = led.order(IntentId("i-1"))
-    assert (o.state, o.filled) == (OrderState.PARTIAL, 0.4)
+    assert (o.state, o.filled) == (OrderState.PARTIAL, 800_000)
     f = _ev(store, "fill")[0]
-    assert (f["fill_id"], f["shares_usd"], f["price"], f["side"]) == (fill_id(IntentId("i-1"), 0.4), 0.4, 450_000,
-                                                                       "BUY_YES")
+    assert (f["fill_id"], f["shares"], f["price"], f["side"]) == (fill_id(IntentId("i-1"), sh(0.8)), 800_000,
+                                                                   500_000, "BUY_YES")
 
 
 def test_fill_dedupe_across_sources(tmp_path: Path) -> None:
     led, store = new_ledger(tmp_path)
     i = place(led, "i-1", side="BUY_NO", price=300_000, size=1.0)
-    f = FillEvent(fill_id(i, 0.4), i, M, "BUY_NO", Usd(0.4), Micros(300_000), Usd(0.0))
+    f = FillEvent(fill_id(i, sh(0.4)), i, M, "BUY_NO", sh(0.4), Micros(300_000), Usd(0.0))
     assert led.on_fill(f, at(5)) is True
     assert led.on_fill(f, at(6)) is False  # same id again (portfolio after executor)
     reconcile(led, at(10), {M: (bo("i-1", side="BUY_NO", price=300_000, filled=0.4),)})  # book diff, same fill
     assert len(led.fills()) == 1
     assert len(_ev(store, "fill")) == 1
-    assert led.view().inventory[M] == -0.4  # BUY_NO = short YES
+    assert led.view().inventory[M] == pytest.approx(-0.4 * 0.30)  # BUY_NO = short YES; cost 0.4 x NO 30c
 
 
 def test_watermark_not_advanced_on_failure(tmp_path: Path) -> None:
@@ -291,7 +291,7 @@ def test_fills_survive_restart(tmp_path: Path) -> None:
     reconcile(led, at(10), {M: (bo("i-1", size=2.0, price=400_000, filled=1.5),)})
     again = ledger_mod.OrderLedger(Policy(mode="PAPER"), store)
     assert [f.fill_id for f in again.fills()] == [f.fill_id for f in led.fills()]
-    assert again.view().inventory == {M: 1.5}
+    assert again.view().inventory == {M: pytest.approx(1.5 * 0.40)}
     assert again.entry_price(M) == pytest.approx(0.4)
     assert again.view().orders == ()  # orders do not survive restart (cancel-all at start)
 
@@ -315,7 +315,7 @@ def test_cancel_all_is_each_id(tmp_path: Path) -> None:
 
 def _fill(led: ledger_mod.OrderLedger, n: int, side: str, size: float, price: int) -> None:
     i = IntentId(f"f-{n}")
-    led.on_fill(FillEvent(fill_id(i, size), i, M, side, Usd(size), Micros(price), Usd(0.0)), at(n))  # type: ignore[arg-type]
+    led.on_fill(FillEvent(fill_id(i, sh(size)), i, M, side, sh(size), Micros(price), Usd(0.0)), at(n))  # type: ignore[arg-type]
 
 
 def test_entry_price_rules(tmp_path: Path) -> None:
@@ -327,9 +327,9 @@ def test_entry_price_rules(tmp_path: Path) -> None:
     _fill(led, 2, "BUY_YES", 3.0, 600_000)  # add: (1 x 0.40 + 3 x 0.60) / 4
     assert led.entry_price(M) == pytest.approx(0.55)
     _fill(led, 3, "BUY_NO", 1.0, 300_000)  # reduce (sell YES at 0.70): entry kept
-    assert (led.view().inventory[M], led.entry_price(M)) == (pytest.approx(3.0), pytest.approx(0.55))
+    assert (led.view().inventory[M], led.entry_price(M)) == (pytest.approx(3 * 0.55), pytest.approx(0.55))
     _fill(led, 4, "BUY_NO", 5.0, 200_000)  # flip to short 2 at YES 0.80: entry = fill price
-    assert (led.view().inventory[M], led.entry_price(M)) == (pytest.approx(-2.0), pytest.approx(0.80))
+    assert (led.view().inventory[M], led.entry_price(M)) == (pytest.approx(-2 * 0.20), pytest.approx(0.80))
     _fill(led, 5, "BUY_YES", 2.0, 700_000)  # exactly flat: no entry
     assert (led.view().inventory.get(M, 0.0), led.entry_price(M)) == (0.0, None)
 
@@ -360,7 +360,7 @@ def test_cancel_ack_not_final(tmp_path: Path) -> None:
     place(led, "i-1")
     _cancel_ok(led, "i-1", at(1))
     assert state_of(led, "i-1") == OrderState.PENDING_CANCEL
-    assert led.view().exposure(M) == 1.0  # still exposure after the ack
+    assert led.view().exposure(M) == 0.45  # still exposure after the ack
     reconcile(led, at(10), {M: ()})
     assert state_of(led, "i-1") == OrderState.PENDING_CANCEL
     reconcile(led, at(20), {M: ()})
@@ -442,7 +442,7 @@ def test_reprice_fill_during_cancel(tmp_path: Path) -> None:
     reconcile(led, at(30), {M: ()})
     assert state_of(led, "i-bid") == OrderState.CANCELED
     assert led.view().repricing == {M: ("ready", IntentId("i-ask"))}
-    assert led.view().inventory[M] == -1.0
+    assert led.view().inventory[M] == -0.5
 
 
 def test_reprice_none_after_restart(tmp_path: Path) -> None:
@@ -506,7 +506,7 @@ def test_unknown_submit_no_retry(tmp_path: Path) -> None:
     led, _ = new_ledger(tmp_path)
     place(led, "i-1", size=2.0, ack="UNKNOWN")
     assert state_of(led, "i-1") == OrderState.UNKNOWN_SUBMIT
-    assert led.view().exposure(M) == 2.0
+    assert led.view().exposure(M) == 0.9
     with pytest.raises(PlaceRefused):
         place(led, "i-1", size=2.0)  # never retried blind with the same intent
     assert led.due_resends(at(600)) == []  # no resend path for a submit
@@ -561,7 +561,7 @@ def test_unknown_submit_halts_not_failed(tmp_path: Path) -> None:
     problems = reconcile(led, at(16), {M: ()})  # miss 2
     assert [c for c, _ in problems] == ["unknown_submit"] and "i-1" in problems[0][1]
     assert state_of(led, "i-1") == OrderState.UNKNOWN_SUBMIT
-    assert led.view().exposure(M) == 2.0
+    assert led.view().exposure(M) == 0.9
     assert reconcile(led, at(26), {M: ()}) == []  # reported once
     assert state_of(led, "i-1") == OrderState.UNKNOWN_SUBMIT
 
@@ -615,13 +615,13 @@ def test_gone_with_growth_fills_once(tmp_path: Path) -> None:
     place(led, "i-1", size=1.0, price=450_000)
     assert _gone(led, (bo("i-1"),), {yes(): 0.25}, {yes(): 1.25}) == []
     o = led.order(IntentId("i-1"))
-    assert (o.state, o.filled, o.gone_at) == (OrderState.FILLED, 1.0, at(25))
+    assert (o.state, o.filled, o.gone_at) == (OrderState.FILLED, 1_000_000, at(25))
     assert reconcile(led, at(35), {M: ()}, positions={yes(): 1.25}) == []
-    assert len(_ev(store, "fill")) == 1 and led.view().inventory[M] == 1.0
+    assert len(_ev(store, "fill")) == 1 and led.view().inventory[M] == 0.45
     again = ledger_mod.OrderLedger(Policy(mode="PAPER"), store)  # restart: the same id is already counted
     f = led.fills()[0]
     assert again.on_fill(f, at(40)) is False
-    assert len(again.fills()) == 1 and again.view().inventory[M] == 1.0
+    assert len(again.fills()) == 1 and again.view().inventory[M] == 0.45
 
 
 def test_inferred_fill_uses_limit_price(tmp_path: Path) -> None:
@@ -631,10 +631,10 @@ def test_inferred_fill_uses_limit_price(tmp_path: Path) -> None:
     assert _gone(led, (bo("i-1", side="BUY_NO", price=300_000, size=2.0, filled=0.5),), {no(): 0.5},
                  {no(): 2.0}) == []
     rows = _ev(store, "fill")
-    assert [(r["shares_usd"], r["price"]) for r in rows] == [(0.5, 300_000), (1.5, 300_000)]
-    assert rows[1]["fill_id"] == fill_id(IntentId("i-1"), 2.0)
+    assert [(r["shares"], r["price"]) for r in rows] == [(500_000, 300_000), (1_500_000, 300_000)]
+    assert rows[1]["fill_id"] == fill_id(IntentId("i-1"), sh(2.0))
     assert led.entry_price(M) == pytest.approx(0.70)  # BUY_NO 30c = YES 70c
-    assert led.view().inventory[M] == -2.0
+    assert led.view().inventory[M] == pytest.approx(-2 * 0.30)
 
 
 def test_buy_no_grows_no_position(tmp_path: Path) -> None:
@@ -699,12 +699,12 @@ def test_fill_between_reads_not_growth_of_new_order(tmp_path: Path) -> None:
     led, _ = new_ledger(tmp_path)
     a = place(led, "i-a", size=1.0)
     reconcile(led, at(1), {M: (bo("i-a"),)}, positions={})
-    led.on_fill(FillEvent(fill_id(a, 1.0), a, M, "BUY_YES", Usd(1.0), Micros(450_000), Usd(0.0)), at(2))
+    led.on_fill(FillEvent(fill_id(a, sh(1.0)), a, M, "BUY_YES", sh(1.0), Micros(450_000), Usd(0.0)), at(2))
     place(led, "i-b", size=1.0, price=440_000, now=at(3))
     reconcile(led, at(11), {M: ()}, positions={yes(): 1.5})  # i-b miss 1
     problems = reconcile(led, at(21), {M: ()}, positions={yes(): 1.5})  # i-b gone: its own growth is 0.5
     assert [c for c, _ in problems] == ["reconcile_mismatch"]
-    assert led.order(IntentId("i-b")).filled == pytest.approx(0.5)
+    assert led.order(IntentId("i-b")).filled == 500_000
 
 
 def test_partial_growth_partial_fill_then_halt(tmp_path: Path) -> None:
@@ -713,8 +713,8 @@ def test_partial_growth_partial_fill_then_halt(tmp_path: Path) -> None:
     problems = _gone(led, (bo("i-1", price=420_000),), {yes(): 0.0}, {yes(): 0.3})
     assert [c for c, _ in problems] == ["reconcile_mismatch"]
     o = led.order(IntentId("i-1"))
-    assert (o.state, o.filled) == (OrderState.CANCELED, pytest.approx(0.3))
-    assert [(r["shares_usd"], r["price"]) for r in _ev(store, "fill")] == [(pytest.approx(0.3), 420_000)]
+    assert (o.state, o.filled) == (OrderState.CANCELED, 300_000)
+    assert [(r["shares"], r["price"]) for r in _ev(store, "fill")] == [(300_000, 420_000)]
 
 
 def test_counted_fills_are_not_growth(tmp_path: Path) -> None:
@@ -738,14 +738,14 @@ def test_reconcile_mismatch_halts(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     from test_tick import NOW, _build
     from walking_feeds import use_recorded_feeds
 
-    from mercatrix.domain import Book, BookOrder, DecisionKind, Portfolio, StateChange
+    from mercatrix.domain import Book, BookOrder, DecisionKind, Portfolio, Shares, StateChange
     from mercatrix.walking_path import WALKING_MARKET, WALKING_PRISM_MARKET
 
     use_recorded_feeds(monkeypatch)
     ag = _build(tmp_path)
     ag.startup()
     assert isinstance(ag.ledger, ledger_mod.OrderLedger)
-    ag.ledger.before_send(IntentId("own-1"), WALKING_MARKET, "BUY_YES", Micros(450_000), Usd(1.0), 0.5, NOW)  # type: ignore[arg-type]
+    ag.ledger.before_send(IntentId("own-1"), WALKING_MARKET, "BUY_YES", Micros(450_000), Shares(1_000_000), 0.5, NOW)  # type: ignore[arg-type]
     halts: list[tuple[str, str]] = []
     real_halt = ag.risk.halt
 
@@ -760,7 +760,7 @@ def test_reconcile_mismatch_halts(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
             return [WALKING_PRISM_MARKET]
 
         def get_book(self, market: object) -> Book:  # same id, other price: one id, two orders
-            o = BookOrder(IntentId("own-1"), "0.0.1", "BUY_YES", Micros(460_000), Usd(1.0), Usd(0.0), Usd(1.0), None)
+            o = BookOrder(IntentId("own-1"), "0.0.1", "BUY_YES", Micros(460_000), Shares(1_000_000), Shares(0), Shares(1_000_000), None)
             return Book(WALKING_MARKET, (o,), NOW)
 
         def get_portfolio(self, evm_address: str) -> Portfolio:

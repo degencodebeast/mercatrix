@@ -1,10 +1,11 @@
 """Ticket 2 money rules as Hypothesis properties (registered profiles, tests/conftest.py): fill math and dedupe
-(R19), entry price (R21), filled never decreases (R15), cancel resends (R106)."""
+(R19), entry price (R21), filled never decreases (R15), cancel resends (R106), fill inference (R128). Sizes are
+integer micro-shares (R129)."""
 
 from __future__ import annotations
 
-import itertools
 from datetime import timedelta
+from itertools import pairwise
 
 from hypothesis import given
 from hypothesis import strategies as st
@@ -20,34 +21,34 @@ from mercatrix.domain import (
     Portfolio,
     PrismKey,
     Prob,
+    Shares,
     Side,
     SubmitResult,
     Usd,
+    usd_micros,
 )
-from mercatrix.ledger import EPS, SHARE_TOL, OrderLedger, fill_id, next_entry, signed_size, yes_price
+from mercatrix.ledger import SHARE_TOL, OrderLedger, fill_id, net_usd, next_entry, signed_size, yes_price
 from mercatrix.policy import Policy
 from mercatrix.store import SqliteStore
 
 SIDES: tuple[Side, ...] = ("BUY_YES", "BUY_NO")
 cents = st.integers(min_value=1, max_value=99).map(lambda c: Micros(c * 10_000))
-usd = st.integers(min_value=1, max_value=500).map(lambda c: c / 100)  # USD 0.01 .. 5.00
+shares = st.integers(min_value=1, max_value=5_000_000).map(Shares)  # up to 5 shares
 
 
 def _ledger() -> OrderLedger:
     return OrderLedger(Policy(mode="PAPER"), SqliteStore(":memory:"))
 
 
-fills = st.lists(
-    st.tuples(st.integers(min_value=0, max_value=7), st.sampled_from(SIDES), usd, cents),
-    min_size=1, max_size=20,
-)
+fills = st.lists(st.tuples(st.integers(min_value=0, max_value=7), st.sampled_from(SIDES), shares, cents),
+                 min_size=1, max_size=20)
 
 
 @given(fills, st.data())
-def test_fill_fold_dedupes_and_sums(raw: list[tuple[int, Side, float, Micros]], data: st.DataObject) -> None:
+def test_fill_fold_dedupes_and_sums(raw: list[tuple[int, Side, Shares, Micros]], data: st.DataObject) -> None:
     """Any delivery order, with any fill delivered again by a second source: each fill id counts once, and the
-    position is the signed sum of the distinct fills. A restart folds the same numbers from the Store."""
-    events = [FillEvent(f"id-{k}", IntentId(f"x-{n}"), M, side, Usd(size), price, Usd(0.0))
+    net position is the signed sum of the distinct fills, exactly. A restart folds the same numbers."""
+    events = [FillEvent(f"id-{k}", IntentId(f"x-{n}"), M, side, size, price, Usd(0.0))
               for k, (n, side, size, price) in enumerate(raw)]
     distinct = {f.fill_id: f for f in events}
     delivered = data.draw(st.permutations(events + data.draw(st.lists(st.sampled_from(events), max_size=10))))
@@ -55,22 +56,23 @@ def test_fill_fold_dedupes_and_sums(raw: list[tuple[int, Side, float, Micros]], 
     led = OrderLedger(Policy(mode="PAPER"), store)
     counted = [led.on_fill(f, T0) for f in delivered]
     assert sum(counted) == len(distinct)
-    want = sum(signed_size(f.side, f.shares_usd) for f in distinct.values())
-    got = led.view().inventory.get(M, 0.0)
-    assert abs(got - want) < 1e-6
+    assert led.position(M) == sum(signed_size(f.side, f.shares) for f in distinct.values())
     assert len(list(store.events("fill"))) == len(distinct)
     again = OrderLedger(Policy(mode="PAPER"), store)
-    assert abs(again.view().inventory.get(M, 0.0) - got) < 1e-9
-    assert again.entry_price(M) == led.entry_price(M)
+    assert again.position(M) == led.position(M)
+    assert again.view().inventory == led.view().inventory
+    assert usd_micros(led.view().inventory.get(M, Usd(0.0))) == usd_micros(net_usd(led.position(M),
+                                                                                    led.entry_price(M)))
 
 
-@given(st.floats(-5, 5), st.floats(0.01, 0.99), st.floats(-5, 5).filter(lambda d: abs(d) > 1e-6), st.floats(0.01, 0.99))
-def test_entry_price_properties(q: float, e: float, dq: float, x: float) -> None:
-    q_new, e_new = next_entry(q, e if abs(q) > EPS else None, dq, x)
-    assert abs(q_new - (q + dq)) < 1e-9 or abs(q + dq) <= EPS
-    if abs(q + dq) <= EPS:
-        assert (q_new, e_new) == (0.0, None)
-    elif abs(q) <= EPS:
+@given(st.integers(-5_000_000, 5_000_000), st.floats(0.01, 0.99), st.integers(-5_000_000, 5_000_000).filter(bool),
+       st.floats(0.01, 0.99))
+def test_entry_price_properties(q: int, e: float, dq: int, x: float) -> None:
+    q_new, e_new = next_entry(q, e if q else None, dq, x)
+    assert q_new == q + dq
+    if q + dq == 0:
+        assert e_new is None
+    elif q == 0:
         assert e_new == x
     elif q * dq > 0:  # add: the average lies between the old entry and the fill price
         assert e_new is not None and min(e, x) - 1e-12 <= e_new <= max(e, x) + 1e-12
@@ -80,28 +82,29 @@ def test_entry_price_properties(q: float, e: float, dq: float, x: float) -> None
         assert e_new == x
 
 
-@given(st.lists(st.integers(min_value=0, max_value=100), min_size=1, max_size=15), st.sampled_from(SIDES), cents)
-def test_book_filled_never_decreases(seen_pct: list[int], side: Side, price: Micros) -> None:
+@given(st.lists(st.integers(min_value=0, max_value=1_000_000), min_size=1, max_size=15), st.sampled_from(SIDES),
+       cents)
+def test_book_filled_never_decreases(seen: list[int], side: Side, price: Micros) -> None:
     """Book reads report any cumulative filled values, also lower ones (stale reads). The order's filled size
     is the running max, each strict rise is one fill, and the position equals the filled size."""
     led = _ledger()
     i = IntentId("i-1")
-    led.before_send(i, M, side, price, Usd(1.0), Prob(0.5), T0)
+    size = Shares(1_000_000)
+    led.before_send(i, M, side, price, size, Prob(0.5), T0)
     led.on_submit(i, SubmitResult(i, None, "ACCEPTED"), T0)
-    high, rises = 0.0, 0
-    for n, pct in enumerate(seen_pct, start=1):
+    high, rises = 0, 0
+    for n, v in enumerate(seen, start=1):
         if led.order(i).state == OrderState.FILLED:
             break
-        v = pct / 100
-        rises += v > high + EPS
+        rises += v > high
         high = max(high, v)
-        bo = BookOrder(i, "0.0.1", side, price, Usd(1.0), Usd(v), Usd(1.0 - v), None)
+        bo = BookOrder(i, "0.0.1", side, price, size, Shares(v), Shares(size - v), None)
         led.reconcile({M: Book(M, (bo,), at(n))}, Portfolio((), {}, True), at(n))
         o = led.order(i)
-        assert abs(o.filled - high) < 1e-9
+        assert o.filled == high
         assert len(led.fills()) == rises
-        assert abs(led.view().inventory.get(M, 0.0) - signed_size(side, high)) < 1e-9
-        assert (o.state == OrderState.FILLED) == (high >= 1.0 - EPS)
+        assert led.position(M) == signed_size(side, high)
+        assert (o.state == OrderState.FILLED) == (high == size)
     assert yes_price(side, price) == (price if side == "BUY_YES" else 1_000_000 - price) / 1_000_000
 
 
@@ -112,7 +115,7 @@ def test_resends_spaced_and_capped(gaps: list[int]) -> None:
     p = Policy(mode="PAPER")
     led = OrderLedger(p, SqliteStore(":memory:"))
     i = IntentId("i-1")
-    led.before_send(i, M, "BUY_YES", Micros(400_000), Usd(1.0), Prob(0.5), T0)
+    led.before_send(i, M, "BUY_YES", Micros(400_000), Shares(2_500_000), Prob(0.5), T0)
     led.before_cancel(i, T0)
     sent = [T0]
     now = T0
@@ -124,41 +127,40 @@ def test_resends_spaced_and_capped(gaps: list[int]) -> None:
         due_at = sent[-1] + timedelta(seconds=p.cancel_resend_after_s)
         assert len(sent) - 1 == p.cancel_resend_max or now < due_at
     assert len(sent) - 1 <= p.cancel_resend_max
-    assert all((b - a).total_seconds() >= p.cancel_resend_after_s for a, b in itertools.pairwise(sent))
+    assert all((b - a).total_seconds() >= p.cancel_resend_after_s for a, b in pairwise(sent))
     assert led.order(i).cancel_sends == len(sent) - 1
     assert led.order(i).cancel_sent_at == sent[-1]
 
 
 def test_fill_id_stable() -> None:
-    a = fill_id(IntentId("i-1"), 0.4)
-    assert a == fill_id(IntentId("i-1"), 0.1 + 0.3)  # float noise below one micro-USD: same id
-    assert a != fill_id(IntentId("i-1"), 0.5) and a != fill_id(IntentId("i-2"), 0.4)
+    a = fill_id(IntentId("i-1"), Shares(400_000))
+    assert a == fill_id(IntentId("i-1"), Shares(400_000))
+    assert a != fill_id(IntentId("i-1"), Shares(400_001)) and a != fill_id(IntentId("i-2"), Shares(400_000))
 
 
-@given(st.sampled_from(SIDES), cents, st.integers(1, 400), st.integers(0, 100), st.integers(0, 500),
-       st.integers(0, 300))
-def test_inference_fills_only_the_growth(side: Side, price: Micros, size_c: int, filled_pct: int, growth_c: int,
-                                         start_c: int) -> None:
-    """R128: one order gone with no cancel sent. Inferred fill = min(growth, rest) at the limit price; the
-    position after it never passes the venue's; a HALT exactly when the growth is short of the rest."""
-    size = size_c / 100
-    filled = round(size * filled_pct / 100, 6)
-    if filled >= size - EPS:
+@given(st.sampled_from(SIDES), cents, st.integers(1, 4_000_000), st.integers(0, 100), st.integers(0, 5_000_000),
+       st.integers(0, 3_000_000))
+def test_inference_fills_only_the_growth(side: Side, price: Micros, size: int, filled_pct: int, growth: int,
+                                         start: int) -> None:
+    """R128 on micro-shares: one order gone with no cancel sent. Inferred fill = the rest when the growth is within
+    one micro-share of it, else the growth (if any), at the limit price; a HALT exactly when the growth is short."""
+    filled = size * filled_pct // 100
+    if filled >= size:
         return
-    growth, start = growth_c / 100, start_c / 100
     key = PrismKey(M, "YES" if side == "BUY_YES" else "NO")
     led = _ledger()
     i = IntentId("i-1")
-    led.before_send(i, M, side, price, Usd(size), Prob(0.5), T0)
-    seen = BookOrder(i, "0.0.1", side, price, Usd(size), Usd(filled), Usd(size - filled), None)
+    led.before_send(i, M, side, price, Shares(size), Prob(0.5), T0)
+    seen = BookOrder(i, "0.0.1", side, price, Shares(size), Shares(filled), Shares(size - filled), None)
     venue = start + filled
-    led.reconcile({M: Book(M, (seen,), at(1))}, Portfolio((), {key: Usd(venue)}, True), at(1))
+    led.reconcile({M: Book(M, (seen,), at(1))}, Portfolio((), {key: Shares(venue)}, True), at(1))
     for s in (11, 21):
-        problems = led.reconcile({M: Book(M, (), at(s))}, Portfolio((), {key: Usd(venue + growth)}, True), at(s))
+        problems = led.reconcile({M: Book(M, (), at(s))}, Portfolio((), {key: Shares(venue + growth)}, True),
+                                 at(s))
     rest = size - filled
+    full = growth >= rest - SHARE_TOL
     o = led.order(i)
-    inferred = o.filled - filled
-    assert abs(inferred - (rest if growth >= rest - SHARE_TOL else min(growth, rest))) < 1e-6
+    assert o.filled - filled == (rest if full else (growth if growth > SHARE_TOL else 0))
     assert all(f.price == price for f in led.fills())
-    assert (o.state == OrderState.FILLED) == (growth >= rest - SHARE_TOL)
-    assert ([c for c, _ in problems] == ["reconcile_mismatch"]) == (growth < rest - SHARE_TOL)
+    assert (o.state == OrderState.FILLED) == full
+    assert ([c for c, _ in problems] == ["reconcile_mismatch"]) == (not full)

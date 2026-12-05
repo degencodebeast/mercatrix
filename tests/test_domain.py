@@ -55,7 +55,7 @@ def test_price_units() -> None:
     for cls in (PrismOrders, StubPrismOrders):
         hints = typing.get_type_hints(cls.place, globalns=vars(inspect.getmodule(cls)))
         assert hints["price"] is Micros
-        assert hints["size"].__name__ == "Usd"
+        assert hints["size"].__name__ == "Shares"  # R129: integer micro-shares at the venue
     assert Micros.__supertype__ is int
     assert Prob.__supertype__ is float
     # conversions

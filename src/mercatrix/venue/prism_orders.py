@@ -9,10 +9,10 @@ from mercatrix.domain import (
     IntentId,
     MarketId,
     Micros,
+    Shares,
     Side,
     SubmitResult,
     TakeOrder,
-    Usd,
 )
 
 STUB = True
@@ -21,7 +21,7 @@ STUB = True
 class PrismOrders(Protocol):
     def login(self) -> None: ...  # challenge sign; JWT in memory only
     def new_intent_id(self, now: datetime) -> IntentId: ...  # UUIDv7 made BEFORE send
-    def place(self, intent: IntentId, market: MarketId, side: Side, price: Micros, size: Usd) -> SubmitResult: ...
+    def place(self, intent: IntentId, market: MarketId, side: Side, price: Micros, size: Shares) -> SubmitResult: ...
     def cancel(self, intent: IntentId) -> SubmitResult: ...
     def take(self, order: TakeOrder) -> SubmitResult: ...
 
@@ -35,7 +35,7 @@ class StubPrismOrders:
     def new_intent_id(self, now: datetime) -> IntentId:
         return IntentId("00000000-0000-7000-8000-000000000000")
 
-    def place(self, intent: IntentId, market: MarketId, side: Side, price: Micros, size: Usd) -> SubmitResult:
+    def place(self, intent: IntentId, market: MarketId, side: Side, price: Micros, size: Shares) -> SubmitResult:
         return SubmitResult(intent=intent, tx=None, status="REJECTED")
 
     def cancel(self, intent: IntentId) -> SubmitResult:

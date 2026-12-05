@@ -26,11 +26,24 @@ from mercatrix.domain import (
     Portfolio,
     PrismKey,
     Prob,
+    Shares,
     Side,
     SubmitResult,
     Usd,
+    exposure_usd,
+    usd_micros,
+    yes_price_of,
 )
-from mercatrix.ledger import EPS, FINISHED, OrderLedger, PlaceRefused, fill_id, position_key, signed_size
+from mercatrix.ledger import (
+    FINISHED,
+    SHARE_TOL,
+    OrderLedger,
+    PlaceRefused,
+    fill_id,
+    net_usd,
+    position_key,
+    signed_size,
+)
 from mercatrix.policy import Policy
 from mercatrix.store import SqliteStore
 
@@ -47,9 +60,9 @@ class LedgerMachine(RuleBasedStateMachine):
         self.led = OrderLedger(self.policy, self.store)
         self.now: datetime = T0
         self.n = 0
-        self.filled_seen: dict[IntentId, float] = {}
+        self.filled_seen: dict[IntentId, int] = {}
         self.finished: set[IntentId] = set()
-        self.venue_pos: dict[PrismKey, float] = {}  # the venue's truth: positions in the portfolio read
+        self.venue_pos: dict[PrismKey, int] = {}  # the venue's truth: positions in the portfolio read
         self.reported: set[tuple[str, IntentId]] = set()
         self.after_tick = False
 
@@ -72,8 +85,8 @@ class LedgerMachine(RuleBasedStateMachine):
         self.now += timedelta(seconds=s)
         self.after_tick = False
 
-    def _grow(self, key: PrismKey, size: float) -> None:
-        self.venue_pos[key] = self.venue_pos.get(key, 0.0) + size
+    def _grow(self, key: PrismKey, size: int) -> None:
+        self.venue_pos[key] = self.venue_pos.get(key, 0) + size
 
     def _once(self, out: list[str], cause: str, intent: IntentId) -> None:
         if (cause, intent) not in self.reported:
@@ -82,9 +95,9 @@ class LedgerMachine(RuleBasedStateMachine):
 
     # --- rules --------------------------------------------------------------------------------
 
-    @rule(market=market_st, side=side_st, cents=st.integers(1, 99), size=st.sampled_from([1.0, 2.0]),
+    @rule(market=market_st, side=side_st, cents=st.integers(1, 99), size=st.sampled_from([1_000_000, 2_222_222]),
           ack=st.sampled_from(["ACCEPTED", "ACCEPTED", "UNKNOWN", "REJECTED", None]))
-    def place(self, market: MarketId, side: Side, cents: int, size: float, ack: str | None) -> None:
+    def place(self, market: MarketId, side: Side, cents: int, size: int, ack: str | None) -> None:
         self.after_tick = False
         i = IntentId(f"i-{self.n:04d}")
         self.n += 1
@@ -94,7 +107,7 @@ class LedgerMachine(RuleBasedStateMachine):
         if rep is not None and rep[0] == "ready":
             rid = rep[1]
         try:
-            self.led.before_send(i, market, side, Micros(cents * 10_000), Usd(size), Prob(0.5), self.now, rid)
+            self.led.before_send(i, market, side, Micros(cents * 10_000), Shares(size), Prob(0.5), self.now, rid)
         except PlaceRefused:
             assert blocked, "place refused with no PENDING_CANCEL order on the market"
             assert not self._known(i)
@@ -139,12 +152,12 @@ class LedgerMachine(RuleBasedStateMachine):
     @rule(data=st.data(), full=st.booleans())
     def fill(self, data: st.DataObject, full: bool) -> None:
         self.after_tick = False
-        live = [o for o in self._orders() if o.state in LIVE_STATES and o.filled < o.size - EPS]
+        live = [o for o in self._orders() if o.state in LIVE_STATES and o.size - o.filled >= 2]
         if not live:
             return
         o = data.draw(st.sampled_from(live))
-        cum = o.size if full else round(o.filled + (o.size - o.filled) / 2, 6)
-        f = FillEvent(fill_id(o.intent, cum), o.intent, o.market, o.side, Usd(cum - o.filled), o.price, Usd(0.0))
+        cum = Shares(o.size if full else o.filled + (o.size - o.filled) // 2)
+        f = FillEvent(fill_id(o.intent, cum), o.intent, o.market, o.side, Shares(cum - o.filled), o.price, Usd(0.0))
         assert self.led.on_fill(f, self.now) is True
         assert self.led.on_fill(f, self.now) is False  # the same fill from a second source
         self._grow(position_key(o.market, o.side), cum - o.filled)
@@ -167,11 +180,12 @@ class LedgerMachine(RuleBasedStateMachine):
             if data.draw(st.booleans()):  # hit
                 filled = o.filled
                 if data.draw(st.booleans()):
-                    filled = round(o.filled + (o.size - o.filled) * data.draw(st.sampled_from([0.25, 1.0])), 6)
+                    rest = o.size - o.filled
+                    filled = o.filled + (rest if data.draw(st.booleans()) else rest // 4)
                     self._grow(key, filled - o.filled)
-                shown.append(BookOrder(o.intent, OWNER, o.side, o.price, o.size, Usd(filled),
-                                       Usd(o.size - filled), None))
-                if (filled < o.size - EPS and o.state == OrderState.PENDING_CANCEL
+                shown.append(BookOrder(o.intent, OWNER, o.side, o.price, o.size, Shares(filled),
+                                       Shares(o.size - filled), None))
+                if (filled < o.size and o.state == OrderState.PENDING_CANCEL
                         and o.cancel_sends >= self.policy.cancel_resend_max and o.cancel_sent_at is not None
                         and (self.now - o.cancel_sent_at).total_seconds() >= self.policy.cancel_resend_after_s):
                     self._once(expect, "cancel_not_working", o.intent)
@@ -180,29 +194,30 @@ class LedgerMachine(RuleBasedStateMachine):
                 if late and o.missed_reads + 1 >= n_gone:
                     self._once(expect, "unknown_submit", o.intent)
             elif o.state in (OrderState.OPEN, OrderState.PARTIAL) and o.missed_reads + 1 >= n_gone:
-                venue = data.draw(st.sampled_from(["full", "half", "none"]))
                 rest = o.size - o.filled
-                self._grow(key, {"full": rest, "half": rest / 2, "none": 0.0}[venue])
-                gone.setdefault(key, []).append((o, venue))
+                growth = {"full": rest, "half": rest // 2, "none": 0}[data.draw(st.sampled_from(["full", "half", "none"]))]
+                self._grow(key, growth)
+                gone.setdefault(key, []).append((o, growth))
         for orders in gone.values():
-            if len(orders) >= 2 or orders[0][1] != "full":
+            o, growth = orders[0]
+            if len(orders) >= 2 or growth < o.size - o.filled - SHARE_TOL:
                 expect.append("reconcile_mismatch")
-        positions = {k: Usd(v) for k, v in self.venue_pos.items()}
+        positions = {k: Shares(v) for k, v in self.venue_pos.items()}
         problems = self.led.reconcile({market: Book(market, tuple(shown), self.now)},
                                       Portfolio((), positions, True), self.now)
         assert sorted(c for c, _ in problems) == sorted(expect)
         for x in shown:
-            if x.filled >= x.size - EPS:
+            if x.filled >= x.size:
                 assert self.led.order(x.intent).state == OrderState.FILLED
         for orders in gone.values():
-            for o, venue in orders:
+            for o, growth in orders:
                 after = self.led.order(o.intent)
-                if len(orders) == 1 and venue == "full":
+                if len(orders) == 1 and growth >= o.size - o.filled - SHARE_TOL:
                     assert (after.state, after.filled) == (OrderState.FILLED, o.size)  # inferred at limit price
                     assert [f.price for f in self.led.fills() if f.intent == o.intent][-1] == o.price
-                elif len(orders) == 1 and venue == "half":
+                elif len(orders) == 1:
                     assert after.state == OrderState.CANCELED
-                    assert abs(after.filled - (o.filled + (o.size - o.filled) / 2)) < 1e-6
+                    assert after.filled == o.filled + (growth if growth > SHARE_TOL else 0)
                 else:
                     assert (after.state, after.filled) == (OrderState.CANCELED, o.filled)
 
@@ -260,18 +275,19 @@ class LedgerMachine(RuleBasedStateMachine):
         fills = list(self.led.fills())
         assert len({f.fill_id for f in fills}) == len(fills) == len(list(self.store.events("fill")))
         for m in MARKETS:
-            want = sum(signed_size(f.side, f.shares_usd) for f in fills if f.market == m)
-            assert abs(v.inventory.get(m, 0.0) - want) < 1e-6
-            rest = sum(o.size - o.filled for o in v.orders if o.market == m and o.state in LIVE_STATES)
-            assert abs(v.exposure(m) - (abs(v.inventory.get(m, 0.0)) + rest)) < 1e-9
+            assert self.led.position(m) == sum(signed_size(f.side, f.shares) for f in fills if f.market == m)
+            inv = v.inventory.get(m, Usd(0.0))
+            assert usd_micros(inv) == usd_micros(net_usd(self.led.position(m), self.led.entry_price(m)))
+            rest = sum(usd_micros(exposure_usd(Shares(o.size - o.filled), o.side, yes_price_of(o.side, o.price)))
+                       for o in v.orders if o.market == m and o.state in LIVE_STATES)
+            assert usd_micros(v.exposure(m)) == abs(usd_micros(inv)) + rest
         for o in self._orders():
-            got = sum(f.shares_usd for f in fills if f.intent == o.intent)
-            assert abs(o.filled - got) < 1e-6 and o.filled <= o.size + EPS
+            assert o.filled == sum(f.shares for f in fills if f.intent == o.intent) and o.filled <= o.size
 
     @invariant()
     def no_regressions(self) -> None:
         for o in self._orders():
-            assert o.filled >= self.filled_seen.get(o.intent, 0.0) - EPS  # filled never decreases
+            assert o.filled >= self.filled_seen.get(o.intent, 0)  # filled never decreases
             self.filled_seen[o.intent] = o.filled
             if o.intent in self.finished:
                 assert o.state in FINISHED  # a finished order never comes back
