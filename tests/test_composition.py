@@ -188,7 +188,10 @@ def _order_paths(source: str) -> set[str]:
 
 
 ORDER_IMPORTERS = {"executor.py", "ops.py", "kit.py", "venue/__init__.py", "venue/prism_orders.py"}
-COMPOSITION_ROOT = "agent.py"  # R90: build() is the one composition root; it calls make_venue and nothing else
+# R90 names agent.build() as the ONE composition root: it is the single file outside executor, ops, kit and the
+# venue package allowed to reach make_venue (to hand the order client to make_executor), and it may do nothing
+# else with the order path (no prism_orders import, no dynamic or star import). Controller ruling, gate 03.
+COMPOSITION_ROOT = "agent.py"
 
 
 def test_only_executor_imports_orders() -> None:

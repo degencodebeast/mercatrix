@@ -216,6 +216,50 @@ def test_second_leg_error_cancel_fails_halts(tmp_path: Path, cancel_status: int,
     assert r.ex.take_halts() == []  # drained once
 
 
+@pytest.mark.parametrize("cancel_fails", [False, True])
+def test_second_leg_error_cancels_first_leg_through_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                         cancel_fails: bool, no_network: None) -> None:
+    """Controller M1 ruling at tick level: the second leg raises -> the first leg is cancelled, the Hold
+    `leg_error` record is written, no exception leaves Agent.tick; HALT reconcile_mismatch only when that cancel
+    fails (one try, no retry)."""
+    from test_live_startup import _agent_on
+    from test_tick import ApproveAll, Proceed, QuoteStrategy, _records
+
+    from mercatrix import review as review_mod
+    from mercatrix.venue.prism_read import StubPrismRead
+
+    fake = FakePrism(upstream=StubPrismRead())
+    ag, orders = _agent_on(fake, tmp_path, monkeypatch, live=False)
+    ag.startup()
+    ag.strategy = QuoteStrategy()
+    ag.risk = ApproveAll(ag.policy, ag.store)
+    ag.reviewer = Proceed(ag.policy, ag.reviewer.llm, ag.store)
+    monkeypatch.setattr(review_mod, "recheck", lambda d, *a, **k: d)
+    halts: list[str] = []
+    real_halt = ag.risk.halt
+    monkeypatch.setattr(ag.risk, "halt", lambda c, dt: halts.append(c) or real_halt(c, dt))
+    calls = {"n": 0}
+    real = orders.new_intent_id
+
+    def second_fails(now: object) -> IntentId:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("id source failed")
+        return real(now)  # type: ignore[arg-type]
+
+    orders.new_intent_id = second_fails  # type: ignore[method-assign]
+    if cancel_fails:
+        fake.fail_next[w.CANCEL_INTENT] = [503]
+    ag.tick(NOW)  # no exception leaves the tick
+    first = fake.places[0].tx_id
+    assert len(fake.places) == 1 and fake.requests.count(w.CANCEL_INTENT) == 1  # one cancel try, no retry
+    assert fake.state(first) == ("OPEN" if cancel_fails else "CANCELED")
+    recs = _records(tmp_path)
+    assert ("hold", "leg_error") in [(x["k"], x.get("code")) for x in recs]
+    assert halts == (["reconcile_mismatch"] if cancel_fails else [])
+    assert [x.get("cz") for x in recs if x["k"] == "state"] == (["reconcile_mismatch"] if cancel_fails else [])
+
+
 def test_second_leg_error_halts_through_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                             no_network: None) -> None:
     """Agent.tick does not crash; it records the Hold and one `state` record HALTED reconcile_mismatch."""
