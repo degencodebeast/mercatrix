@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { decodeMessage } from "../js/mirror_reader.mjs";
 import {
   splitRun, policyBadge, shortId, clausePreview, headline, plainReason, whySentence, pipelineFor,
   pulse, isStarting, boardRows, STARTING_WARN_MS, hashscanBase, timelinePoints,
@@ -98,9 +99,9 @@ test("isStarting + pulse (F-06-3): starting shows the time; after 5 minutes a wa
   assert.match(late.text, /agent not ticking/);
 });
 
-test("pulse: a status older than 5 minutes is 'not ticking'; a fresh one is ok; none is no data", () => {
+test("pulse: a status older than 30 s is 'not ticking'; a fresh one is ok; none is no data", () => {
   const now = Date.parse("2026-12-05T14:10:00Z");
-  assert.equal(pulse({ at: "2026-12-05T14:09:30Z" }, now, now).kind, "ok");
+  assert.equal(pulse({ at: "2026-12-05T14:09:50Z" }, now, now).kind, "ok");
   assert.equal(pulse({ at: "2026-12-05T14:00:00Z" }, now, now).kind, "warn");
   assert.equal(pulse(null, now, now).kind, "nodata");
 });
@@ -134,4 +135,30 @@ test("timelinePoints: one marker per Decision of the market and per state record
   const d = [dec(2, "r", { k: "quote", f: 30, u: 3, b: 27, a: 33 }), dec(5, "r", { k: "hold", code: "x" })];
   const s = [{ seq: 3, rec: { k: "state", cz: "stale_ref", to: "REDUCING", t: "t" } }];
   assert.deepEqual(timelinePoints(d, s, "mkt-1").map((p) => [p.seq, p.kind]), [[2, "quote"], [3, "state"], [5, "hold"]]);
+});
+
+test("policyBadge: no config or no status hash -> NO DATA text, never match or changed", () => {
+  const c = cfg("r");
+  assert.deepEqual(policyBadge(null, { policy_hash: "a".repeat(64) }), { state: "unknown", text: "policy hash: no data to compare" });
+  assert.equal(policyBadge(c, null).state, "unknown");
+  assert.equal(policyBadge({ rec: {} }, { policy_hash: "a" }).state, "unknown");
+  assert.equal(policyBadge(c, { policy_hash: "" }).state, "unknown");
+});
+
+test("isStarting: only the bare starting payload; a real status never counts", () => {
+  assert.equal(isStarting({ state: "starting" }), true);
+  assert.equal(isStarting({ state: "starting", trading_state: "ACTIVE" }), false);
+  assert.equal(isStarting({ state: "starting", markets: [] }), true, "markets alone do not make a real status");
+  assert.equal(isStarting(null), false);
+  assert.equal(isStarting({ trading_state: "ACTIVE" }), false);
+});
+
+test("boardRows: a starting payload never gives live book values, even if it carried markets", () => {
+  const rows = boardRows({ state: "starting", markets: [{ market: "m9", title: "X", best_bid: 500000, fair: 0.5, foreign: [] }] }, []);
+  assert.deepEqual(rows, []);
+});
+
+test("decodeMessage: invalid UTF-8 bytes are not decoded with replacement characters (fatal decoder)", () => {
+  const bad = Buffer.from([0x7b, 0x22, 0x6b, 0x22, 0x3a, 0x22, 0xff, 0xfe, 0x22, 0x7d]).toString("base64");
+  assert.equal(decodeMessage({ sequence_number: 1, consensus_timestamp: "1.0", message: bad }), null);
 });
