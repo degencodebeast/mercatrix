@@ -90,11 +90,11 @@ def test_loss_view_long_stale_grows(tmp_path: Path) -> None:
 
 
 def test_session_window_resets_at_rearm(tmp_path: Path) -> None:
-    """The session is the fills after the last rearm event; the day keeps them (daily stop)."""
+    """The session window starts at the last rearm (its L); the day keeps the whole loss (daily stop)."""
     g = _gate(tmp_path)
     _fill(g, "f1")
-    g.store.append(StoreEvent("rearm", NOW + timedelta(seconds=5), {"epoch": 1}))
-    book = PriceBook()
+    g.store.append(StoreEvent("rearm", NOW + timedelta(seconds=5), {"epoch": 1, "pnl_micros": -100_000}))
+    book = PriceBook()  # L at the rearm was -0.10 (F 40c); the session counts from there
     book.update(_f(0.40, 10))
     lv = g.loss_view(book, NOW + timedelta(seconds=10))
     assert lv.session_usd == 0.0 and lv.daily_usd == pytest.approx(0.10)

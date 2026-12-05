@@ -26,6 +26,7 @@ EventKind = Literal[
     "position_offset",  # R128: written once, at the account's first-ever good portfolio read
     "pool_absorb",  # R128: growth a HALT could not attribute, kept out of every later claim
     "cash_check",  # R131: one periodic cash check: balance, expected range, result (ticket 4b)
+    "loss_day",  # R96 (gate 04b F1): L at the first tick of a UTC day; data {day, pnl_micros}
     "warning",  # a note for the Operator (R46 HCS fee warning, R131 blind spot); never a Trading state
 ]
 # stop_request, rearm_request and cash_adjust_request data carry a unique "request_id".

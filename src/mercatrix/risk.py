@@ -125,6 +125,19 @@ class RiskGate:
         the loss from here; no caller passes fills or PnL."""
         return lossfold.loss_view(self.store, self.policy, prices, now)
 
+    def pnl_micros(self, prices: PriceBook, now: datetime) -> int:
+        """L, the R96 total (realized + open marked at F, fees in), in micro-USD: the start value of a loss window."""
+        return lossfold.pnl_micros(self.store, self.policy, prices, now)
+
+    def start_day(self, prices: PriceBook, now: datetime) -> bool:
+        """The first tick at or after 00:00 UTC starts the daily window: one `loss_day` event with L (gate 04b F1).
+        True when it wrote one."""
+        day = lossfold.day_text(now)
+        if any(e.data.get("day") == day for e in self.store.events("loss_day")):
+            return False
+        self.store.append(StoreEvent("loss_day", now, {"day": day, "pnl_micros": self.pnl_micros(prices, now)}))
+        return True
+
     def state(self) -> tuple[TradingState, CauseTag | None]:
         return self._state, self._cause
 
@@ -203,10 +216,11 @@ class RiskGate:
         return self._write(TradingState.HALTED, cause, "gate", detail, now, extra, prev_cause=self._cause)
 
     def rearm(self, operator_ack: str, pre: PreflightReport, loss: LossView, own_resting: int,
-              now: datetime | None = None, extra: Sequence[StoreEvent] = (), req_seq: int | None = None
-              ) -> StateChange:
+              now: datetime | None = None, extra: Sequence[StoreEvent] = (), req_seq: int | None = None,
+              pnl_micros: int | None = None) -> StateChange:
         """R38 base rules (ticket 4b adds the runtime-halt-only rule and the loss rebuild): only from HALTED, only with
-        a passing preflight, zero own resting orders and loss under both stops. The `rearm` event starts a new
+        a passing preflight, zero own resting orders and the DAILY loss under its stop (gate 04b F2: the old session's loss
+        never blocks; the rearm starts a new session window from `pnl_micros`, L now). The `rearm` event starts a new
         breaker epoch and records `req_seq`, the Store seq of the rearm_request it applies: only a stop_request above
         it is older than this rearm (rearm_bound). Raises RearmRefused; nothing is written then."""
         if self._state != TradingState.HALTED:
@@ -217,12 +231,14 @@ class RiskGate:
             raise RearmRefused("preflight failed: " + ", ".join(c.name for c in pre.checks if c.result == "FAIL"))
         if own_resting > 0:
             raise RearmRefused(f"{own_resting} own orders still resting")
-        if self._loss_cause(loss) is not None:
-            raise RearmRefused("loss at a stop")
+        if usd_micros(loss.daily_usd) >= usd_micros(self.policy.daily_loss_stop_usd):
+            raise RearmRefused("daily loss at its stop")
         at = now or datetime.now(UTC)
         data: dict[str, object] = {"ack": operator_ack[:120], "epoch": self._epoch + 1}
         if req_seq is not None:
             data["req_seq"] = req_seq
+        if pnl_micros is not None:
+            data["pnl_micros"] = pnl_micros
         rearm = StoreEvent("rearm", at, data)
         change = self._write(TradingState.ACTIVE, "rearm", "operator-cli", f"rearm: {operator_ack}"[:200], at,
                              [rearm, *extra])

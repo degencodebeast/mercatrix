@@ -8,13 +8,14 @@ A market whose F is not current is never marked at zero loss: mark = F_last -/+ 
 [0, 1], with u from `pricer.u_at_age` (the one age formula, R117); a market that never had an F is marked at the
 adverse bound (0 for a long, 1 for a short). The factor 2 is our own choice [I].
 
-Windows [I]: the session is the fills after the last `rearm` event (all fills before the first rearm); the day is the
-fills since 00:00 UTC of `now`. A position carried into a window is not re-marked: only fills inside the window count.
+Windows (gate 04b F1): a window's loss is L(now) - L(window start), L the total above over ALL fills, so a position
+carried into a window counts from its mark at the start. The start value L is a Store event: the `rearm` event
+(`pnl_micros`) starts the session, a `loss_day` event (first tick of a UTC day) starts the day. A window with no
+start event counts from zero (all history: conservative).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -68,7 +69,8 @@ def _mark(m: MarketId, q: int, prices: PriceBook, now: datetime, p: Policy) -> f
     return min(1.0, max(0.0, mark))
 
 
-def _loss(fills: Iterable[_Fill], prices: PriceBook, now: datetime, p: Policy) -> Usd:
+def _pnl(fills: list[_Fill], prices: PriceBook, now: datetime, p: Policy) -> float:
+    """L in micro-USD: cash flows + open positions at their mark - fees. Negative is a loss."""
     qs: dict[MarketId, int] = {}
     pnl = 0.0
     for f in fills:
@@ -77,15 +79,30 @@ def _loss(fills: Iterable[_Fill], prices: PriceBook, now: datetime, p: Policy) -
     for m, q in qs.items():
         if q != 0:
             pnl += q * _mark(m, q, prices, now, p)
-    return Usd(max(0.0, -pnl) / MICROS_PER_UNIT)
+    return pnl
+
+
+def pnl_micros(store: Store, p: Policy, prices: PriceBook, now: datetime) -> int:
+    return round(_pnl(_fills(store), prices, now, p))
+
+
+def day_text(now: datetime) -> str:
+    return now.astimezone(UTC).strftime("%Y-%m-%d")
+
+
+def _start(e: object) -> float:
+    v = getattr(e, "data", {}).get("pnl_micros")
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
 
 
 def loss_view(store: Store, p: Policy, prices: PriceBook, now: datetime) -> LossView:
-    fills = _fills(store)
-    last_rearm = max((e.seq or 0 for e in store.events("rearm")), default=0)
-    day = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    pnl = _pnl(_fills(store), prices, now, p)
+    session0 = _start(max(store.events("rearm"), key=lambda e: e.seq or 0, default=None))
+    today = day_text(now)
+    days = [e for e in store.events("loss_day") if e.data.get("day") == today]
+    day0 = _start(days[-1]) if days else 0.0
     return LossView(
-        session_usd=_loss((f for f in fills if f.seq > last_rearm), prices, now, p),
-        daily_usd=_loss((f for f in fills if f.at >= day), prices, now, p),
+        session_usd=Usd(max(0.0, -(pnl - session0)) / MICROS_PER_UNIT),
+        daily_usd=Usd(max(0.0, -(pnl - day0)) / MICROS_PER_UNIT),
         rebuilt_at=now,
     )

@@ -273,7 +273,8 @@ class Agent:
                 raise RearmRefused("own orders unknown: the portfolio read failed")
             return self.risk.rearm(str(e.data.get("ack") or e.data.get("request_id")), self.preflight(),
                                    self.risk.loss_view(self.prices, now), len(portfolio.open_intents), now,
-                                   [applied("applied")], req_seq=_seq(e))
+                                   [applied("applied")], req_seq=_seq(e),
+                                   pnl_micros=self.risk.pnl_micros(self.prices, now))
         except RearmRefused as x:
             self.store.append(applied(f"refused: {x}"))
             return None
@@ -387,6 +388,7 @@ class Agent:
                 continue
             decisions += self.strategy.decide(self._market_view(m, ids[m.market], view, now, fairs[m.market]),
                                               self.policy)
+        self.risk.start_day(self.prices, now)  # R96: the first tick of a UTC day starts the daily window
         loss = self.risk.loss_view(self.prices, now)  # R96: the RiskGate owns the loss fold
         refs = {m.market: [r.ref for r in ids[m.market] if r.ref is not None and r.match in PRICING_MATCHES]
                 for m in markets}
