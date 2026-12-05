@@ -152,6 +152,7 @@ class Agent:
         self.policy_hash_hex = policy_hash_hex
         self.read = read
         self.feeds = feeds
+        self._loss_today: Usd | None = None  # the daily loss of the last tick, shown in /status
         self.rules = rules
         self.prices = prices
         self.tracker = tracker
@@ -390,6 +391,7 @@ class Agent:
                                               self.policy)
         self.risk.start_day(self.prices, now)  # R96: the first tick of a UTC day starts the daily window
         loss = self.risk.loss_view(self.prices, now)  # R96: the RiskGate owns the loss fold
+        self._loss_today = loss.daily_usd
         refs = {m.market: [r.ref for r in ids[m.market] if r.ref is not None and r.match in PRICING_MATCHES]
                 for m in markets}
         verdict = self.risk.check(decisions, view, self.feeds, loss, now, refs=refs)
@@ -600,6 +602,8 @@ class Agent:
             llm_spent_usd=self.rules.spend.spent(),
             config_seq=self.config_seq,
             identity_seq=self.identity_seq,
+            source_ages_s=self.feeds.source_ages(now),
+            loss_today_usd=self._loss_today,
         )
 
 

@@ -82,6 +82,15 @@ class FeedHub:
         slot = self._slots.get(key)
         return slot is None or slot.failed or slot.quote is None
 
+    def source_ages(self, now: datetime) -> dict[str, float]:
+        """Seconds since the last good read of each price source (venue), the freshest quote of that venue. Kept state only."""
+        ages: dict[str, float] = {}
+        for key, slot in self._slots.items():
+            if slot.quote is not None:
+                age = round(max(0.0, (now - slot.quote.read_at).total_seconds()), 1)
+                ages[key.venue] = min(age, ages.get(key.venue, age))
+        return ages
+
     def latest(self, key: RefKey) -> RefQuote | None:
         slot = self._slots.get(key)
         return slot.quote if slot else None

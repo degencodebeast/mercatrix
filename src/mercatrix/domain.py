@@ -550,6 +550,8 @@ class Status:
     llm_spent_usd: Usd
     config_seq: int | None = None  # Q-12-F2 A: HCS sequence of this run's `config` record (None: not logged)
     identity_seq: int | None = None  # and of its `identity` record
+    source_ages_s: dict[str, float] = field(default_factory=dict)  # seconds since the last good read, per price source (venue)
+    loss_today_usd: Usd | None = None  # the daily loss the last tick folded (R96); None before the first tick
 
 
 @dataclass(frozen=True)
