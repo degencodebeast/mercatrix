@@ -191,7 +191,7 @@ class Agent:
                 raise RearmRefused("own orders unknown: the portfolio read failed")
             return self.risk.rearm(str(e.data.get("ack") or e.data.get("request_id")), self.preflight(),
                                    self.risk.loss_view(self.prices, now), len(portfolio.open_intents), now,
-                                   [applied("applied")])
+                                   [applied("applied")], req_seq=_seq(e))
         except RearmRefused as x:
             self.store.append(applied(f"refused: {x}"))
             return None
@@ -205,7 +205,8 @@ class Agent:
     def shutdown(self, sweep: bool, reason: str) -> None:
         """R42, R114: the `state` record of the exit, then the sweep (the startup cancel-all, R27). Orders still
         resting after it, or every own order when sweep is False: a `leave_orders` Store event and a `state` record
-        with cause leave_orders that lists them. A restart restores the state from before the exit."""
+        with cause leave_orders that lists them. A restart after a clean sweep restores the state from before the
+        exit; after leave_orders it comes up HALTED `orders_left_at_exit` and needs a rearm (Q-04a-3 B)."""
         now = self.clock()
         if not sweep:
             self._leave(now, reason)
@@ -519,42 +520,44 @@ def apply_request_events(
     across both kinds (StoreEvent.seq; never by `at`, whose clocks differ per writer, Q-04a-1 B). Each effect and its `request_applied` go in one Store
     transaction (the `extra` of stop and the applied event rearm writes); a crash between them writes neither, so the
     request is applied on the next tick.
-    - stop: before the last applied rearm in the Store -> applied, no effect (R40); already HALTED -> applied, no
-      second stop; else stop(...) with the request_applied event.
+    - stop: before the rearm_request of the last applied rearm (rearm.req_seq, risk.rearm_bound) -> applied, no
+      effect (R40); already HALTED -> applied, no second stop; else stop(...) with the request_applied event.
     - rearm: before any stop_request in the Store -> applied and refused; else rearm(...) (it writes its own
-      result)."""
-    done = {str(e.data.get("request_id")) for e in store.events("request_applied")}
-    stops = list(store.events("stop_request"))
-    last_rearm = max((_seq(e) for e in store.events("rearm")), default=None)
-    newest_stop = max((_seq(e) for e in stops), default=None)
-    todo = sorted((e for e in [*stops, *store.events("rearm_request")] if str(e.data.get("request_id")) not in done),
-                  key=_seq)
+      result). After an applied rearm the requests are read again, so a stop written while the rearm ran (its seq is
+      above the rearm_request's) is applied in the same call: an operator stop is never lost (gate 4a H1)."""
     changes: list[StateChange] = []
-    for e in todo:
-        rid = str(e.data.get("request_id"))
+    while True:  # after an applied rearm the Store is read again: a stop written meanwhile is applied right after it
+        done = {str(e.data.get("request_id")) for e in store.events("request_applied")}
+        stops = list(store.events("stop_request"))
+        bound = risk_mod.rearm_bound(store)
+        newest_stop = max((_seq(e) for e in stops), default=None)
+        todo = sorted((e for e in [*stops, *store.events("rearm_request")]
+                       if str(e.data.get("request_id")) not in done), key=_seq)
+        if not todo:
+            return changes
+        for e in todo:
+            rid = str(e.data.get("request_id"))
 
-        def applied(result: str, rid: str = rid, kind: str = e.kind) -> StoreEvent:
-            return StoreEvent("request_applied", now, {"request_id": rid, "request": kind, "result": result})
+            def applied(result: str, rid: str = rid, kind: str = e.kind) -> StoreEvent:
+                return StoreEvent("request_applied", now, {"request_id": rid, "request": kind, "result": result})
 
-        if e.kind == "stop_request":
-            if last_rearm is not None and _seq(e) < last_rearm:
-                store.append(applied("ignored: older than the last rearm"))
-            elif risk.state()[0] == TradingState.HALTED:
-                store.append(applied("already HALTED: no second stop"))
-            else:
-                cause, who = STOP_SOURCES.get(str(e.data.get("source")), STOP_SOURCES["cli"])
-                why = str(e.data.get("reason") or "stop requested")
-                stop(cause, f"{why} (request {rid})", who, [applied("applied")])
-            continue
-        if newest_stop is not None and _seq(e) < newest_stop:
-            store.append(applied("refused: older than a stop request"))
-            continue
-        change = rearm(e, now, applied)
-        if change is not None:
-            changes.append(change)
-            last_rearm = max(_seq(x) for x in store.events("rearm"))
-    return changes
-
+            if e.kind == "stop_request":
+                if bound is not None and _seq(e) < bound:
+                    store.append(applied("ignored: older than the last rearm"))
+                elif risk.state()[0] == TradingState.HALTED:
+                    store.append(applied("already HALTED: no second stop"))
+                else:
+                    cause, who = STOP_SOURCES.get(str(e.data.get("source")), STOP_SOURCES["cli"])
+                    why = str(e.data.get("reason") or "stop requested")
+                    stop(cause, f"{why} (request {rid})", who, [applied("applied")])
+                continue
+            if newest_stop is not None and _seq(e) < newest_stop:
+                store.append(applied("refused: older than a stop request"))
+                continue
+            change = rearm(e, now, applied)
+            if change is not None:
+                changes.append(change)
+                break  # gate 4a H1: read the requests again before anything else runs
 
 def _seq(e: StoreEvent) -> int:
     """R104: the Store position. A request read back without one cannot be ordered: fail, never guess by `at`."""

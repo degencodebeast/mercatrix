@@ -372,7 +372,7 @@ class LedgerMachine(RuleBasedStateMachine):
             own = sum(1 for o in self._orders() if o.state in LIVE_STATES and self._venue_live(o))
             try:
                 return self.gate.rearm("ack", PASS, LossView(Usd(0.0), Usd(0.0), now), own, now,
-                                       [applied("applied")])  # type: ignore[operator]
+                                       [applied("applied")], req_seq=e.seq)  # type: ignore[operator]
             except RearmRefused as x:
                 self.store.append(applied(f"refused: {x}"))  # type: ignore[operator]
                 return None

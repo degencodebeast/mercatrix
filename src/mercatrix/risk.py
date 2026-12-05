@@ -4,8 +4,9 @@ Pull state, the R134 side resume counter and the take limiter. Lane 1, ticket 4a
 Persistence (spec 7.1): every Trading state change is a `state_change` Store event (R34), written BEFORE the memory
 changes, so a failed write changes nothing. A restart folds the Store: the state and cause come back (R35, restart
 never un-halts), the breaker count is the number of `breaker_trip` events of the current rearm epoch (the number of
-`rearm` events), so no fold compares the order of two event kinds. A `shutdown` or `leave_orders` change marks a
-process exit, not a new state: the fold restores the state it came from.
+`rearm` events), so no fold compares the order of two event kinds. A clean `shutdown` change marks a process exit,
+not a new state: the fold restores the state it came from. A `leave_orders` change (own orders left resting at exit)
+restarts HALTED with cause `orders_left_at_exit` (Q-04a-3 B); only a rearm with zero own resting leaves it.
 
 check() (R29-R33, R45, R134 a): cancels always pass, in every Trading state (a Reprice cancel phase, a Refuse or
 Hold that carries cancels, a Pull). Only new orders are checked: HALTED holds them; a stale reference Pulls only the
@@ -98,7 +99,9 @@ class RiskGate:
         self._resume: dict[MarketId, dict[Side, int]] = {}  # R134(a): side -> quotable ticks since its cancel
         self._last_take: dict[MarketId, datetime] = {}
         for e in store.events("state_change"):
-            if e.data.get("cz") in EXIT_CAUSES:
+            if e.data.get("cz") == "leave_orders":
+                self._state, self._cause = TradingState.HALTED, "orders_left_at_exit"
+            elif e.data.get("cz") in EXIT_CAUSES:
                 self._state = TradingState(str(e.data["fr"]))
                 prev = e.data.get("prev_cause")
                 self._cause = prev if isinstance(prev, str) else None  # type: ignore[assignment]
@@ -186,14 +189,17 @@ class RiskGate:
     def exit_change(self, cause: CauseTag, detail: str, now: datetime | None = None,
                     extra: Sequence[StoreEvent] = ()) -> StateChange:
         """R42, R114: the `state` record of a process exit (cause shutdown or leave_orders). Always written, also when
-        HALTED; a restart restores the state before it (never un-halts)."""
+        HALTED. A restart after `shutdown` restores the state before it (never un-halts); after `leave_orders` it comes
+        up HALTED `orders_left_at_exit` (Q-04a-3 B)."""
         return self._write(TradingState.HALTED, cause, "gate", detail, now, extra, prev_cause=self._cause)
 
     def rearm(self, operator_ack: str, pre: PreflightReport, loss: LossView, own_resting: int,
-              now: datetime | None = None, extra: Sequence[StoreEvent] = ()) -> StateChange:
+              now: datetime | None = None, extra: Sequence[StoreEvent] = (), req_seq: int | None = None
+              ) -> StateChange:
         """R38 base rules (ticket 4b adds the runtime-halt-only rule and the loss rebuild): only from HALTED, only with
         a passing preflight, zero own resting orders and loss under both stops. The `rearm` event starts a new
-        breaker epoch. Raises RearmRefused; nothing is written then."""
+        breaker epoch and records `req_seq`, the Store seq of the rearm_request it applies: only a stop_request above
+        it is older than this rearm (rearm_bound). Raises RearmRefused; nothing is written then."""
         if self._state != TradingState.HALTED:
             raise RearmRefused(f"state is {self._state.value}, not HALTED")
         if not pre.ok:
@@ -203,7 +209,10 @@ class RiskGate:
         if self._loss_cause(loss) is not None:
             raise RearmRefused("loss at a stop")
         at = now or datetime.now(UTC)
-        rearm = StoreEvent("rearm", at, {"ack": operator_ack[:120], "epoch": self._epoch + 1})
+        data: dict[str, object] = {"ack": operator_ack[:120], "epoch": self._epoch + 1}
+        if req_seq is not None:
+            data["req_seq"] = req_seq
+        rearm = StoreEvent("rearm", at, data)
         change = self._write(TradingState.ACTIVE, "rearm", "operator-cli", f"rearm: {operator_ack}"[:200], at,
                              [rearm, *extra])
         self._epoch += 1
@@ -292,6 +301,11 @@ class RiskGate:
                 else:
                     out[m] = _gate_decision(m, DecisionKind.HOLD, STILL_STALE, f"still stale: {what}")
                 self._pulled[m] = 0
+            elif m in self._pulled and any(o.market == m and o.state in CANCELABLE for o in ledger.orders):
+                # gate 4a M2: fresh again, but the Pull's cancel did not take (REJECTED -> OPEN): Pull again now, so no
+                # cancel waits; the fresh count does not move while an own order is still open
+                out[m] = _gate_decision(m, DecisionKind.PULL, STALE_PULL, "references fresh; an own order is still "
+                                        "open after the Pull")
             elif m in self._pulled:
                 n = self._pulled[m] + 1
                 if n >= self.policy.stale_resume_ticks:
@@ -413,19 +427,32 @@ class RiskGate:
                 self._resume.pop(m, None)
 
 
+def rearm_bound(store: Store) -> int | None:
+    """R104, R40 (gate 4a H1): the Store seq a stop_request must be above to count after the last applied rearm: the
+    seq of that rearm's rearm_request (`req_seq`), never the seq of the `rearm` event itself, because a stop written
+    while the rearm ran lies between the two. A rearm event without req_seq (none, or written by hand) uses its own
+    seq. None: no rearm yet."""
+    bounds: list[int] = []
+    for e in store.events("rearm"):
+        r = e.data.get("req_seq")
+        if isinstance(r, int) and not isinstance(r, bool):
+            bounds.append(r)
+        elif e.seq is not None:
+            bounds.append(e.seq)
+    return max(bounds, default=None)
+
+
 def stop_pending(store: Store) -> bool:
-    """R40: a `stop_request` later in the Store than the last applied rearm (a `rearm` event), by Store seq, never by
-    `at` (Q-04a-1 B). The executor asks this before EACH send, so a stop written between two legs blocks the second
-    leg. An event without a seq counts as a stop (fail closed)."""
+    """R40: a `stop_request` above the last applied rearm's bound (rearm_bound), by Store seq, never by `at`
+    (Q-04a-1 B). The executor asks this before EACH send, so a stop written between two legs blocks the second leg,
+    and a stop written while a rearm ran still blocks. A stop without a seq counts (fail closed)."""
     stops = list(store.events("stop_request"))
     if not stops:
         return False
-    rearms = list(store.events("rearm"))
-    if not rearms:
+    bound = rearm_bound(store)
+    if bound is None or any(e.seq is None for e in stops):
         return True
-    if any(e.seq is None for e in [*stops, *rearms]):
-        return True
-    return max(e.seq or 0 for e in stops) > max(e.seq or 0 for e in rearms)
+    return max(e.seq or 0 for e in stops) > bound
 
 
 def cash_ledger(store: Store) -> CashLedger | None:
