@@ -39,10 +39,10 @@ from mercatrix.domain import (
     TextHash,
     Usd,
 )
-from mercatrix.feeds.keys import dated_key
+from mercatrix.feeds.keys import dated_key, record_ref
 from mercatrix.identity import rules as rules_mod
 from mercatrix.policy import Policy, load_policy
-from mercatrix.pricer import PriceBook
+from mercatrix.pricer import PriceBook, record_extras
 from mercatrix.records import decode, encode
 from mercatrix.strategy import (
     MercatrixStrategy,
@@ -162,6 +162,11 @@ def test_rejected_reference_still_quoted() -> None:
     d = out[0]
     assert d.clause == DIP_CLAUSE and d.match == MatchClass.ADJUSTABLE
     assert d.quote is not None and d.quote.bid == 380_000 and d.quote.ask == 420_000
+    # the Quote record carries Deribit under `ref` and the dip-to-60k reference under `rj` (R130)
+    r = decode(encode(d, "f" * 64, "uaid:paper:t",
+                      {"t": NOW, "ri": "01a21f39", **record_extras((usable(), rejected()), fair(0.40))})).fields
+    assert (r["k"], r["ref"], r["rj"], r["rn"], r["cl"]) == ("quote", [record_ref(DERIBIT)], [record_ref(DIP)], 2,
+                                                             DIP_CLAUSE)
 
 
 def test_refuse_when_no_usable_reference() -> None:

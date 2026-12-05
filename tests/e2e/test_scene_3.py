@@ -22,9 +22,9 @@ from test_feeds_make import router as feed_router
 from mercatrix import agent as agent_mod
 from mercatrix import review as review_mod
 from mercatrix import risk as risk_mod
-from mercatrix.domain import DecisionKind, Usd
+from mercatrix.domain import DecisionKind, RefKey, Usd
 from mercatrix.feeds import hub as feeds_hub
-from mercatrix.feeds.keys import key_text
+from mercatrix.feeds.keys import key_text, record_ref
 from mercatrix.feeds.polymarket import DIP_60K_SLUG
 from mercatrix.hcslog import read_paper_log
 from mercatrix.identity import rules as rules_mod
@@ -67,4 +67,7 @@ def test_scene_3_rejected_reference_with_clause(
     assert ids[key_text(walking_dated_key())]["match"] == "ADJUSTABLE"
     # the BTC Quote record carries the reference field
     recs = [json.loads(rec) for _, rec in read_paper_log(rt.jsonl_path)]
-    assert any(r.get("k") == "quote" and r.get("m") == WALKING_MARKET and "ref" in r for r in recs)
+    quotes = [r for r in recs if r.get("k") == "quote" and r.get("m") == WALKING_MARKET]
+    assert quotes  # R130: Deribit under `ref`, the dip-to-60k Rejected reference under `rj`
+    assert quotes[0]["ref"] == [record_ref(walking_dated_key())]
+    assert quotes[0]["rj"] == [record_ref(RefKey("polymarket", DIP_60K_SLUG, None))]
