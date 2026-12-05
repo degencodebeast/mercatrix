@@ -174,34 +174,42 @@ class Executor:
         placed: list[tuple[Side, IntentId]] = []
         fail: str | None = None
         fair = d.fair
-        for leg in legs:
-            if self.stop_requested():
-                fail = "stop_requested"
-                break
-            try:
-                book = self.read.get_book(d.market)
-            except Exception:  # noqa: BLE001 - no fresh book, no send (R10)
-                fail = "book_read_failed"
-                break
-            if would_cross(leg.side, leg.yes, book):
-                held[leg.side] = "would_cross"
-                continue
-            now = self.clock()
-            intent = self.orders.new_intent_id(now)
-            rid = d.reprice_id if d.kind == DecisionKind.REPRICE else None
-            try:
-                self.ledger.before_send(intent, d.market, leg.side, leg.price, leg.shares,
-                                        fair if fair is not None else Prob(leg.yes / MICROS_PER_UNIT), now, rid)
-            except PlaceRefused:
-                fail = "ledger_refused"  # IntentReused included: a refusal, never a retry (R16, R24)
-                break
-            r = self._place(intent, d.market, leg)
-            self.ledger.on_submit(intent, r, self.clock())
-            results.append(r)
-            if r.status != "ACCEPTED":
-                fail = "leg_rejected" if r.status == "REJECTED" else "leg_unknown"
-                break
-            placed.append((leg.side, intent))
+        in_flight: IntentId | None = None
+        try:
+            for leg in legs:
+                if self.stop_requested():
+                    fail = "stop_requested"
+                    break
+                try:
+                    book = self.read.get_book(d.market)
+                except Exception:  # noqa: BLE001 - no fresh book, no send (R10)
+                    fail = "book_read_failed"
+                    break
+                if would_cross(leg.side, leg.yes, book):
+                    held[leg.side] = "would_cross"
+                    continue
+                now = self.clock()
+                intent = self.orders.new_intent_id(now)
+                rid = d.reprice_id if d.kind == DecisionKind.REPRICE else None
+                try:
+                    self.ledger.before_send(intent, d.market, leg.side, leg.price, leg.shares,
+                                            fair if fair is not None else Prob(leg.yes / MICROS_PER_UNIT), now, rid)
+                except PlaceRefused:
+                    fail = "ledger_refused"  # IntentReused included: a refusal, never a retry (R16, R24)
+                    break
+                r = self._place(intent, d.market, leg)
+                in_flight = intent  # may rest at the venue from here on
+                self.ledger.on_submit(intent, r, self.clock())
+                results.append(r)
+                if r.status != "ACCEPTED":
+                    fail = "leg_rejected" if r.status == "REJECTED" else "leg_unknown"
+                    break
+                placed.append((leg.side, intent))
+                in_flight = None
+        except BaseException:
+            # R13 (gate M1): any exception in a later step must not leave a placed leg resting alone.
+            self._cancel_best_effort([i for _, i in placed] + ([in_flight] if in_flight else []))
+            raise
         if fail is not None and placed:
             self.cancel_intents([i for _, i in placed])  # R13: the first leg never rests alone after a failure
             placed = []
@@ -242,6 +250,14 @@ class Executor:
 
     def cancel_intents(self, intents: Sequence[IntentId]) -> None:
         self._cancel(intents, None)
+
+    def _cancel_best_effort(self, intents: Sequence[IntentId]) -> None:
+        """Cancel each id on an error path: one failed cancel does not stop the others or hide the first error."""
+        for i in intents:
+            try:
+                self._cancel([i], None)
+            except Exception:  # noqa: BLE001 - the original exception is re-raised by the caller
+                continue
 
     def resend_cancels(self, intents: Sequence[IntentId]) -> None:
         """R106: one resend per due PENDING_CANCEL order, recorded first; none past cancel_resend_max."""

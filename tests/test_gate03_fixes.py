@@ -142,7 +142,12 @@ def test_second_leg_exception_cancels_first_leg(tmp_path: Path, where: str, no_n
         with pytest.raises(RuntimeError, match="failed"):
             r.ex.apply(d)
     first = r.fake.places[0].tx_id
-    assert r.fake.cancels == [first] and r.fake.state(first) == "CANCELED"
+    assert r.fake.state(first) == "CANCELED"
+    if where == "on_submit":  # the second leg reached the venue before the ledger step failed: cancel it too
+        second = r.fake.places[1].tx_id
+        assert r.fake.cancels == [first, second] and r.fake.state(second) == "CANCELED"
+    else:
+        assert r.fake.cancels == [first] and len(r.fake.places) == 1
 
 
 # --- M2 -------------------------------------------------------------------------------------
