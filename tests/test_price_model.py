@@ -144,3 +144,35 @@ def test_price_model_vol_learns_from_spot_moves() -> None:
     spot.price, spot.now, spot.venue_ts = 0.22, T0 + timedelta(seconds=60), T0 + timedelta(seconds=60)
     feed.refresh()
     assert feed.vol.sigma > s0
+
+
+def test_price_model_quote_carries_model_u() -> None:
+    from mercatrix.feeds.price_model import CHAINLINK_LAG_FRAC, SAUCE_CLOSE_FRAC, VOL_BAND
+    for asset, frac in (("HBAR", CHAINLINK_LAG_FRAC), ("SAUCE", SAUCE_CLOSE_FRAC)):
+        feed = PriceModelFeed(asset, FakeSpot(0.2), EwmaVol(sigma0=0.8, floor=0.0))  # type: ignore[arg-type]
+        feed.refresh()
+        key = RefKey(feed.venue, f"{asset}-USD", "0.25")
+        q = feed.quote(RefRequest(key, T0 + timedelta(days=10), 0.25))
+        t = 10 * 86400 / YEAR_S
+        band = abs(digital_prob(0.2, 0.25, VOL_BAND[0], t) - digital_prob(0.2, 0.25, VOL_BAND[1], t)) / 2
+        lag = max(abs(digital_prob(0.2 * (1 + s * frac), 0.25, 0.8, t) - digital_prob(0.2, 0.25, 0.8, t))
+                  for s in (-1, 1))
+        assert q.model_u is not None
+        assert q.model_u == pytest.approx(min(0.5, band + lag), abs=1e-12)
+        assert band > 0 and lag > 0  # both terms present, no age term (no dependence on read age)
+
+
+def test_model_u_near_expiry_finite() -> None:
+    for asset in ("HBAR", "SAUCE"):
+        feed = PriceModelFeed(asset, FakeSpot(0.2))  # type: ignore[arg-type]
+        feed.refresh()
+        key = RefKey(feed.venue, f"{asset}-USD", "0.2")
+        q = feed.quote(RefRequest(key, T0 + timedelta(seconds=60), 0.2))  # spot at the strike, T = 60 s
+        assert q.model_u is not None and math.isfinite(q.model_u) and 0.0 <= q.model_u <= 0.5
+
+
+def test_strike_text_matches_identity_key() -> None:
+    from mercatrix.feeds.price_model import strike_text
+    for x in (0.05, 60000, 59999.99, 0.123456789):
+        assert strike_text(x) == f"{x:.10g}"
+    assert strike_text(59999.99) == "59999.99"
