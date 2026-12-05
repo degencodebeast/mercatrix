@@ -45,6 +45,19 @@ test("d2: an open details element stays open after a redraw", async () => {
   assert.deepEqual(root.kids.map((d) => d.attrs.open !== undefined), [false, true, false]);
 });
 
+test("12f-3: keepOpen re-opens by data-key, so a new newest row does not move the open one", async () => {
+  const mk = (key, open) => { const d = document.createElement("details"); d.attrs["data-key"] = String(key); if (open) d.attrs.open = ""; return d; };
+  let root = { kids: [mk(9, true), mk(8, false)] };
+  root.querySelectorAll = (sel) => root.kids.filter((d) => sel === "details" || d.attrs.open !== undefined);
+  await D.keepOpen(root, async () => { root.kids = [mk(12, false), mk(9, false), mk(8, false)]; });
+  assert.deepEqual(root.kids.map((d) => [d.attrs["data-key"], d.attrs.open !== undefined]), [["12", false], ["9", true], ["8", false]]);
+});
+
+test("12f-3: the More menu carries a stable data-key", () => {
+  const src = readFileSync(new URL("../js/header.mjs", import.meta.url), "utf8");
+  assert.match(src, /h\("details", \{ class: "more", "data-key": "more" \}/);
+});
+
 test("d2: app.mjs draws through needsRedraw and keepOpen", () => {
   const src = readFileSync(new URL("../js/app.mjs", import.meta.url), "utf8");
   assert.match(src, /needsRedraw\(/);
