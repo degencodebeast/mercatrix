@@ -24,7 +24,11 @@ def _load():  # type: ignore[no-untyped-def]
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     sys.modules["post_deploy_check"] = mod
-    spec.loader.exec_module(mod)
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no .pyc inside scripts/ (test_hooks reads it)
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = keep
     return mod
 
 
