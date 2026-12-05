@@ -324,7 +324,7 @@ class AskPanel:
                 self._reserved_calls -= 1
         if stop != "no_llm_key":  # no key: no model call, so no spend event
             with self._lock:
-                self.store.append(StoreEvent("llm_spend", self._clock(), {"bucket": "ask", "usd": float(cost)}))
+                self.store.append(StoreEvent("llm_spend", self._clock(), {"bucket": "ask", "usd": float(cost), "src": "ask"}))
         return self._checked(text, stop, seqs)
 
     def _reserve(self, worst: float) -> bool:
@@ -343,7 +343,7 @@ class AskPanel:
         calls = 0
         for e in self.store.events("llm_spend", _day_start(self._clock())):
             usd = e.data.get("usd")
-            if e.data.get("bucket") == "ask" and isinstance(usd, (int, float)):
+            if e.data.get("bucket") == "ask" and e.data.get("src") == "ask" and isinstance(usd, (int, float)):
                 spent += float(usd)
                 calls += 1
         return spent, calls
