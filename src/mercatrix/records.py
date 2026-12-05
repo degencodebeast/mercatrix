@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import typing
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -102,13 +103,39 @@ def cut_bytes(text: str | None, limit: int) -> str | None:
 CUT_MARK = "..."  # ASCII suffix on a cut clause, counted inside CL_MAX_BYTES
 
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def encoded_len(text: str) -> int:
+    """Bytes the record encoder writes for a string value (same json settings as encode_fields: ensure_ascii
+    False, so non-ASCII costs its UTF-8 bytes and a quote or backslash costs 2), without the two quotes."""
+    return len(json.dumps(text, ensure_ascii=False).encode("utf-8")) - 2
+
+
+def cut_encoded(text: str | None, limit: int, mark: str = "") -> str | None:
+    """M2: cap a text on its ENCODED form. Control characters become one space first; a text whose encoded
+    form fits stays as it is; else whole characters are kept while their encoded bytes plus the ASCII `mark`
+    fit in `limit`."""
+    if text is None:
+        return None
+    clean = _CONTROL.sub(" ", text)
+    if encoded_len(clean) <= limit:
+        return clean
+    room, used, kept = limit - len(mark), 0, []
+    for ch in clean:
+        n = encoded_len(ch)
+        if used + n > room:
+            break
+        kept.append(ch)
+        used += n
+    return "".join(kept) + mark
+
+
 def cut_clause(text: str | None) -> str | None:
-    """R130 (Q-09-4 D2): a clause over CL_MAX_BYTES is cut by bytes on a UTF-8 character boundary and ends with
-    CUT_MARK inside the limit; one of CL_MAX_BYTES or less stays unchanged. The full clause stays in the
-    identity_result and rule_text Store events."""
-    if text is None or len(text.encode("utf-8")) <= CL_MAX_BYTES:
-        return text
-    return f"{cut_bytes(text, CL_MAX_BYTES - len(CUT_MARK))}{CUT_MARK}"
+    """R130 (Q-09-4 D2) and M2: a clause whose encoded form is over CL_MAX_BYTES is cut on a character boundary
+    and ends with CUT_MARK inside the limit; a shorter one stays unchanged (control characters become spaces).
+    The full clause stays in the identity_result and rule_text Store events."""
+    return cut_encoded(text, CL_MAX_BYTES, CUT_MARK)
 
 
 def cents(p: Prob | None) -> float | None:
@@ -160,7 +187,7 @@ def _decision_fields(d: Decision, uaid: str) -> dict[str, object]:
         "m": d.market,
         "id": uaid_ref(uaid),
         "code": cut_bytes(d.code, CODE_MAX_BYTES),
-        "why": cut_bytes(d.reason, WHY_MAX_BYTES),
+        "why": cut_encoded(d.reason, WHY_MAX_BYTES),
         "cl": cut_clause(d.clause),
         "mc": d.match.value if d.match is not None else None,
         "f": cents(d.fair),
@@ -203,7 +230,7 @@ def encode(r: RecordFields, policy_hash_hex: str, uaid: str, extras: dict[str, o
             "to": r.new.value,
             "cz": r.cause,
             "who": r.who,
-            "why": cut_bytes(r.detail, WHY_MAX_BYTES),
+            "why": cut_encoded(r.detail, WHY_MAX_BYTES),
             "id": uaid_ref(uaid),
         }
         default_t = r.at

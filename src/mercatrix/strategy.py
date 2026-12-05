@@ -46,7 +46,7 @@ from mercatrix.domain import (
 from mercatrix.identity.check import refuse_code
 from mercatrix.identity.rules import classify
 from mercatrix.pricer import u_at_age
-from mercatrix.records import WHY_MAX_BYTES, cut_bytes
+from mercatrix.records import WHY_MAX_BYTES, cut_encoded, encoded_len
 from mercatrix.venue.prism_wire import uuid7_time
 
 if TYPE_CHECKING:
@@ -321,8 +321,8 @@ def _decision(
 def _with_hedge(d: Decision, hedge: str | None) -> Decision:
     if hedge is None:
         return d
-    room = WHY_MAX_BYTES - len(hedge.encode()) - 2
-    return dataclasses.replace(d, reason=f"{cut_bytes(d.reason, room)}; {hedge}")
+    room = WHY_MAX_BYTES - encoded_len(hedge) - 2  # the record caps `why` on its encoded form (M2)
+    return dataclasses.replace(d, reason=f"{cut_encoded(d.reason, room)}; {hedge}")
 
 
 def _cross_holds(
