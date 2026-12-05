@@ -4,6 +4,7 @@ import { h, link } from "./dom.mjs";
 import { hashscanTopicMessage } from "./views_board.mjs";
 
 export const ASK_LABEL = "Answers come from an LLM reading this agent's public records. It cannot trade.";
+export const AI_LABEL = "AI summary. Check the linked records.";
 const EXAMPLES = ["Why did you hold BTC?", "What is your loss today?"];
 const QUESTION_MAX = 300;
 
@@ -17,14 +18,14 @@ export function recordLinks(ctx, seqs) {
 }
 
 function answerBox(ctx, a) {
-  if (a.kind === "budget") return h("p", { class: "banner" }, a.answer);
+  if (a.kind === "budget" || a.kind === "no_record") return h("p", { class: "banner" }, a.answer);
   if (a.kind === "cannot" || a.cannot_answer) return h("p", { class: "banner" }, a.answer);
   const cited = a.cited_seqs ?? [];
   return h("div", { class: "box", style: "margin-top:12px" },
     h("div", { class: "label" }, "Answer"),
     h("p", { style: "font-size:17px;margin:6px 0" }, a.answer),
-    h("p", { class: "small" }, cited.length ? ["Records used: ", ...cited.flatMap((_, i) => [i ? " " : null, recordLinks(ctx, [cited[i]])[0]])]
-      : "Records used: none. The answer comes from the agent status or its Policy."));
+    h("p", { class: "small" }, "Records used: ", ...cited.flatMap((_, i) => [i ? " " : null, recordLinks(ctx, [cited[i]])[0]])),
+    h("p", { class: "small", style: "font-weight:600" }, AI_LABEL));
 }
 
 export function renderAsk(ctx, fetchFn = fetch) {
