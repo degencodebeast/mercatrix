@@ -40,3 +40,7 @@ test("ladder: a fair label near 0c stays inside the viewBox", async () => {
   const [, , , h] = svg.attrs.viewBox.split(" ").map(Number);
   assert.ok(h >= 292, `viewBox height ${h} cuts the give-or-take label at y ~282`);
 });
+
+test("tables: code cells never break mid-word", () => {
+  assert.match(/table\.t td\.mono\s*\{([^}]*)\}/.exec(css)?.[1] ?? "", /white-space:\s*nowrap/);
+});
