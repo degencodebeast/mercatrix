@@ -26,7 +26,7 @@ from mercatrix.venue import prism_wire as w
 from mercatrix.venue.book import BookTracker
 from mercatrix.venue.chain import contract_call_body
 from mercatrix.venue.fake import FakePrism
-from mercatrix.venue.prism_read import MarketCache, PrismReadHttp
+from mercatrix.venue.prism_read import MarketCache, PrismReadError, PrismReadHttp
 from mercatrix.venue.signer import SignRefused, SignRequest
 
 PRISM = ALLOW["contract_call_prism"]
@@ -106,16 +106,63 @@ def test_startup_cancel_all_on_trailers_only_portfolio(tmp_path: Path, no_networ
     assert cancel_all_and_wait(r.read, r.ex, "0x" + "1" * 40, 2, 60.0) > 0
 
 
-# --- M1 -------------------------------------------------------------------------------------
+@pytest.mark.parametrize("what", ["book", "portfolio"])
+def test_trailers_only_error_is_read_failure(what: str, no_network: None) -> None:
+    """gRPC-web PROTOCOL-WEB.md: a trailers-only reply carries grpc-status in the headers. Nonzero -> read failure."""
+    read = _read(_trailers_only(fake_with_market(), {w.GET_BOOK, w.GET_PORTFOLIO}))
+    if what == "book":
+        with pytest.raises(PrismReadError):
+            read.get_book(M)
+    else:
+        assert read.get_portfolio("0x" + "1" * 40).read_ok is False
 
 
-@pytest.mark.parametrize("where", ["stop_requested", "new_intent_id", "get_book", "before_send", "on_submit"])
-def test_second_leg_exception_cancels_first_leg(tmp_path: Path, where: str, no_network: None) -> None:
-    """R13: an exception anywhere in the second leg still cancels the placed first leg, then propagates."""
-    r = rig(tmp_path)
+@pytest.mark.parametrize("body", ["no_status", "cut_frame"])
+def test_missing_grpc_status_is_read_failure(body: str, no_network: None) -> None:
+    """A reply with no grpc-status anywhere, or a frame that does not parse, is a read failure (book and
+    portfolio), never an empty read."""
+    content = w.frame(b"") if body == "no_status" else w.grpc_body(b"")[:3]
+    read = _read(lambda req: httpx.Response(200, content=content))
+    with pytest.raises(PrismReadError):
+        read.get_book(M)
+    assert read.get_portfolio("0x" + "1" * 40).read_ok is False
+
+
+def test_failed_portfolio_reads_never_clear_the_halt(tmp_path: Path, no_network: None) -> None:
+    """R27: with NO own order resting, a portfolio read that always fails still returns a count > 0 (the HALT
+    cannot be cleared or skipped by reads that tell us nothing)."""
+    fake = fake_with_market()
+    r = rig(tmp_path, fake)
+    for handler in (_trailers_only(fake, {w.GET_PORTFOLIO}),
+                    lambda req: httpx.Response(200, content=w.frame(b"")) if req.url.path == w.GET_PORTFOLIO
+                    else fake(req)):
+        tr = httpx.MockTransport(handler)
+        r.read.inner._http._transport = tr  # type: ignore[attr-defined]
+        assert fake.resting(M) == []
+        assert cancel_all_and_wait(r.read, r.ex, "0x" + "1" * 40, 2, 60.0) > 0
+
+
+def test_startup_halts_when_portfolio_unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                 no_network: None) -> None:
+    from test_live_startup import _agent_on
+    from test_tick import _records
+
+    from mercatrix.venue.prism_read import StubPrismRead
+
+    fake = FakePrism(upstream=StubPrismRead())
+    ag, _ = _agent_on(fake, tmp_path, monkeypatch, live=False)
+    ag.read.inner._http._transport = httpx.MockTransport(_trailers_only(fake, {w.GET_PORTFOLIO}))  # type: ignore[attr-defined]
+    ag.startup()
+    assert [x.get("cz") for x in _records(tmp_path) if x["k"] == "state"] == ["resting_after_cancel_all"]
+
+
+# --- M1 (controller ruling: no crash; cancel, record, HALT if the cancel fails) -------------------
+
+
+def _boom_on_second(r: object, where: str) -> None:
     calls = {"n": 0}
 
-    def boom_on_second(real: Callable[..., object]) -> Callable[..., object]:
+    def wrap(real: Callable[..., object]) -> Callable[..., object]:
         def f(*a: object, **k: object) -> object:
             calls["n"] += 1
             if calls["n"] == 2:
@@ -125,22 +172,27 @@ def test_second_leg_exception_cancels_first_leg(tmp_path: Path, where: str, no_n
         return f
 
     if where == "stop_requested":
-        r.ex.stop_requested = boom_on_second(lambda: False)  # type: ignore[assignment]
+        r.ex.stop_requested = wrap(lambda: False)  # type: ignore[attr-defined]
     elif where == "new_intent_id":
-        r.orders.new_intent_id = boom_on_second(r.orders.new_intent_id)  # type: ignore[method-assign]
+        r.orders.new_intent_id = wrap(r.orders.new_intent_id)  # type: ignore[attr-defined]
     elif where == "get_book":
-        r.read.get_book = boom_on_second(r.read.get_book)  # type: ignore[method-assign]
+        r.read.get_book = wrap(r.read.get_book)  # type: ignore[attr-defined]
     elif where == "before_send":
-        r.ledger.before_send = boom_on_second(r.ledger.before_send)  # type: ignore[method-assign]
+        r.ledger.before_send = wrap(r.ledger.before_send)  # type: ignore[attr-defined]
     else:
-        r.ledger.on_submit = boom_on_second(r.ledger.on_submit)  # type: ignore[method-assign]
+        r.ledger.on_submit = wrap(r.ledger.on_submit)  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("where", ["stop_requested", "new_intent_id", "get_book", "before_send", "on_submit"])
+def test_second_leg_error_cancels_first_leg(tmp_path: Path, where: str, no_network: None) -> None:
+    """R13: an error anywhere in the second leg cancels the placed first leg; apply() returns (no crash) and the
+    record is a Hold with the code; no HALT when the cancel is accepted."""
+    r = rig(tmp_path)
+    _boom_on_second(r, where)
     d = quote(400_000, 600_000)
-    if where == "get_book":  # a failed book read is a handled leg failure: Hold `book_read_failed`, no raise
-        r.ex.apply(d)
-        assert r.ex.as_sent(d).code == "book_read_failed"
-    else:
-        with pytest.raises(RuntimeError, match="failed"):
-            r.ex.apply(d)
+    r.ex.apply(d)  # does not raise
+    sent = r.ex.as_sent(d)
+    assert (sent.kind.value, sent.code) == ("hold", "book_read_failed" if where == "get_book" else "leg_error")
     first = r.fake.places[0].tx_id
     assert r.fake.state(first) == "CANCELED"
     if where == "on_submit":  # the second leg reached the venue before the ledger step failed: cancel it too
@@ -148,12 +200,58 @@ def test_second_leg_exception_cancels_first_leg(tmp_path: Path, where: str, no_n
         assert r.fake.cancels == [first, second] and r.fake.state(second) == "CANCELED"
     else:
         assert r.fake.cancels == [first] and len(r.fake.places) == 1
+    assert r.ex.take_halts() == []
+
+
+@pytest.mark.parametrize("cancel_status", [503, 400])  # UNKNOWN, REJECTED
+def test_second_leg_error_cancel_fails_halts(tmp_path: Path, cancel_status: int, no_network: None) -> None:
+    """If the cancel of the first leg fails or its result is unknown: HALT reconcile_mismatch, no blind retry."""
+    r = rig(tmp_path)
+    _boom_on_second(r, "new_intent_id")
+    r.fake.fail_next[w.CANCEL_INTENT] = [cancel_status]
+    r.ex.apply(quote(400_000, 600_000))
+    assert r.fake.requests.count(w.CANCEL_INTENT) == 1  # one try, no retry
+    (h,) = r.ex.take_halts()
+    assert h[0] == "reconcile_mismatch" and r.fake.places[0].tx_id in h[1]
+    assert r.ex.take_halts() == []  # drained once
+
+
+def test_second_leg_error_halts_through_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                            no_network: None) -> None:
+    """Agent.tick does not crash; it records the Hold and one `state` record HALTED reconcile_mismatch."""
+    from test_live_startup import _agent_on
+    from test_tick import ApproveAll, Proceed, QuoteStrategy, _records
+
+    from mercatrix import review as review_mod
+    from mercatrix.venue.prism_read import StubPrismRead
+
+    fake = FakePrism(upstream=StubPrismRead())
+    ag, orders = _agent_on(fake, tmp_path, monkeypatch, live=False)
+    ag.startup()
+    ag.strategy = QuoteStrategy()
+    ag.risk = ApproveAll(ag.policy, ag.store)
+    ag.reviewer = Proceed(ag.policy, ag.reviewer.llm, ag.store)
+    monkeypatch.setattr(review_mod, "recheck", lambda d, *a, **k: d)
+    calls = {"n": 0}
+    real = orders.new_intent_id
+
+    def second_fails(now: object) -> IntentId:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("id source failed")
+        return real(now)  # type: ignore[arg-type]
+
+    orders.new_intent_id = second_fails  # type: ignore[method-assign]
+    fake.fail_next[w.CANCEL_INTENT] = [503]
+    ag.tick(NOW)  # no crash
+    kinds = [(x["k"], x.get("code"), x.get("cz")) for x in _records(tmp_path)]
+    assert ("state", None, "reconcile_mismatch") in kinds and ("hold", "leg_error", None) in kinds
 
 
 # --- M2 -------------------------------------------------------------------------------------
 
 
-def test_real_build_sends_no_place_until_4a(tmp_path: Path, no_network: None) -> None:
+def test_executor_stop_requested_until_4a(tmp_path: Path, no_network: None) -> None:
     """R40 guard: make_executor's stop check blocks every place until ticket 4a builds it from the Store."""
     fake = fake_with_market()
     read, orders = clients(fake)
