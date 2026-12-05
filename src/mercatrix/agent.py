@@ -143,6 +143,8 @@ class Agent:
         self.uaid = uaid
         self.run_id = run_id
         self.ri = run_ref(run_id)  # R112: the one run join key, on every record
+        self.config_seq: int | None = None  # HCS sequence of this run's `config` and `identity` records (Status)
+        self.identity_seq: int | None = None
         self._ids: dict[MarketId, tuple[PrismMarket, list[IdentityResult], datetime]] = {}
         self._last: dict[MarketId, Decision] = {}
         self._stop = threading.Event()
@@ -163,8 +165,10 @@ class Agent:
         if self.policy.mode == "LIVE":
             self.ex.login()  # LIVE: signs the challenge (R123); a failed login raises and the start stops here
         config = self.log.commit_policy(self.policy, self.policy_hash_hex, self.run_id)
+        self.config_seq = config.sequence if config.status == "SUCCESS" else None
         if config.status == "SUCCESS":
-            self.log.commit_identity(self.uaid)  # R47: `identity` right after `config`
+            ident = self.log.commit_identity(self.uaid)  # R47: `identity` right after `config`
+            self.identity_seq = ident.sequence if ident.status == "SUCCESS" else None
         left = executor_mod.cancel_all_and_wait(
             self.read, self.ex, self.rt.evm_address or "", self.policy.gone_after_missed_reads,
             self.policy.cancel_all_timeout_s,
@@ -507,6 +511,8 @@ class Agent:
             open_orders=len(live),
             last_hcs_sequence=self.log.last_sequence(),
             llm_spent_usd=self.rules.spend.spent(),
+            config_seq=self.config_seq,
+            identity_seq=self.identity_seq,
         )
 
 

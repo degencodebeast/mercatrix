@@ -7,8 +7,8 @@ import json
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
-from typing import Any
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import PAPER_POLICY, REPO_ROOT
@@ -102,6 +102,11 @@ def test_identity_not_written_after_failed_config() -> None:
     assert log.commit_policy(p, h, RUN).status == "FAILED"
     with pytest.raises(RuntimeError):
         log.commit_identity(UAID)
+
+
+def _push(into: list[str], item: str, result: Any) -> Any:
+    into.append(item)
+    return result
 
 
 class _ScriptChain(FakeChain):
@@ -249,7 +254,7 @@ def test_failed_config_skips_identity_cancel_all_runs_then_halts(
     monkeypatch.setattr(hcslog_mod, "make_record_log",
                         lambda p, _c, _t, _path, uaid: HcsLog(TOPIC, chain, uaid))
     order: list[str] = []
-    monkeypatch.setattr(executor_mod, "cancel_all_and_wait", lambda *a, **k: order.append("cancel_all") or 0)
+    monkeypatch.setattr(executor_mod, "cancel_all_and_wait", lambda *a, **k: _push(order, "cancel_all", 0))
     rt = RuntimeConfig(
         role="agent", mode="PAPER", policy_path=str(PAPER_POLICY), store_path=str(tmp_path / "s.db"),
         jsonl_path=str(tmp_path / "r.jsonl"), hedera_network="testnet", account_id="0.0.1",
@@ -257,10 +262,10 @@ def test_failed_config_skips_identity_cancel_all_runs_then_halts(
     )
     ag = agent_mod.build(rt, Secrets(role="agent"))
     real_identity = ag.log.commit_identity
-    monkeypatch.setattr(ag.log, "commit_identity", lambda u: order.append("identity") or real_identity(u))
+    monkeypatch.setattr(ag.log, "commit_identity", lambda u: _push(order, "identity", real_identity(u)))
     halts: list[str] = []
     real_halt = ag.risk.halt
-    monkeypatch.setattr(ag.risk, "halt", lambda c, d: halts.append(c) or real_halt(c, d))
+    monkeypatch.setattr(ag.risk, "halt", lambda c, d: _push(halts, c, real_halt(c, d)))
     ag.startup()
     assert order == ["cancel_all"]
     assert halts == ["hcs_config_failed"]
@@ -287,7 +292,7 @@ def _startup_on(chain: FakeChain, left: int, tmp_path: Path, monkeypatch: pytest
     use_recorded_feeds(monkeypatch)
     monkeypatch.setattr(hcslog_mod, "make_record_log", lambda p, _c, _t, _path, uaid: HcsLog(TOPIC, chain, uaid))
     order: list[str] = []
-    monkeypatch.setattr(executor_mod, "cancel_all_and_wait", lambda *a, **k: order.append("cancel_all") or left)
+    monkeypatch.setattr(executor_mod, "cancel_all_and_wait", lambda *a, **k: _push(order, "cancel_all", left))
     rt = RuntimeConfig(
         role="agent", mode="PAPER", policy_path=str(PAPER_POLICY), store_path=str(tmp_path / "s.db"),
         jsonl_path=str(tmp_path / "r.jsonl"), hedera_network="testnet", account_id="0.0.1",
@@ -297,10 +302,10 @@ def _startup_on(chain: FakeChain, left: int, tmp_path: Path, monkeypatch: pytest
     _AGENTS.clear()
     _AGENTS.append(ag)
     real_identity = ag.log.commit_identity
-    monkeypatch.setattr(ag.log, "commit_identity", lambda u: order.append("identity") or real_identity(u))
+    monkeypatch.setattr(ag.log, "commit_identity", lambda u: _push(order, "identity", real_identity(u)))
     halts: list[str] = []
     real_halt = ag.risk.halt
-    monkeypatch.setattr(ag.risk, "halt", lambda c, d: halts.append(c) or real_halt(c, d))
+    monkeypatch.setattr(ag.risk, "halt", lambda c, d: _push(halts, c, real_halt(c, d)))
     ag.startup()
     return order, halts
 
@@ -319,32 +324,43 @@ def test_failed_config_and_resting_orders_halt_once(tmp_path: Path, monkeypatch:
     assert order == ["cancel_all"] and halts == ["resting_after_cancel_all"]
 
 
+def _spy_status(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Collect every Status the agent builds."""
+    from mercatrix import agent as agent_mod
+
+    seen: list[Any] = []
+    real = agent_mod.Agent._status
+
+    def spy(self: Any, *a: Any, **k: Any) -> Any:
+        st = real(self, *a, **k)
+        seen.append(st)
+        return st
+
+    monkeypatch.setattr(agent_mod.Agent, "_status", spy)
+    return seen
+
+
 def test_status_has_config_and_identity_seq(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None
                                             ) -> None:
     """Q-12-F2 A: the Status carries the HCS sequence of this run's `config` and `identity` records."""
     from mercatrix import agent as agent_mod
 
     chain = FakeChain()
-    seen: list[object] = []
-    real = agent_mod.Agent._status
-    monkeypatch.setattr(agent_mod.Agent, "_status", lambda self, *a, **k: seen.append(real(self, *a, **k)) or seen[-1])
+    seen = _spy_status(monkeypatch)
     _startup_on(chain, 0, tmp_path, monkeypatch)
     ag = next(iter(_AGENTS))
     ag.tick(T0)
     st = seen[-1]
-    assert (st.config_seq, st.identity_seq) == (1, 2)  # type: ignore[attr-defined]
-    assert agent_mod.status_data(st)["config_seq"] == 1  # type: ignore[arg-type]
+    assert (st.config_seq, st.identity_seq) == (1, 2)
+    assert agent_mod.status_data(st)["config_seq"] == 1
 
 
 def test_status_seq_none_when_config_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None
                                             ) -> None:
     """A failed config receipt gives config_seq None, and identity is skipped, so identity_seq is None."""
-    from mercatrix import agent as agent_mod
 
-    seen: list[object] = []
-    real = agent_mod.Agent._status
-    monkeypatch.setattr(agent_mod.Agent, "_status", lambda self, *a, **k: seen.append(real(self, *a, **k)) or seen[-1])
+    seen = _spy_status(monkeypatch)
     _startup_on(FakeChain(fail_writes=True), 0, tmp_path, monkeypatch)
     next(iter(_AGENTS)).tick(T0)
     st = seen[-1]
-    assert (st.config_seq, st.identity_seq) == (None, None)  # type: ignore[attr-defined]
+    assert (st.config_seq, st.identity_seq) == (None, None)
