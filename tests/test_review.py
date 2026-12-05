@@ -674,7 +674,7 @@ def test_rule_read_retries_three_requests_real_sdk(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr("time.sleep", lambda s: None)
     r = llm_mod.make_rule_reader(P, Secrets(role="agent", anthropic_api_key="test-x"))
     read, cost, stop = r.read("t", "text", {})
-    assert read is None and len(seen) == 3 and stop == "error:InternalServerError"
+    assert read is None and len(seen) == 3 and stop == "error:OverloadedError"
     assert cost == pytest.approx(llm_mod.worst_case_usd("t", "text", {}))
 
 

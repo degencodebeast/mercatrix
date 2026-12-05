@@ -460,10 +460,13 @@ def _finish(v: MarketView, d: Decision, hedge: str | None) -> Decision:
 
 def _cancel_why(names: Sequence[str], reason: str, hedge: str | None) -> str:
     """A `why` within WHY_MAX_BYTES on its encoded form: "cancelled <names>; <reason, cut>; <hedge>". The names come
-    first and are never cut; the reason gives way first. When the names alone do not fit with the hedge, the why
-    names what fits in IntentId order and ends with "+N more" (N = the orders not named): no silent drop."""
+    first and are never cut. What gives way, in order: the reason, then the hedge line, then names: only when the
+    names alone do not fit does the why name what fits in IntentId order and end with "+N more" (N = the orders not
+    named). No silent drop."""
     full = "cancelled " + ", ".join(names)
     tail = f"; {hedge}" if hedge else ""
+    if encoded_len(full) + encoded_len(tail) > WHY_MAX_BYTES:
+        tail = ""  # the hedge goes before any name (gate 10 F3)
     fixed = encoded_len(full) + encoded_len(tail)
     if fixed <= WHY_MAX_BYTES:
         room = WHY_MAX_BYTES - fixed - 2  # "; " before the reason

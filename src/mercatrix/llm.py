@@ -2,6 +2,10 @@
 
 Plain `anthropic` SDK (ADR 0003). Every failure returns no read (the caller Refuses) or a hold (ADR 0006).
 
+Time (Q-10-4): each call has ONE total deadline (the veto: Policy.veto_timeout_s; a rule read: READ_TIMEOUT_S),
+over every SDK attempt. The SDK's http client runs on a deadline network backend that cuts each connect, TLS, read
+and write to the time left, and the SDK's sleep before a retry is cut to the time left too.
+
 Spend (agent bucket): cost comes from the response usage (thinking tokens are inside output_tokens). Each call
 goes through `with_raw_response`, so the SDK's `retries_taken` is known: an attempt before the answer has no usage,
 so it is charged at the per-attempt worst case. A call that fails has no usage at all: it is charged at
@@ -13,10 +17,15 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 import anthropic
+import httpcore2
+import httpx2
 from anthropic.lib._parse._transform import transformed_json_schema
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
@@ -115,14 +124,107 @@ def _cost(usage: Any) -> Usd:
     return Usd(usage.input_tokens * PRICE_IN + cached * PRICE_CACHE + usage.output_tokens * PRICE_OUT)
 
 
-def _call(client: Any, one_attempt: Usd, max_retries: int, **kw: Any) -> tuple[Any, Usd, str | None]:
-    """One SDK call. Returns (message or None, cost, error stop). Cost: usage + retries_taken x one_attempt; no
-    message: (1 + max_retries) x one_attempt (no usage is known; every attempt may have been billed)."""
+# --- one total deadline per call (Q-10-4) ------------------------------------------------------------------
+
+_clock: Callable[[], float] = time.monotonic  # tests swap in a fake clock
+_tls = threading.local()  # the deadline (on _clock) of the LLM call running on this thread
+
+
+def _time_left() -> float | None:
+    deadline: float | None = getattr(_tls, "deadline", None)
+    return None if deadline is None else deadline - _clock()
+
+
+def _cut(timeout: float | None, exc: type[Exception]) -> float | None:
+    """One network step's timeout, cut to what is left of the whole call; none left -> `exc` (a timeout)."""
+    left = _time_left()
+    if left is None:
+        return timeout
+    if left <= 0:
+        raise exc("total LLM call deadline passed")
+    return left if timeout is None else min(timeout, left)
+
+
+class _DeadlineStream(httpcore2.NetworkStream):
+    def __init__(self, inner: httpcore2.NetworkStream) -> None:
+        self._inner = inner
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        return self._inner.read(max_bytes, _cut(timeout, httpcore2.ReadTimeout))
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self._inner.write(buffer, _cut(timeout, httpcore2.WriteTimeout))
+
+    def close(self) -> None:
+        self._inner.close()
+
+    def start_tls(self, ssl_context: Any, server_hostname: str | None = None,
+                  timeout: float | None = None) -> httpcore2.NetworkStream:
+        return _DeadlineStream(self._inner.start_tls(ssl_context, server_hostname,
+                                                     _cut(timeout, httpcore2.ConnectTimeout)))
+
+    def get_extra_info(self, info: str) -> Any:
+        return self._inner.get_extra_info(info)
+
+
+class LlmDeadlineBackend(httpcore2.NetworkBackend):
+    """The 07f DeadlineBackend pattern (feeds._http) for the SDK's httpcore2: every connect, TLS, read and write
+    gets only the time left in the current LLM call, so a slow connect plus a slow read cannot add up."""
+
+    def __init__(self, inner: httpcore2.NetworkBackend | None = None) -> None:
+        self._inner = inner if inner is not None else httpcore2.SyncBackend()
+
+    def connect_tcp(self, host: str, port: int, timeout: float | None = None, local_address: str | None = None,
+                    socket_options: Any = None) -> httpcore2.NetworkStream:
+        return _DeadlineStream(self._inner.connect_tcp(host, port, _cut(timeout, httpcore2.ConnectTimeout),
+                                                       local_address, socket_options))
+
+    def sleep(self, seconds: float) -> None:
+        self._inner.sleep(seconds)
+
+
+def deadline_http_client(inner: httpcore2.NetworkBackend | None = None) -> httpx2.Client:
+    """The SDK's http client (anthropic 2.17 runs on httpx2): its connection pool uses LlmDeadlineBackend."""
+    transport = httpx2.HTTPTransport()
+    transport._pool = httpcore2.ConnectionPool(network_backend=LlmDeadlineBackend(inner))
+    return httpx2.Client(transport=transport)
+
+
+_http_client: Callable[[], httpx2.Client] = deadline_http_client  # tests swap in a MockTransport client
+
+
+def _deadline_retries(client: Any) -> Any:
+    """The SDK sleeps before a retry for its backoff or a server's retry-after (unbounded); cut it to the time left
+    of the call, so the total deadline also holds across retries."""
+    calc = getattr(client, "_calculate_retry_timeout", None)
+    if calc is not None:
+        def capped(*a: Any, **k: Any) -> float:
+            wait = float(calc(*a, **k))
+            left = _time_left()
+            return wait if left is None else max(0.0, min(wait, left))
+
+        client._calculate_retry_timeout = capped
+    return client
+
+
+def _sdk_client(api_key: str, max_retries: int, timeout_s: float) -> Any:
+    return _deadline_retries(anthropic.Anthropic(api_key=api_key, max_retries=max_retries, timeout=timeout_s,
+                                                 http_client=_http_client()))
+
+
+def _call(client: Any, one_attempt: Usd, max_retries: int, total_s: float, **kw: Any) -> tuple[Any, Usd, str | None]:
+    """One SDK call inside ONE total deadline of total_s. Returns (message or None, cost, error stop). Cost: usage +
+    retries_taken x one_attempt; no message: (1 + max_retries) x one_attempt (no usage is known; every attempt may
+    have been billed). The caller checked that bound against the cap before the call."""
+    previous = getattr(_tls, "deadline", None)
+    _tls.deadline = _clock() + total_s
     try:
         raw = client.messages.with_raw_response.create(**kw)
         resp = raw.parse()
     except anthropic.AnthropicError as exc:
         return None, Usd((1 + max_retries) * one_attempt), f"error:{type(exc).__name__}"
+    finally:
+        _tls.deadline = previous
     retries = min(max(int(raw.retries_taken), 0), max_retries)
     return resp, Usd(_cost(resp.usage) + retries * one_attempt), None
 
@@ -135,13 +237,14 @@ class AnthropicRuleReader:
     """RuleReader over the plain SDK: one call per rule text, structured output (R55).
     Non-end_turn stop, refusal, schema error or API error -> (None, cost, stop_reason) (R56)."""
 
-    def __init__(self, client: Any, model: str = MODEL) -> None:
+    def __init__(self, client: Any, model: str = MODEL, total_s: float = READ_TIMEOUT_S) -> None:
         self.client = client
         self.model = model
+        self.total_s = total_s
 
     def read(self, title: str, text: str, venue_metadata: dict[str, str]) -> tuple[RuleRead | None, Usd, str]:
         resp, cost, err = _call(
-            self.client, attempt_worst_usd(title, text, venue_metadata), MAX_RETRIES,
+            self.client, attempt_worst_usd(title, text, venue_metadata), MAX_RETRIES, self.total_s,
             model=self.model,
             max_tokens=MAX_TOKENS,  # worst_case_usd depends on it
             system=SYSTEM,
@@ -168,8 +271,7 @@ class NoKeyRuleReader:
 def make_rule_reader(p: Policy, secrets: Secrets) -> RuleReader:
     if not secrets.anthropic_api_key:
         return NoKeyRuleReader()
-    client = anthropic.Anthropic(api_key=secrets.anthropic_api_key, max_retries=MAX_RETRIES, timeout=READ_TIMEOUT_S)
-    return AnthropicRuleReader(client)
+    return AnthropicRuleReader(_sdk_client(secrets.anthropic_api_key, MAX_RETRIES, READ_TIMEOUT_S))
 
 
 # --- VetoReviewer (ticket 10) -------------------------------------------------------------------------------
@@ -305,16 +407,18 @@ class AnthropicVetoReviewer:
     """VetoReviewer over the plain SDK: one call per review, structured output. Every failure (timeout, API error,
     refusal, other stop, schema error, a verdict and code that do not fit) is a hold, charged (R69)."""
 
-    def __init__(self, client: Any, model: str = MODEL, max_retries: int = VETO_MAX_RETRIES) -> None:
+    def __init__(self, client: Any, model: str = MODEL, max_retries: int = VETO_MAX_RETRIES,
+                 total_s: float = 20.0) -> None:
         self.client = client
         self.model = model
         self.max_retries = max_retries
+        self.total_s = total_s  # R69: the review's one total deadline (make_veto_llm: Policy.veto_timeout_s)
 
     def call(self, d: Decision, gate_context: dict[str, object]) -> VetoCall:
         if d.kind not in REVIEWED_KINDS:
             raise ValueError(f"the veto never reviews a {d.kind.value} (R71)")
         resp, cost, err = _call(
-            self.client, veto_attempt_worst_usd(d, gate_context), self.max_retries,
+            self.client, veto_attempt_worst_usd(d, gate_context), self.max_retries, self.total_s,
             model=self.model,
             max_tokens=VETO_MAX_TOKENS,  # veto_worst_case_usd depends on it
             system=VETO_SYSTEM,
@@ -351,6 +455,5 @@ def make_veto_llm(p: Policy, secrets: Secrets, store: Store) -> VetoReviewer:
     """The review module owns the spend meter, the cooldown and the `review` events; this is the LLM port only."""
     if not secrets.anthropic_api_key:
         return NoKeyVetoReviewer()
-    client = anthropic.Anthropic(api_key=secrets.anthropic_api_key, max_retries=VETO_MAX_RETRIES,
-                                 timeout=p.veto_timeout_s)
-    return AnthropicVetoReviewer(client)
+    client = _sdk_client(secrets.anthropic_api_key, VETO_MAX_RETRIES, p.veto_timeout_s)
+    return AnthropicVetoReviewer(client, total_s=p.veto_timeout_s)
