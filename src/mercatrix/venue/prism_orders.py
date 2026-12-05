@@ -120,7 +120,10 @@ def classify(r: httpx.Response) -> tuple[str, w.StdResponse | None]:
         data, trailers = w.unframe(r.content)
     except w.WireError:
         return "UNKNOWN", None
-    status = trailers.get("grpc-status", r.headers.get("grpc-status", "0"))
+    statuses = [st for st in (r.headers.get("grpc-status"), trailers.get("grpc-status")) if st is not None]
+    if not statuses:
+        return "UNKNOWN", None  # no status in headers or trailers: never read as OK
+    status = next((st for st in statuses if st != "0"), "0")
     if status != "0":
         return ("UNKNOWN" if status in _UNKNOWN_GRPC else "REJECTED"), None
     try:

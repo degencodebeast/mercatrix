@@ -64,7 +64,7 @@ class PrismReadHttp:
         self.net = net
         self.clock = clock
 
-    def _call(self, path: str, body: bytes) -> bytes:
+    def _call(self, path: str, body: bytes) -> httpx.Response:
         try:
             r = self._http.post(path, content=w.frame(body),
                                 headers={"content-type": "application/grpc-web+proto", "x-grpc-web": "1"})
@@ -72,41 +72,44 @@ class PrismReadHttp:
             raise PrismReadError(f"{path}: {type(e).__name__}") from None
         if r.status_code != 200:
             raise PrismReadError(f"{path}: HTTP {r.status_code}")
-        return r.content
+        return r
 
     def get_markets(self) -> Sequence[PrismMarket]:
         out: list[PrismMarket] = []
         offset = 0
         for _ in range(100):
-            body = self._call(w.GET_MARKETS, w.encode_markets_request(MARKETS_PAGE, offset))
+            r = self._call(w.GET_MARKETS, w.encode_markets_request(MARKETS_PAGE, offset))
             try:
-                out += w.decode_markets(body, self.tick)
-                listed = sum(1 for num, _ in w.fields(w.reply_payload(body)) if num == 1)  # paused ones too
+                out += w.decode_markets(r.content, self.tick, headers=r.headers)
+                listed = sum(1 for num, _ in w.fields(w.reply_payload(r.content, r.headers)) if num == 1)
             except w.WireError as e:
                 raise PrismReadError(f"GetMarkets: {e}") from None
-            if listed < MARKETS_PAGE:
+            if listed < MARKETS_PAGE:  # paused markets count too: they are on the page
                 return out
             offset += MARKETS_PAGE
         return out
 
     def get_book(self, market: MarketId) -> Book:
-        body = self._call(w.GET_BOOK, w.encode_book_request(market, BOOK_DEPTH))
+        """A failed read raises PrismReadError (H1: a trailers-only gRPC error is never an empty book)."""
+        r = self._call(w.GET_BOOK, w.encode_book_request(market, BOOK_DEPTH))
         try:
-            return w.decode_book(market, body, self.clock(), owner_of=self._owner_of)
+            return w.decode_book(market, r.content, self.clock(), owner_of=self._owner_of, headers=r.headers)
         except w.WireError as e:
             raise PrismReadError(f"GetBook {market}: {e}") from None
 
     def get_portfolio(self, evm_address: str) -> Portfolio:
-        """A failed read is `read_ok=False` (the ledger then counts no missed reads, R18), never an exception."""
+        """A failed read of any kind is `read_ok=False` (the ledger then counts no missed reads, R18); it never
+        raises and is never an empty read_ok portfolio."""
         try:
-            p = w.decode_portfolio(self._call(w.GET_PORTFOLIO, w.encode_portfolio_request(evm_address, self.net)))
-        except (PrismReadError, w.WireError):
+            r = self._call(w.GET_PORTFOLIO, w.encode_portfolio_request(evm_address, self.net))
+            p = w.decode_portfolio(r.content, headers=r.headers)
+            intents = tuple(
+                o.__class__(o.intent, self._owner_of(o.owner), o.side, o.price, o.size, o.filled, o.remaining,
+                            o.placed_at)
+                for o in p.open_intents
+            )
+        except Exception:  # noqa: BLE001 - any failure is a failed read, never an exception or an empty read
             return Portfolio(open_intents=(), positions={}, read_ok=False)
-        intents = tuple(
-            o.__class__(o.intent, self._owner_of(o.owner), o.side, o.price, o.size, o.filled, o.remaining,
-                        o.placed_at)
-            for o in p.open_intents
-        )
         return Portfolio(open_intents=intents, positions=p.positions, read_ok=True)
 
 

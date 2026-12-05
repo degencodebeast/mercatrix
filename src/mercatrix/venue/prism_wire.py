@@ -12,11 +12,12 @@ GetBook has filled 0 and size = remaining; filled amounts come from GetUserPortf
 
 from __future__ import annotations
 
+import functools
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import Any, Protocol, TypeVar
 
 from mercatrix.domain import (
     MICROS_PER_UNIT,
@@ -53,6 +54,24 @@ WIRE_ACTION_BUY = 0
 
 class WireError(ValueError):
     """A reply that does not decode. Never holds request secrets."""
+
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _only_wire_errors(fn: _F) -> _F:
+    """A decoder raises WireError only: a bad value (time out of range, bad text) is a bad reply, not a crash."""
+
+    @functools.wraps(fn)
+    def wrapped(*a: Any, **k: Any) -> Any:
+        try:
+            return fn(*a, **k)
+        except WireError:
+            raise
+        except (ValueError, OverflowError, OSError, TypeError) as e:
+            raise WireError(f"bad reply value: {type(e).__name__}") from None
+
+    return wrapped  # type: ignore[return-value]
 
 
 # --- gRPC-web framing -----------------------------------------------------------------------
@@ -165,7 +184,10 @@ def enc_str(num: int, v: str) -> bytes:
 def _str(v: int | bytes) -> str:
     if not isinstance(v, bytes):
         raise WireError("expected a string field")
-    return v.decode("utf-8")
+    try:
+        return v.decode("utf-8")
+    except UnicodeDecodeError:
+        raise WireError("invalid UTF-8 in a string field") from None
 
 
 def _int(v: int | bytes) -> int:
@@ -310,23 +332,31 @@ def _bytes(v: int | bytes) -> bytes:
     return v
 
 
+@_only_wire_errors
 def decode_book(
-    market: MarketId, body: bytes, read_at: datetime, owner_of: Callable[[str], str] | None = None
+    market: MarketId, body: bytes, read_at: datetime, owner_of: Callable[[str], str] | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> Book:
     """A whole GetBook gRPC-web reply -> Book. `owner_of` maps each owner to 0.0.x form (R99) before any compare."""
-    payload = reply_payload(body)
+    payload = reply_payload(body, headers)
     orders = tuple(
         book_order_of(o, owner_of(o.account_id) if owner_of else o.account_id) for o in decode_book_snapshot(payload)
     )
     return Book(market=market, orders=orders, read_at=read_at)
 
 
-def reply_payload(body: bytes) -> bytes:
-    """The one data frame of a unary reply. A nonzero grpc-status raises WireError (status and message only)."""
+def reply_payload(body: bytes, headers: Mapping[str, str] | None = None) -> bytes:
+    """The one data frame of a unary reply. The gRPC status may come in the HTTP headers (a trailers-only reply:
+    HTTP 200, empty body) or in the trailer frame. Any nonzero status raises WireError; a reply with no status in
+    either place also raises (it is never read as OK)."""
     data, trailers = unframe(body)
-    status = trailers.get("grpc-status", "0")
-    if status != "0":
-        raise WireError(f"grpc-status {status}: {trailers.get('grpc-message', '')[:120]}")
+    statuses = [st for st in ((headers or {}).get("grpc-status"), trailers.get("grpc-status")) if st is not None]
+    if not statuses:
+        raise WireError("no grpc-status in the headers or the trailers")
+    bad = next((st for st in statuses if st != "0"), None)
+    if bad is not None:
+        message = (headers or {}).get("grpc-message") or trailers.get("grpc-message", "")
+        raise WireError(f"grpc-status {bad}: {message[:120]}")
     if len(data) > 1:
         raise WireError("more than one data frame in a unary reply")
     return data[0] if data else b""
@@ -414,10 +444,11 @@ def encode_portfolio(positions: dict[str, tuple[int, int]], intents: list[WireIn
     return out
 
 
-def decode_portfolio(body: bytes) -> Portfolio:
+@_only_wire_errors
+def decode_portfolio(body: bytes, headers: Mapping[str, str] | None = None) -> Portfolio:
     """A whole GetUserPortfolio reply -> Portfolio (micro-shares, R129). Intents carry size = qty_shares and
     filled = shares_filled; price = paid for the side bought."""
-    payload = reply_payload(body)
+    payload = reply_payload(body, headers)
     positions: dict[PrismKey, Shares] = {}
     intents: list[BookOrder] = []
     for num, v in fields(payload):
@@ -478,10 +509,11 @@ def _closes_at(v: int | bytes) -> datetime:
     return t if t.tzinfo else t.replace(tzinfo=UTC)
 
 
-def decode_markets(body: bytes, tick: Micros) -> list[PrismMarket]:
+@_only_wire_errors
+def decode_markets(body: bytes, tick: Micros, headers: Mapping[str, str] | None = None) -> list[PrismMarket]:
     """Open markets only (is_paused false). The wire carries no tick: every market gets `tick` [I]."""
     out: list[PrismMarket] = []
-    for num, v in fields(reply_payload(body)):
+    for num, v in fields(reply_payload(body, headers)):
         if num != 1:
             continue
         vals: dict[int, int | bytes] = {}
@@ -511,6 +543,7 @@ def encode_std(message: str = "", error_code: int = 0) -> bytes:
     return enc_str(1, message) + enc_int(2, error_code)
 
 
+@_only_wire_errors
 def decode_std(payload: bytes) -> StdResponse:
     message, code = "", 0
     for num, v in fields(payload):
