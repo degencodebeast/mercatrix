@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_tick import NOW, ApproveAll, _build
+from test_tick import NOW, ApproveAll, HoldAll, _build
 from walking_feeds import use_recorded_feeds
 
 from mercatrix import agent as agent_mod
@@ -183,7 +183,8 @@ def test_ready_gate_drop_clears_same_tick(tmp_path: Path, monkeypatch: pytest.Mo
 
 def test_ready_hold_clears_same_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     ag = _agent(tmp_path, monkeypatch)
-    _make_ready(ag.ledger)  # the stub strategy Holds
+    _make_ready(ag.ledger)
+    ag.strategy = HoldAll()  # a fixed Hold at `ready`
     seen = _spy_finished(ag, monkeypatch)
     ag.tick(NOW)
     assert seen == [(WALKING_MARKET, TAG, "hold")]
