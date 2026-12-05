@@ -889,7 +889,7 @@ def test_strategy_imports_no_network_module() -> None:
         assert not {u.split(".")[0] for u in used} & {"httpx", "requests", "socket", "urllib", "anthropic"}, name
 
 
-def _named(why: str, orders: Sequence[OwnOrder]) -> list[str]:
+def _named(orders: Sequence[OwnOrder]) -> list[str]:
     """The `bid Xc` / `ask Yc` name of each order (the YES price), as the record writes it."""
     return [f"{'bid' if o.side == 'BUY_YES' else 'ask'} {yes_price(o.side, o.price) / 10_000:g}c" for o in orders]
 
