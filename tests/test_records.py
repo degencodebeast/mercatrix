@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import typing
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from conftest import PAPER_POLICY
@@ -47,6 +49,7 @@ HASH = "ab" * 32
 UAID = "uaid:aid:" + "Z" * 64 + ";uid=0;registry=hol;proto=hcs-10;nativeId=hedera:mainnet:0.0.10942344;x=" + "y" * 30
 INTENT = "01a21f39-d771-70ef-944d-5abc2cf85d99"
 TX = "0.0.10942344@1733400000.000000001"
+RUN = "01a21f39-d771-70ef-944d-5abc2cf85d99"
 
 
 def test_record_kinds() -> None:
@@ -218,3 +221,26 @@ def test_config_record_carries_run_and_ri() -> None:
     r = json.loads(encode(ConfigRecord(policy_hash=h, run_id=run, summary=config_summary(p)), h, UAID, {"t": T0}))
     assert r["run"] == run
     assert r["ri"] == run.replace("-", "")[-8:] == "2cf85d99"
+
+
+def test_config_record_lists_stale_windows_and_ewma(tmp_path: Path) -> None:
+    """R54, R126: the config record shows the 4 stale windows and the 3 EWMA values as loaded."""
+    p, h = load_policy(str(PAPER_POLICY))
+    r = json.loads(encode(ConfigRecord(policy_hash=h, run_id=RUN, summary=config_summary(p)), h, UAID, {"t": T0}))
+    cfg = r["cfg"]
+    assert cfg["sw"] == {"deribit": p.stale_deribit_s, "polymarket": p.stale_polymarket_s,
+                         "saucerswap": p.stale_saucerswap_s, "chainlink": p.stale_chainlink_s}
+    assert cfg["ewma"] == {"s0": p.ewma_sigma0, "hl": p.ewma_half_life_s, "fl": p.ewma_floor}
+    assert (cfg["sw"]["saucerswap"], cfg["ewma"]["s0"]) == (360.0, 0.7)
+
+
+def test_config_record_worst_case_under_1024(tmp_path: Path) -> None:
+    """R6: long float values in every numeric field and 4 long Seed accounts still encode < 1024 B."""
+    p, h = load_policy(str(PAPER_POLICY))
+    long_num = {f.name: 0.123456789012345 for f in dataclasses.fields(p)
+                if isinstance(getattr(p, f.name), float) and not isinstance(getattr(p, f.name), bool)}
+    worst = dataclasses.replace(p, **long_num, seed_accounts=("0.0.99999999999",) * 4,
+                                prism_contract_id="0.0.99999999999", usdc_token_id="0.0.99999999999",
+                                stale_resume_ticks=999999, breaker_trips_to_halt=999999)
+    n = len(encode(ConfigRecord(policy_hash=h, run_id=RUN, summary=config_summary(worst)), h, UAID, {"t": T0}))
+    assert n < MAX_RECORD_BYTES, n

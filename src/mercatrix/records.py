@@ -128,6 +128,14 @@ def config_summary(p: Policy) -> dict[str, object]:
         "seed": list(p.seed_accounts),
         "prism": p.prism_contract_id,
         "usdc": p.usdc_token_id,
+        # R126 stale window per venue (s); R54 EWMA sigma0, half-life (s), floor
+        "sw": {
+            "deribit": p.stale_deribit_s,
+            "polymarket": p.stale_polymarket_s,
+            "saucerswap": p.stale_saucerswap_s,
+            "chainlink": p.stale_chainlink_s,
+        },
+        "ewma": {"s0": p.ewma_sigma0, "hl": p.ewma_half_life_s, "fl": p.ewma_floor},
     }
 
 
