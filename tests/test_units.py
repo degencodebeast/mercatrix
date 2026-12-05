@@ -92,7 +92,7 @@ def test_conversion_matches_prototype_order() -> None:
 
 
 def _gone_with_growth(tmp_path: object, growth: int) -> tuple[list[tuple[str, str]], OrderLedger]:
-    from ledger_helpers import at, new_ledger, reconcile
+    from ledger_helpers import at, new_ledger
 
     from mercatrix.domain import Book, BookOrder, IntentId, PrismKey
 
@@ -102,7 +102,7 @@ def _gone_with_growth(tmp_path: object, growth: int) -> tuple[list[tuple[str, st
     shown = BookOrder(i, "0.0.1", "BUY_YES", Micros(450_000), Shares(2_222_222), Shares(0), Shares(2_222_222), None)
     key = PrismKey(M, "YES")
     led.reconcile({M: Book(M, (shown,), at(1))}, Portfolio((), {key: Shares(5)}, True), at(1))
-    reconcile(led, at(11), {M: ()})  # miss 1 (positions read as given below)
+    led.reconcile({M: Book(M, (), at(11))}, Portfolio((), {key: Shares(5)}, True), at(11))  # miss 1
     p = Portfolio((), {key: Shares(5 + growth)}, True)
     return list(led.reconcile({M: Book(M, (), at(21))}, p, at(21))), led
 

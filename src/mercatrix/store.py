@@ -22,6 +22,9 @@ EventKind = Literal[
     "rearm_request",  # written by CLI rearm; applied by the agent
     "stale_episode", "review", "status", "rule_text", "identity_result", "cash_baseline",
     "cash_adjust_request", "request_applied", "order_cancel_resend",
+    "order_final",  # an own order reached CANCELED, FILLED or FAILED (the ledger rebuilds open orders, R128)
+    "position_offset",  # R128: written once, at the account's first-ever good portfolio read
+    "pool_absorb",  # R128: growth a HALT could not attribute, kept out of every later claim
 ]
 # stop_request, rearm_request and cash_adjust_request data carry a unique "request_id".
 # llm_spend data carries {"bucket": "agent" | "try"}. web writes ONLY stop_request and llm_spend(bucket=try).

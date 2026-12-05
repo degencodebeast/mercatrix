@@ -294,7 +294,8 @@ def test_fills_survive_restart(tmp_path: Path) -> None:
     assert [f.fill_id for f in again.fills()] == [f.fill_id for f in led.fills()]
     assert again.view().inventory == {M: pytest.approx(1.5 * 0.40)}
     assert again.entry_price(M) == pytest.approx(0.4)
-    assert again.view().orders == ()  # orders do not survive restart (cancel-all at start)
+    rebuilt = again.view().orders  # R128: an order still open in the Store is rebuilt (cancel-all then sees it)
+    assert [(o.intent, o.state, o.filled) for o in rebuilt] == [(IntentId("i-1"), OrderState.PARTIAL, sh(1.5))]
 
 
 # --- R20 --------------------------------------------------------------------------------------
@@ -643,8 +644,12 @@ def test_buy_no_grows_no_position(tmp_path: Path) -> None:
     """Our ask (BUY_NO) fills only into the NO position: YES growth does not count for it."""
     led, _ = new_ledger(tmp_path)
     place(led, "i-ask", side="BUY_NO", price=300_000, size=1.0)
-    problems = _gone(led, (bo("i-ask", side="BUY_NO", price=300_000),), {}, {yes(): 1.0})
-    assert [c for c, _ in problems] == ["reconcile_mismatch"]
+    reconcile(led, at(5), {M: (bo("i-ask", side="BUY_NO", price=300_000),)}, positions={})
+    p15 = reconcile(led, at(15), {M: ()}, positions={yes(): 1.0})
+    p25 = reconcile(led, at(25), {M: ()}, positions={yes(): 1.0})
+    # YES grew with no YES order to explain it (HALT at once); then the ask leaves with no NO growth (HALT)
+    assert [d for _, d in p15] == ["m-1 YES position grew 1000000 micro-shares with no order to explain it"]
+    assert [c for c, _ in p25] == ["reconcile_mismatch"] and "i-ask" in p25[0][1]
     assert state_of(led, "i-ask") == OrderState.CANCELED and list(led.fills()) == []
     (tmp_path / "b").mkdir()
     led2, _ = new_ledger(tmp_path / "b")

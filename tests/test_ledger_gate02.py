@@ -9,7 +9,6 @@ from ledger_helpers import M, at, bo, new_ledger, place, reconcile, sh, state_of
 
 from mercatrix.domain import IntentId, Micros, OrderState, SubmitResult, Usd, to_micro_shares
 from mercatrix.ledger import OrderLedger
-from mercatrix.policy import Policy
 
 
 def _cancel(led: OrderLedger, intent: str, s: float) -> None:
@@ -63,21 +62,17 @@ def test_a1b_shares_filled_used_when_book_shows_order(tmp_path: Path) -> None:
 
 
 def test_unknown_baseline_halts(tmp_path: Path) -> None:
-    """Restart with an old YES position (fills in the Store); the first read of the run comes after the place
-    and never shows the order; the position never grew. Unknown baseline -> HALT, no inferred fill."""
+    """F2 with a stored offset: only an order placed before the account's FIRST-EVER good read has no baseline (the
+    offset written at that read would swallow its fill). Gone without ever being shown -> HALT, no inferred fill."""
     led, store = new_ledger(tmp_path)
-    place(led, "old", size=1.0)
-    reconcile(led, at(1), {M: (bo("old", filled=1.0),)}, positions={yes(): 1.0})
-    assert state_of(led, "old") == OrderState.FILLED
-    led2 = OrderLedger(Policy(mode="PAPER"), store)  # restart: fills fold from the Store
-    assert led2.position(M) == sh(1.0)
-    place(led2, "new", size=1.0, now=at(100))  # no good read yet in this run
-    p1 = reconcile(led2, at(110), {M: ()}, positions={yes(): 1.0})
-    p2 = reconcile(led2, at(120), {M: ()}, positions={yes(): 1.0})
+    place(led, "new", size=1.0, now=at(0))  # fresh account: no offset yet
+    p1 = reconcile(led, at(10), {M: ()}, positions={yes(): 1.0})  # first-ever read: offset = 1.0
+    p2 = reconcile(led, at(20), {M: ()}, positions={yes(): 1.0})
     assert [c for c, _ in p1 + p2] == ["reconcile_mismatch"]
     assert "baseline" in (p1 + p2)[0][1]
-    assert led2.position(M) == sh(1.0)
-    assert state_of(led2, "new") == OrderState.CANCELED
+    assert led.position(M) == 0 and list(led.fills()) == []
+    assert state_of(led, "new") == OrderState.CANCELED
+    assert len(list(store.events("position_offset"))) == 1
 
 
 # --- F3: the growth check for a gone PENDING_CANCEL order ---------------------------------------------------
