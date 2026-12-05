@@ -1,0 +1,181 @@
+"""R9: the signer signs only the four allowed kinds with fixed targets; body checks; key text never leaks."""
+
+from __future__ import annotations
+
+import pytest
+from hiero_sdk_python import PrivateKey
+from hiero_sdk_python.hapi.services import basic_types_pb2 as bt
+from hiero_sdk_python.hapi.services import crypto_transfer_pb2 as ct
+from hiero_sdk_python.hapi.services import crypto_update_pb2 as cu
+from hiero_sdk_python.hapi.services import transaction_pb2
+from hypothesis import given
+from hypothesis import strategies as st
+
+from mercatrix.domain import Usd
+from mercatrix.secrets import Secrets
+from mercatrix.venue.chain import approve_body, contract_call_body, topic_submit_body
+from mercatrix.venue.signer import AllowlistSigner, SignRefused, SignRequest, TxKind
+
+USDC = "0.0.456858"
+PRISM = "0.0.10942279"
+TOPIC = "0.0.11735488"
+OWNER = "0.0.1001"
+CAP = Usd(4.0)
+ALLOW: dict[TxKind, str] = {
+    "token_approve_usdc": USDC,
+    "contract_call_prism": PRISM,
+    "topic_message_submit": TOPIC,
+    "prism_login_challenge": "prism",
+}
+
+
+def _key() -> tuple[PrivateKey, str]:
+    k = PrivateKey.generate("ed25519")  # throwaway key, made in the test, never stored
+    return k, k.to_string_der()
+
+
+def _signer(key_text: str | None = None) -> AllowlistSigner:
+    if key_text is None:
+        key_text = _key()[1]
+    return AllowlistSigner(Secrets(role="agent", hedera_operator_key=key_text), ALLOW, CAP)
+
+
+def _transfer_body() -> bytes:
+    a = bt.AccountID(shardNum=0, realmNum=0, accountNum=1001)
+    b = bt.AccountID(shardNum=0, realmNum=0, accountNum=666)
+    transfers = bt.TransferList(accountAmounts=[bt.AccountAmount(accountID=a, amount=-5),
+                                                bt.AccountAmount(accountID=b, amount=5)])
+    return transaction_pb2.TransactionBody(cryptoTransfer=ct.CryptoTransferTransactionBody(transfers=transfers)
+                                           ).SerializeToString()
+
+
+def _token_transfer_body() -> bytes:
+    tl = bt.TokenTransferList(token=bt.TokenID(shardNum=0, realmNum=0, tokenNum=456858), transfers=[
+        bt.AccountAmount(accountID=bt.AccountID(shardNum=0, realmNum=0, accountNum=1001), amount=-4_000_000),
+        bt.AccountAmount(accountID=bt.AccountID(shardNum=0, realmNum=0, accountNum=666), amount=4_000_000)])
+    return transaction_pb2.TransactionBody(cryptoTransfer=ct.CryptoTransferTransactionBody(tokenTransfers=[tl])
+                                           ).SerializeToString()
+
+
+def _account_update_body() -> bytes:
+    return transaction_pb2.TransactionBody(cryptoUpdateAccount=cu.CryptoUpdateTransactionBody(
+        accountIDToUpdate=bt.AccountID(shardNum=0, realmNum=0, accountNum=1001))).SerializeToString()
+
+
+GOOD = [
+    SignRequest("token_approve_usdc", USDC, approve_body(USDC, OWNER, PRISM, 4_000_000), CAP),
+    SignRequest("contract_call_prism", PRISM, contract_call_body(PRISM, b"\x40\x52\x6e\x47" + bytes(32)), None),
+    SignRequest("topic_message_submit", TOPIC, topic_submit_body(TOPIC, b'{"k":"hold"}'), None),
+    SignRequest("prism_login_challenge", "prism", b"123456789012", None),
+]
+
+BAD = {
+    "crypto_transfer_as_approve": SignRequest("token_approve_usdc", USDC, _transfer_body(), CAP),
+    "crypto_transfer_as_call": SignRequest("contract_call_prism", PRISM, _transfer_body(), None),
+    "token_transfer_as_submit": SignRequest("topic_message_submit", TOPIC, _token_transfer_body(), None),
+    "account_update_as_call": SignRequest("contract_call_prism", PRISM, _account_update_body(), None),
+    "approve_over_cap": SignRequest("token_approve_usdc", USDC, approve_body(USDC, OWNER, PRISM, 5_000_000),
+                                    Usd(5.0)),
+    "approve_body_over_cap": SignRequest("token_approve_usdc", USDC, approve_body(USDC, OWNER, PRISM, 5_000_000),
+                                         CAP),
+    "approve_other_spender": SignRequest("token_approve_usdc", USDC, approve_body(USDC, OWNER, "0.0.666", 4_000_000),
+                                         CAP),
+    "approve_other_token": SignRequest("token_approve_usdc", USDC,
+                                       approve_body("0.0.999", OWNER, PRISM, 4_000_000), CAP),
+    "other_contract_target": SignRequest("contract_call_prism", "0.0.666", contract_call_body("0.0.666", b""), None),
+    "other_contract_body": SignRequest("contract_call_prism", PRISM, contract_call_body("0.0.666", b""), None),
+    "call_with_hbar": SignRequest("contract_call_prism", PRISM, contract_call_body(PRISM, b"", 1), None),
+    "other_topic_target": SignRequest("topic_message_submit", "0.0.7", topic_submit_body("0.0.7", b"x"), None),
+    "other_topic_body": SignRequest("topic_message_submit", TOPIC, topic_submit_body("0.0.7", b"x"), None),
+    "login_tx_body": SignRequest("prism_login_challenge", "prism", _transfer_body(), None),
+    "login_other_target": SignRequest("prism_login_challenge", "other", b"123", None),
+    "amount_on_call": SignRequest("contract_call_prism", PRISM, contract_call_body(PRISM, b""), Usd(1.0)),
+    "garbage_body": SignRequest("topic_message_submit", TOPIC, b"\xff\xff\xff", None),
+}
+
+
+@pytest.mark.parametrize("name", sorted(BAD))
+def test_signer_rejects_transfer(name: str) -> None:
+    """R9: transfers, account updates, approve > cap, other contract, other topic -> SignRefused."""
+    k, text = _key()
+    s = _signer(text)
+    with pytest.raises(SignRefused) as e:
+        s.sign(BAD[name])
+    assert text not in str(e.value) and k.to_string_raw() not in str(e.value)
+
+
+@pytest.mark.parametrize("req", GOOD, ids=[r.kind for r in GOOD])
+def test_signer_signs_allowed_kinds(req: SignRequest) -> None:
+    k, text = _key()
+    sig = _signer(text).sign(req)
+    assert k.public_key().verify(sig, req.body) is None  # raises on a bad signature
+
+
+def test_signer_refuses_kind_missing_from_allowlist() -> None:
+    s = AllowlistSigner(Secrets(role="agent", hedera_operator_key=_key()[1]), {"token_approve_usdc": USDC}, CAP)
+    with pytest.raises(SignRefused, match="not on the allowlist"):
+        s.sign(GOOD[2])
+
+
+def test_signer_empty_topic_entry_refuses() -> None:
+    """PAPER has no HCS topic: an empty allowlist entry refuses every topic message."""
+    allow = dict(ALLOW)
+    allow["topic_message_submit"] = ""
+    s = AllowlistSigner(Secrets(role="agent", hedera_operator_key=_key()[1]), allow, CAP)
+    with pytest.raises(SignRefused):
+        s.sign(SignRequest("topic_message_submit", "", topic_submit_body(TOPIC, b"x"), None))
+
+
+@pytest.mark.parametrize("bad_key", ["not-a-key-SECRETVALUE", "302e020100300506032b6570SECRET", "0x1234zz"])
+def test_key_parse_error_hides_key(bad_key: str) -> None:
+    s = _signer(bad_key)
+    with pytest.raises(SignRefused) as e:
+        s.sign(GOOD[3])
+    assert "did not parse" in str(e.value)
+    assert bad_key not in str(e.value) and "SECRET" not in str(e.value)
+    assert e.value.__cause__ is None and e.value.__suppress_context__
+
+
+def test_no_key_refuses() -> None:
+    s = AllowlistSigner(Secrets(role="agent"), ALLOW, CAP)
+    with pytest.raises(SignRefused, match="no operator key"):
+        s.sign(GOOD[3])
+
+
+def test_signer_repr_has_no_key() -> None:
+    _, text = _key()
+    assert text not in repr(_signer(text))
+
+
+_kinds = st.sampled_from(["token_approve_usdc", "contract_call_prism", "topic_message_submit", "transfer"])
+_targets = st.sampled_from([USDC, PRISM, TOPIC, "0.0.666", "0.0.7"])
+
+
+@given(kind=_kinds, target=_targets, body_target=_targets, amount=st.integers(0, 10_000_000),
+       hbar=st.integers(0, 3))
+def test_signer_signs_only_exact_allowed_shapes(kind: str, target: str, body_target: str, amount: int,
+                                                 hbar: int) -> None:
+    """Property: a request is signed iff it is an allowed kind, its target and body target are the fixed ones,
+    and (approve) the amount is exactly the cap, (call) no HBAR is sent."""
+    if kind == "token_approve_usdc":
+        req = SignRequest("token_approve_usdc", target, approve_body(body_target, OWNER, PRISM, amount),
+                          Usd(amount / 1_000_000))
+        ok = target == USDC and body_target == USDC and amount == 4_000_000
+    elif kind == "contract_call_prism":
+        req = SignRequest("contract_call_prism", target, contract_call_body(body_target, b"", hbar), None)
+        ok = target == PRISM and body_target == PRISM and hbar == 0
+    elif kind == "topic_message_submit":
+        req = SignRequest("topic_message_submit", target, topic_submit_body(body_target, b"m"), None)
+        ok = target == TOPIC and body_target == TOPIC
+    else:
+        req = SignRequest("contract_call_prism", target, _transfer_body(), None)
+        ok = False
+    s = _signer(SIGNER_KEY)
+    if ok:
+        assert s.sign(req)
+    else:
+        with pytest.raises(SignRefused):
+            s.sign(req)
+
+
+SIGNER_KEY = PrivateKey.generate("ed25519").to_string_der()  # throwaway, module scope for the property test

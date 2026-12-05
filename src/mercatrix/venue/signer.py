@@ -1,16 +1,35 @@
-"""The ONLY holder of the private key. Deny by default. Lane 1, ticket 3."""
+"""The ONLY holder of the private key. Deny by default (R9). Lane 1, ticket 3.
+
+The signer signs only four kinds, each with a fixed target from the allowlist (Policy ids and our HCS topic):
+- `token_approve_usdc`: a CryptoApproveAllowance body with exactly one token allowance: USDC to the Prism
+  contract, amount == the capital cap (and the request's amount_usd == cap);
+- `contract_call_prism`: a ContractCall body to the Prism contract that sends no HBAR;
+- `topic_message_submit`: a ConsensusSubmitMessage body to our topic;
+- `prism_login_challenge`: the Prism login challenge, a short numeric string [E research 07: the
+  challenge is a numeric string]. 03w fixes the exact login message; the check here stays.
+Each Hedera kind is checked on the body bytes the SDK asks us to sign (TransactionBody), not on the request
+label, so a transfer or an account update can never pass as an allowed kind. Every refusal message names the
+kind and rule only; it never holds key text.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Literal
 
-from mercatrix.domain import Usd
+from google.protobuf.message import DecodeError  # type: ignore[import-untyped]
+from hiero_sdk_python import PrivateKey  # type: ignore[import-untyped]
+from hiero_sdk_python.crypto.public_key import PublicKey  # type: ignore[import-untyped]
+from hiero_sdk_python.hapi.services import transaction_pb2  # type: ignore[import-untyped]
+
+from mercatrix.domain import MICROS_PER_UNIT, Usd, usd_micros
 from mercatrix.secrets import Secrets
 
-STUB = True
-
 TxKind = Literal["token_approve_usdc", "contract_call_prism", "topic_message_submit", "prism_login_challenge"]
+KeyType = Literal["ED25519", "ECDSA_SECP256K1"]
+
+LOGIN_TARGET = "prism"
+MAX_CHALLENGE_BYTES = 128
 
 
 class SignRefused(Exception):
@@ -25,13 +44,101 @@ class SignRequest:
     amount_usd: Usd | None  # approve only: must equal Policy.capital_cap_usd
 
 
-class AllowlistSigner:
-    """Signs only the four kinds above, each with a fixed target. Stub: refuses everything."""
+def _id3(shard: int, realm: int, num: int) -> str:
+    return f"{shard}.{realm}.{num}"
 
-    def __init__(self, secrets: Secrets, allow: dict[TxKind, str], cap: Usd) -> None:
+
+class AllowlistSigner:
+    """Signs only the four kinds above, each with a fixed target."""
+
+    def __init__(self, secrets: Secrets, allow: dict[TxKind, str], cap: Usd, key_type: KeyType | None = None) -> None:
         self._secrets = secrets  # key from Secrets (R83), never an env read
         self.allow = dict(allow)
         self.cap = cap
+        self.key_type = key_type
+        self._key: PrivateKey | None = None
+
+    def __repr__(self) -> str:
+        return f"AllowlistSigner(kinds={sorted(self.allow)})"
+
+    # --- key ----------------------------------------------------------------------------------
+
+    def _private_key(self) -> PrivateKey:
+        if self._key is None:
+            text = self._secrets.hedera_operator_key
+            if not text:
+                raise SignRefused("no operator key loaded (HEDERA_OPERATOR_KEY)")
+            try:
+                if self.key_type == "ECDSA_SECP256K1":
+                    self._key = PrivateKey.from_string_ecdsa(text.removeprefix("0x"))
+                elif self.key_type == "ED25519":
+                    self._key = PrivateKey.from_string_ed25519(text.removeprefix("0x"))
+                else:
+                    self._key = PrivateKey.from_string(text)
+            except Exception:  # noqa: BLE001 - any parse error; the message must not carry key text
+                raise SignRefused("operator key did not parse") from None  # never echo the key
+        return self._key
+
+    def public_key(self) -> PublicKey:
+        return self._private_key().public_key()
+
+    # --- the check ----------------------------------------------------------------------------
+
+    def check(self, req: SignRequest) -> None:
+        """Raises SignRefused unless the request is one of the four allowed kinds with its fixed target."""
+        target = self.allow.get(req.kind)
+        if not target:
+            raise SignRefused(f"kind {req.kind!r} is not on the allowlist")
+        if req.target != target:
+            raise SignRefused(f"{req.kind}: target {req.target!r} is not the allowed target")
+        if req.kind != "token_approve_usdc" and req.amount_usd is not None:
+            raise SignRefused(f"{req.kind}: an amount is only allowed on the USDC approve")
+        if req.kind == "prism_login_challenge":
+            if not (0 < len(req.body) <= MAX_CHALLENGE_BYTES and req.body.isdigit()):
+                raise SignRefused("prism_login_challenge: the challenge must be a short numeric string")
+            return
+        try:
+            body = transaction_pb2.TransactionBody.FromString(req.body)
+        except DecodeError:
+            raise SignRefused(f"{req.kind}: body is not a Hedera transaction body") from None
+        data = body.WhichOneof("data")
+        if req.kind == "token_approve_usdc":
+            self._check_approve(req, body, data, target)
+        elif req.kind == "contract_call_prism":
+            if data != "contractCall":
+                raise SignRefused(f"contract_call_prism: body is {data}, not a contract call")
+            c = body.contractCall.contractID
+            if c.WhichOneof("contract") != "contractNum" or _id3(c.shardNum, c.realmNum, c.contractNum) != target:
+                raise SignRefused("contract_call_prism: other contract")
+            if body.contractCall.amount != 0:
+                raise SignRefused("contract_call_prism: a contract call may not send HBAR")
+        elif req.kind == "topic_message_submit":
+            if data != "consensusSubmitMessage":
+                raise SignRefused(f"topic_message_submit: body is {data}, not a topic message")
+            t = body.consensusSubmitMessage.topicID
+            if _id3(t.shardNum, t.realmNum, t.topicNum) != target:
+                raise SignRefused("topic_message_submit: other topic")
+
+    def _check_approve(self, req: SignRequest, body: transaction_pb2.TransactionBody, data: str | None,
+                       token: str) -> None:
+        cap = usd_micros(self.cap)
+        if req.amount_usd is None or usd_micros(req.amount_usd) != cap:
+            raise SignRefused("token_approve_usdc: amount must equal the capital cap")
+        if data != "cryptoApproveAllowance":
+            raise SignRefused(f"token_approve_usdc: body is {data}, not an allowance approve")
+        a = body.cryptoApproveAllowance
+        if len(a.cryptoAllowances) or len(a.nftAllowances) or len(a.tokenAllowances) != 1:
+            raise SignRefused("token_approve_usdc: exactly one token allowance, nothing else")
+        ta = a.tokenAllowances[0]
+        if _id3(ta.tokenId.shardNum, ta.tokenId.realmNum, ta.tokenId.tokenNum) != token:
+            raise SignRefused("token_approve_usdc: other token")
+        sp = ta.spender
+        spender = self.allow.get("contract_call_prism", "")
+        if sp.WhichOneof("account") != "accountNum" or _id3(sp.shardNum, sp.realmNum, sp.accountNum) != spender:
+            raise SignRefused("token_approve_usdc: spender is not the Prism contract")
+        if ta.amount != cap * 1_000_000 // MICROS_PER_UNIT:  # USDC has 6 decimals: micro-USD == base units
+            raise SignRefused("token_approve_usdc: body amount must equal the capital cap")
 
     def sign(self, req: SignRequest) -> bytes:
-        raise SignRefused("stub signer refuses every request")
+        self.check(req)
+        return self._private_key().sign(req.body)
