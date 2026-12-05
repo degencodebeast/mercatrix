@@ -1,4 +1,4 @@
-"""OrderLedger: own orders, their states, fills and inventory (R14-R24, R106). Lane 1, ticket 2.
+"""OrderLedger: own orders, their states, fills and inventory (R14-R24, R106, R128). Lane 1, ticket 2.
 
 Sole writer of own orders. Every change that has a Store event kind appends that event FIRST, then changes
 memory (R17, R19): a failed write leaves the ledger as it was. Orders do not survive a restart (cancel-all at
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import typing
 from collections.abc import Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal
@@ -20,6 +21,7 @@ from mercatrix.domain import (
     MICROS_PER_UNIT,
     Book,
     BookOrder,
+    CauseTag,
     FillEvent,
     IntentId,
     LedgerView,
@@ -28,6 +30,7 @@ from mercatrix.domain import (
     OrderState,
     OwnOrder,
     Portfolio,
+    PrismKey,
     Prob,
     RepriceState,
     Side,
@@ -41,6 +44,7 @@ if TYPE_CHECKING:
     from mercatrix.store import Store
 
 EPS = 1e-9  # USD sizes come from the venue as decimals; compare with a tolerance far below one Micro
+SHARE_TOL = 1.0 / MICROS_PER_UNIT  # R128: the venue rounds positions to whole micro-shares
 
 # R15 (Q1): status ranks. An update to a lower rank is stale and is rejected. Two exceptions, both explicit:
 # a cancel REJECTED by the API (PENDING_CANCEL -> OPEN/PARTIAL) and a fill (any live state -> FILLED).
@@ -57,7 +61,32 @@ RANK: dict[OrderState, int] = {
 FINISHED = frozenset({OrderState.CANCELED, OrderState.FILLED, OrderState.FAILED})
 GONE_FOR_REPRICE = frozenset({OrderState.CANCELED, OrderState.FILLED})  # R23 (H2): both count as gone
 
-RepriceOutcome = Literal["placed", "gate_drop", "would_cross", "hold", "send_failed"]
+# R23 (Q-02-4): every end of a Reprice place phase. The agent reports one per `ready` market per tick.
+RepriceOutcome = Literal["placed", "gate_drop", "would_cross", "hold", "stopped", "partial", "error"]
+
+Problem = tuple[CauseTag, str]
+
+# R18 (Q-02-1): the agent halts once per tick; the cause is the highest-ranked problem, not the first listed.
+HALT_RANK: tuple[CauseTag, ...] = ("unknown_submit", "cancel_not_working", "reconcile_mismatch")
+
+
+def halt_cause(problems: Sequence[Problem]) -> CauseTag:
+    """The one HALT cause for a tick's reconcile problems, by HALT_RANK."""
+    causes = {c for c, _ in problems}
+    for c in HALT_RANK:
+        if c in causes:
+            return c
+    raise ValueError("halt_cause needs at least one problem")
+
+
+def halt_detail(problems: Sequence[Problem]) -> str:
+    """Every problem, for the `state` record detail."""
+    return "; ".join(f"{c}: {d}" for c, d in problems)
+
+
+def position_key(market: MarketId, side: Side) -> PrismKey:
+    """R128: the position an order grows when it fills. BUY_YES grows `yes`; BUY_NO (our ask) grows `no`."""
+    return PrismKey(market, "YES" if side == "BUY_YES" else "NO")
 
 
 class PlaceRefused(ValueError):
@@ -136,6 +165,10 @@ class OrderLedger:
         self._entry: dict[MarketId, float | None] = {}
         self._book_at: dict[MarketId, datetime] = {}  # read time of the last book applied per market (R18)
         self.reconciled_through: datetime | None = None  # R19 complete-through mark: last full good read
+        self._pos: dict[PrismKey, float] = {}  # R128: positions from the last good portfolio read
+        self._counted: dict[PrismKey, float] = {}  # R128: fill size counted per position key, all time
+        self._base: dict[IntentId, tuple[float, float]] = {}  # R128: (position, counted) when last seen
+        self._reported: set[tuple[CauseTag, IntentId]] = set()  # each problem is reported once
         for e in store.events("fill"):
             self._fold(_fill_from(e.data))
 
@@ -211,6 +244,7 @@ class OrderLedger:
             state=OrderState.PENDING_CREATE, missed_reads=0, created_at=now, ack_at=None, cancel_sent_at=None,
             gone_at=None, fair_at_quote=fair, reprice_tag=None, cancel_sends=0,
         )
+        self._base[intent] = self._snapshot(position_key(market, side))
         if reprice_id is not None:
             self._drop_tags(market, reprice_id)
 
@@ -290,8 +324,10 @@ class OrderLedger:
     # --- reprice tags (R23, F2) ---------------------------------------------------------------
 
     def reprice_finished(self, market: MarketId, reprice_id: IntentId, outcome: RepriceOutcome, now: datetime) -> None:
-        """Whatever happened to the place phase (placed, gate drop, would_cross, Hold, send failed), the market's
-        tags for this Reprice are dropped, so the next view() reads `none`."""
+        """Whatever happened to the place phase (RepriceOutcome), the market's tags for this Reprice are dropped,
+        so the next view() reads `none` (F2, Q-02-4). The agent calls it in the same tick."""
+        if outcome not in typing.get_args(RepriceOutcome):
+            raise ValueError(f"unknown reprice outcome {outcome!r}")
         self._drop_tags(market, reprice_id)
 
     def _drop_tags(self, market: MarketId, reprice_id: IntentId) -> None:
@@ -301,35 +337,46 @@ class OrderLedger:
 
     # --- reconcile (R15, R16, R18, R22, R24) --------------------------------------------------
 
-    def reconcile(self, books: dict[MarketId, Book], portfolio: Portfolio, now: datetime) -> list[str]:
+    def reconcile(self, books: dict[MarketId, Book], portfolio: Portfolio, now: datetime) -> list[Problem]:
         """Apply one good read. Snapshot first: every own order the books show is updated before any miss is
         counted. A book whose read time is not newer than the last applied one for its market is the same
         snapshot again and changes nothing (R18). A market absent from `books` was not read: no miss (R22).
-        Returns mismatch problems; the agent HALTs on any (never a market Pull)."""
+        An open intent of the portfolio counts as shown (its fills come from shares_filled, R128).
+        Returns (cause, detail) problems; the agent HALTs once on any, cause by HALT_RANK (never a market Pull).
+        A problem about one order is reported once."""
         fresh = {m: b for m, b in books.items() if m not in self._book_at or b.read_at > self._book_at[m]}
         shown: dict[IntentId, tuple[MarketId, BookOrder]] = {}
         for m, b in books.items():
             for x in b.orders:
                 shown[x.intent] = (m, x)
-        listed = {x.intent for x in portfolio.open_intents}
-        problems: list[str] = []
+        listed = {x.intent: x for x in portfolio.open_intents}
+        self._pos = dict(portfolio.positions)
+        problems: list[Problem] = []
         missing: list[OwnOrder] = []
         for o in list(self._orders.values()):
             hit = shown.get(o.intent)
+            if hit is None and o.intent in listed:
+                hit = (o.market, listed[o.intent])
             if hit is not None and (hit[0] in fresh or o.market in fresh):
                 m, x = hit
                 if m != o.market or x.side != o.side or x.price != o.price or abs(x.size - o.size) > EPS:
-                    problems.append(f"identity_conflict {o.intent}: ours {o.market} {o.side} {o.price} {o.size}, "
-                                    f"venue {m} {x.side} {x.price} {x.size}")
+                    self._report(problems, "reconcile_mismatch", o.intent,
+                                 f"identity conflict {o.intent}: ours {o.market} {o.side} {o.price} {o.size}, "
+                                 f"venue {m} {x.side} {x.price} {x.size}")
                 elif o.state in FINISHED:
                     if o.state != OrderState.FILLED:
-                        problems.append(f"finished order {o.intent} ({o.state}) is in the book again")
+                        self._report(problems, "reconcile_mismatch", o.intent,
+                                     f"finished order {o.intent} ({o.state}) is in the book again")
                 else:
-                    self._seen(o, x, now)
-            elif hit is None and o.market in fresh and o.state in LIVE_STATES and o.intent not in listed:
+                    self._seen(o, x, now, problems)
+            elif hit is None and o.market in fresh and o.state in LIVE_STATES:
                 missing.append(o)
+        gone: dict[PrismKey, list[OwnOrder]] = {}
         for o in missing:
-            self._missed(self._orders[o.intent], now)
+            if self._missed(self._orders[o.intent], now, problems):
+                gone.setdefault(position_key(o.market, o.side), []).append(self._orders[o.intent])
+        for key, orders in gone.items():
+            self._infer(key, orders, now, problems)
         for m, b in fresh.items():
             self._book_at[m] = b.read_at
         self.reconciled_through = now
@@ -339,7 +386,15 @@ class OrderLedger:
         """R22 (Q11): a failed read is not a missed read. No miss count, no state and no mark changes."""
         return
 
-    def _seen(self, o: OwnOrder, x: BookOrder, now: datetime) -> None:
+    def _report(self, problems: list[Problem], cause: CauseTag, intent: IntentId, detail: str) -> None:
+        if (cause, intent) not in self._reported:
+            self._reported.add((cause, intent))
+            problems.append((cause, detail))
+
+    def _snapshot(self, key: PrismKey) -> tuple[float, float]:
+        return self._pos.get(key, 0.0), self._counted.get(key, 0.0)
+
+    def _seen(self, o: OwnOrder, x: BookOrder, now: datetime, problems: list[Problem]) -> None:
         if x.filled > o.filled + EPS:  # filled size never decreases (R15): a lower value is stale
             self._book_fill(o, x.filled, now)
             o = self._orders[o.intent]
@@ -349,20 +404,70 @@ class OrderLedger:
         if state in (OrderState.PENDING_CREATE, OrderState.UNKNOWN_SUBMIT, OrderState.OPEN):
             state = OrderState.PARTIAL if o.filled > EPS else OrderState.OPEN
         self._set(o, state=state, missed_reads=0)  # PENDING_CANCEL stays while the book shows it (R15)
+        self._base[o.intent] = self._snapshot(position_key(o.market, o.side))
+        if (
+            state == OrderState.PENDING_CANCEL
+            and o.cancel_sends >= self.policy.cancel_resend_max
+            and o.cancel_sent_at is not None
+            and (now - o.cancel_sent_at).total_seconds() >= self.policy.cancel_resend_after_s
+        ):  # R106 (H3): a 4th resend is due and the order is still on the book
+            self._report(problems, "cancel_not_working", o.intent,
+                         f"{o.intent} still in the book after {o.cancel_sends} cancel resends")
 
-    def _missed(self, o: OwnOrder, now: datetime) -> None:
+    def _missed(self, o: OwnOrder, now: datetime, problems: list[Problem]) -> bool:
+        """Counts one missed read. Returns True when an OPEN or PARTIAL order with no cancel sent is now gone
+        (R128 decides what that means)."""
+        n = o.missed_reads + 1
         if o.state in (OrderState.PENDING_CREATE, OrderState.UNKNOWN_SUBMIT):
             if (now - o.created_at).total_seconds() < self.policy.pending_lookup_after_s:
-                return  # R18: look a missing pending order up only after pending_lookup_after_s
-            self._set(o, missed_reads=o.missed_reads + 1)  # never FAILED by a read (R18, R24)
-        elif o.state == OrderState.PENDING_CANCEL:
-            n = o.missed_reads + 1
+                return False  # R18: look a missing pending order up only after pending_lookup_after_s
+            self._set(o, missed_reads=n)  # never FAILED by a read (R18, R24)
+            if n >= self.policy.gone_after_missed_reads:
+                self._report(problems, "unknown_submit", o.intent,
+                             f"{o.intent} ({o.state}) not seen in {n} good reads")
+            return False
+        if o.state == OrderState.PENDING_CANCEL:
             if n >= self.policy.gone_after_missed_reads:
                 self._set(o, state=OrderState.CANCELED, missed_reads=n, gone_at=now)
             else:
                 self._set(o, missed_reads=n)
-        else:
-            self._set(o, missed_reads=o.missed_reads + 1)
+            return False
+        self._set(o, missed_reads=n)
+        return n >= self.policy.gone_after_missed_reads
+
+    def _infer(self, key: PrismKey, orders: list[OwnOrder], now: datetime, problems: list[Problem]) -> None:
+        """R128: OPEN or PARTIAL orders, no cancel sent, gone from the book and the open intents. The remainder
+        counts as filled only when our position on the side the order buys grew by it since the order was last
+        seen (beyond the fills already counted). Partial growth: infer the growth, then HALT. No growth, or two
+        or more of our orders on one position key gone in one window: HALT. A gone order ends CANCELED unless
+        fully filled."""
+        if len(orders) >= 2:
+            ids = ", ".join(o.intent for o in orders)
+            for o in orders:
+                self._set(o, state=OrderState.CANCELED, gone_at=now)
+            problems.append(("reconcile_mismatch", (f"orders {ids} on {key.market} {key.outcome} gone in one "
+                                                    "window; position growth cannot be split")))
+            return
+        o = orders[0]
+        base_pos, base_counted = self._base.get(o.intent, (0.0, 0.0))
+        pos, counted = self._snapshot(key)
+        growth = (pos - base_pos) - (counted - base_counted)
+        rest = o.size - o.filled
+        if growth >= rest - SHARE_TOL:
+            self._infer_fill(o, rest, now)
+            return
+        if growth > SHARE_TOL:
+            self._infer_fill(o, growth, now)
+        self._set(self._orders[o.intent], state=OrderState.CANCELED, gone_at=now)
+        problems.append(("reconcile_mismatch", (f"{o.intent} gone with {rest:.6f} open, {key.outcome} position "
+                                                f"grew {max(growth, 0.0):.6f}")))
+
+    def _infer_fill(self, o: OwnOrder, size: float, now: datetime) -> None:
+        """The inferred fill uses the order's limit price; its id comes from the cumulative filled size, so a
+        second read or a restart never counts it twice (R128)."""
+        cum = o.filled + size
+        self.on_fill(FillEvent(fill_id(o.intent, cum), o.intent, o.market, o.side, Usd(size), o.price, Usd(0.0)),
+                     now)
 
     # --- fills (R19, R21) ---------------------------------------------------------------------
 
@@ -393,6 +498,8 @@ class OrderLedger:
 
     def _fold(self, f: FillEvent) -> None:
         self._fills[f.fill_id] = f
+        key = position_key(f.market, f.side)
+        self._counted[key] = self._counted.get(key, 0.0) + f.shares_usd
         q, e = next_entry(self._inv.get(f.market, 0.0), self._entry.get(f.market),
                           signed_size(f.side, f.shares_usd), yes_price(f.side, f.price))
         self._inv[f.market] = q

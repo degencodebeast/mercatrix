@@ -12,6 +12,7 @@ from mercatrix.domain import (
     MarketId,
     Micros,
     Portfolio,
+    PrismKey,
     Prob,
     Side,
     SubmitResult,
@@ -64,10 +65,20 @@ def book(market: MarketId, now: datetime, *orders: BookOrder) -> Book:
 
 
 def reconcile(led: OrderLedger, now: datetime, books: dict[MarketId, tuple[BookOrder, ...]],
-              open_intents: tuple[BookOrder, ...] = ()) -> list[object]:
-    """One good read at `now`: every listed market's book, plus a portfolio read."""
+              open_intents: tuple[BookOrder, ...] = (),
+              positions: dict[PrismKey, float] | None = None) -> list[tuple[str, str]]:
+    """One good read at `now`: every listed market's book, plus a portfolio read (positions: R128)."""
     snap = {m: Book(m, orders, now) for m, orders in books.items()}
-    return list(led.reconcile(snap, Portfolio(open_intents, {}, True), now))
+    pos = {k: Usd(v) for k, v in (positions or {}).items()}
+    return list(led.reconcile(snap, Portfolio(open_intents, pos, True), now))
+
+
+def yes(market: MarketId = M) -> PrismKey:
+    return PrismKey(market, "YES")
+
+
+def no(market: MarketId = M) -> PrismKey:
+    return PrismKey(market, "NO")
 
 
 def state_of(led: OrderLedger, intent: str) -> object:

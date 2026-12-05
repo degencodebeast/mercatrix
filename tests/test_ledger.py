@@ -7,7 +7,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 import pytest
-from ledger_helpers import M2, T0, M, at, bo, new_ledger, place, reconcile, state_of
+from ledger_helpers import M2, T0, M, at, bo, new_ledger, no, place, reconcile, state_of, yes
 
 from mercatrix import ledger as ledger_mod
 from mercatrix.domain import (
@@ -494,7 +494,7 @@ def test_reprice_ready_cleared_on_would_cross(tmp_path: Path) -> None:
     _ready_cleared(tmp_path, "would_cross")
 
 
-@pytest.mark.parametrize("outcome", ["placed", "hold", "send_failed"])
+@pytest.mark.parametrize("outcome", ["placed", "hold", "stopped", "partial", "error"])
 def test_reprice_ready_cleared_other_outcomes(tmp_path: Path, outcome: str) -> None:
     _ready_cleared(tmp_path, outcome)
 
@@ -549,6 +549,156 @@ def test_resend_updates_sent_at(tmp_path: Path) -> None:
             led.on_resend(i, at(s))
             sent.append(s)
     assert sent == [60, 120]
+
+
+def test_unknown_submit_halts_not_failed(tmp_path: Path) -> None:
+    """Not seen in gone_after_missed_reads (2) good reads, counted from pending_lookup_after_s (5 s) after send
+    -> HALT unknown_submit, once; the order stays UNKNOWN_SUBMIT (exposure), never FAILED."""
+    led, _ = new_ledger(tmp_path)
+    place(led, "i-1", size=2.0, ack="UNKNOWN")
+    assert reconcile(led, at(2), {M: ()}) == []  # 2 s: not looked up yet
+    assert reconcile(led, at(6), {M: ()}) == []  # miss 1
+    problems = reconcile(led, at(16), {M: ()})  # miss 2
+    assert [c for c, _ in problems] == ["unknown_submit"] and "i-1" in problems[0][1]
+    assert state_of(led, "i-1") == OrderState.UNKNOWN_SUBMIT
+    assert led.view().exposure(M) == 2.0
+    assert reconcile(led, at(26), {M: ()}) == []  # reported once
+    assert state_of(led, "i-1") == OrderState.UNKNOWN_SUBMIT
+
+
+# --- R106 (halt) ------------------------------------------------------------------------------
+
+
+def test_cancel_not_working_halts(tmp_path: Path) -> None:
+    """3 resends, the order still in the book when the 4th is due -> problem cancel_not_working (the agent
+    HALTs, test_halt_cause_rank); no 4th resend is due or recorded."""
+    led, store = new_ledger(tmp_path)
+    place(led, "i-1")
+    _cancel_ok(led, "i-1", T0)
+    for s in (60, 120, 180):
+        assert led.due_resends(at(s)) == [IntentId("i-1")]
+        assert led.on_resend(IntentId("i-1"), at(s)) is False
+    assert reconcile(led, at(239), {M: (bo("i-1"),)}) == []  # not due yet
+    assert led.due_resends(at(240)) == []
+    problems = reconcile(led, at(240), {M: (bo("i-1"),)})
+    assert [c for c, _ in problems] == ["cancel_not_working"] and "i-1" in problems[0][1]
+    assert led.on_resend(IntentId("i-1"), at(240)) is True  # refused: nothing recorded, nothing sent
+    assert [d["n"] for d in _ev(store, "order_cancel_resend")] == [1, 2, 3]
+    assert reconcile(led, at(250), {M: (bo("i-1"),)}) == []  # reported once
+
+
+def test_cancel_not_working_needs_the_book(tmp_path: Path) -> None:
+    """A 4th due resend with the order no longer in the book is not cancel_not_working: the cancel worked."""
+    led, _ = new_ledger(tmp_path)
+    place(led, "i-1")
+    _cancel_ok(led, "i-1", T0)
+    for s in (60, 120, 180):
+        led.on_resend(IntentId("i-1"), at(s))
+    assert reconcile(led, at(240), {M: ()}) == []
+    assert reconcile(led, at(250), {M: ()}) == []
+    assert state_of(led, "i-1") == OrderState.CANCELED
+
+
+# --- R128 (fill inference) --------------------------------------------------------------------
+
+
+def _gone(led: ledger_mod.OrderLedger, orders: tuple[object, ...], before: dict[object, float],
+          after: dict[object, float]) -> list[tuple[str, str]]:
+    """Seen at 5 s with positions `before`; missing at 15 s and 25 s with positions `after`."""
+    reconcile(led, at(5), {M: orders}, positions=before)  # type: ignore[arg-type]
+    assert reconcile(led, at(15), {M: ()}, positions=after) == []  # type: ignore[arg-type]
+    return reconcile(led, at(25), {M: ()}, positions=after)  # type: ignore[arg-type]
+
+
+def test_gone_with_growth_fills_once(tmp_path: Path) -> None:
+    led, store = new_ledger(tmp_path)
+    place(led, "i-1", size=1.0, price=450_000)
+    assert _gone(led, (bo("i-1"),), {yes(): 0.25}, {yes(): 1.25}) == []
+    o = led.order(IntentId("i-1"))
+    assert (o.state, o.filled, o.gone_at) == (OrderState.FILLED, 1.0, at(25))
+    assert reconcile(led, at(35), {M: ()}, positions={yes(): 1.25}) == []
+    assert len(_ev(store, "fill")) == 1 and led.view().inventory[M] == 1.0
+    again = ledger_mod.OrderLedger(Policy(mode="PAPER"), store)  # restart: the same id is already counted
+    f = led.fills()[0]
+    assert again.on_fill(f, at(40)) is False
+    assert len(again.fills()) == 1 and again.view().inventory[M] == 1.0
+
+
+def test_inferred_fill_uses_limit_price(tmp_path: Path) -> None:
+    led, store = new_ledger(tmp_path)
+    place(led, "i-1", side="BUY_NO", price=300_000, size=2.0)
+    # 0.5 filled while open (shares_filled), then gone with the NO position up by the 1.5 rest
+    assert _gone(led, (bo("i-1", side="BUY_NO", price=300_000, size=2.0, filled=0.5),), {no(): 0.5},
+                 {no(): 2.0}) == []
+    rows = _ev(store, "fill")
+    assert [(r["shares_usd"], r["price"]) for r in rows] == [(0.5, 300_000), (1.5, 300_000)]
+    assert rows[1]["fill_id"] == fill_id(IntentId("i-1"), 2.0)
+    assert led.entry_price(M) == pytest.approx(0.70)  # BUY_NO 30c = YES 70c
+    assert led.view().inventory[M] == -2.0
+
+
+def test_buy_no_grows_no_position(tmp_path: Path) -> None:
+    """Our ask (BUY_NO) fills only into the NO position: YES growth does not count for it."""
+    led, _ = new_ledger(tmp_path)
+    place(led, "i-ask", side="BUY_NO", price=300_000, size=1.0)
+    problems = _gone(led, (bo("i-ask", side="BUY_NO", price=300_000),), {}, {yes(): 1.0})
+    assert [c for c, _ in problems] == ["reconcile_mismatch"]
+    assert state_of(led, "i-ask") == OrderState.CANCELED and list(led.fills()) == []
+    (tmp_path / "b").mkdir()
+    led2, _ = new_ledger(tmp_path / "b")
+    place(led2, "i-ask", side="BUY_NO", price=300_000, size=1.0)
+    assert _gone(led2, (bo("i-ask", side="BUY_NO", price=300_000),), {}, {no(): 1.0}) == []
+    assert state_of(led2, "i-ask") == OrderState.FILLED
+
+
+def test_gone_no_growth_halts(tmp_path: Path) -> None:
+    led, _ = new_ledger(tmp_path)
+    place(led, "i-1", size=1.0)
+    problems = _gone(led, (bo("i-1"),), {yes(): 3.0}, {yes(): 3.0})
+    assert [c for c, _ in problems] == ["reconcile_mismatch"] and "i-1" in problems[0][1]
+    o = led.order(IntentId("i-1"))
+    assert (o.state, o.filled) == (OrderState.CANCELED, 0.0)
+    assert list(led.fills()) == []
+    assert reconcile(led, at(35), {M: ()}, positions={yes(): 3.0}) == []  # reported once
+
+
+def test_two_orders_gone_halts(tmp_path: Path) -> None:
+    """Two of our orders on one market and side gone in one window: growth cannot be split -> HALT, no fill.
+    An order on the other side in the same window is judged alone."""
+    led, _ = new_ledger(tmp_path)
+    place(led, "i-a", size=1.0, price=400_000)
+    place(led, "i-b", size=2.0, price=410_000)
+    place(led, "i-n", side="BUY_NO", size=1.0, price=500_000)
+    shown = (bo("i-a", price=400_000), bo("i-b", size=2.0, price=410_000), bo("i-n", side="BUY_NO", price=500_000))
+    problems = _gone(led, shown, {}, {yes(): 3.0, no(): 1.0})
+    assert [c for c, _ in problems] == ["reconcile_mismatch"]
+    assert "i-a" in problems[0][1] and "i-b" in problems[0][1]
+    assert (state_of(led, "i-a"), state_of(led, "i-b")) == (OrderState.CANCELED, OrderState.CANCELED)
+    assert state_of(led, "i-n") == OrderState.FILLED
+    assert [f.intent for f in led.fills()] == [IntentId("i-n")]
+
+
+def test_partial_growth_partial_fill_then_halt(tmp_path: Path) -> None:
+    led, store = new_ledger(tmp_path)
+    place(led, "i-1", size=1.0, price=420_000)
+    problems = _gone(led, (bo("i-1", price=420_000),), {yes(): 0.0}, {yes(): 0.3})
+    assert [c for c, _ in problems] == ["reconcile_mismatch"]
+    o = led.order(IntentId("i-1"))
+    assert (o.state, o.filled) == (OrderState.CANCELED, pytest.approx(0.3))
+    assert [(r["shares_usd"], r["price"]) for r in _ev(store, "fill")] == [(pytest.approx(0.3), 420_000)]
+
+
+def test_counted_fills_are_not_growth(tmp_path: Path) -> None:
+    """Position growth already explained by counted fills (another order's shares_filled) is not inferred."""
+    led, _ = new_ledger(tmp_path)
+    place(led, "i-1", size=1.0)
+    place(led, "i-2", size=1.0, price=440_000)
+    reconcile(led, at(5), {M: (bo("i-1"), bo("i-2", price=440_000))}, positions={})
+    # i-2 fills 1.0 (shown while open), i-1 leaves with no fill of its own: YES grew by i-2's 1.0 only
+    reconcile(led, at(15), {M: (bo("i-2", price=440_000, filled=1.0),)}, positions={yes(): 1.0})
+    problems = reconcile(led, at(25), {M: ()}, positions={yes(): 1.0})
+    assert [c for c, _ in problems] == ["reconcile_mismatch"] and "i-1" in problems[0][1]
+    assert state_of(led, "i-1") == OrderState.CANCELED
 
 
 # --- wiring (R18 through the tick, R91) -------------------------------------------------------
