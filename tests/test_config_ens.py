@@ -8,12 +8,10 @@ from pathlib import Path
 import pytest
 from conftest import PAPER_POLICY
 
-from mercatrix.hcslog import JsonlLog, compute_uaid, make_record_log, read_paper_log
+from mercatrix.hcslog import HcsLog, JsonlLog, compute_uaid, make_record_log, read_paper_log
 from mercatrix.policy import load_policy
-from mercatrix.records import MAX_RECORD_BYTES, ConfigRecord, config_summary, encode
+from mercatrix.records import MAX_RECORD_BYTES, ConfigRecord, config_summary, decode, encode
 from mercatrix.venue.fake import FakeChain
-from mercatrix.hcslog import HcsLog
-from mercatrix.records import decode
 
 UAID = compute_uaid("0.0.4242", "testnet")
 RUN = "01934f5e-7b3c-7abc-8def-0123456789ab"
@@ -24,7 +22,7 @@ def test_config_record_names_ens(tmp_path: Path) -> None:
     p, h = load_policy(str(PAPER_POLICY))
     log = JsonlLog(str(tmp_path / "r.jsonl"), UAID, None, ens="mercatrix.eth")
     log.commit_policy(p, h, RUN)
-    rec = read_paper_log(str(tmp_path / "r.jsonl"))[0]
+    rec = read_paper_log(str(tmp_path / "r.jsonl"))[0][1]
     assert json.loads(rec)["ens"] == "mercatrix.eth"
 
 
@@ -40,7 +38,7 @@ def test_no_ens_name_no_field(tmp_path: Path) -> None:
     p, h = load_policy(str(PAPER_POLICY))
     log = JsonlLog(str(tmp_path / "r.jsonl"), UAID, None)
     log.commit_policy(p, h, RUN)
-    assert "ens" not in json.loads(read_paper_log(str(tmp_path / "r.jsonl"))[0])
+    assert "ens" not in json.loads(read_paper_log(str(tmp_path / "r.jsonl"))[0][1])
 
 
 @pytest.mark.parametrize("bad", ["a" * 41, "é.eth", "bad name.eth", "", "x" * 40 + "y"])

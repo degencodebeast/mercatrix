@@ -1,6 +1,6 @@
 """The ONLY holder of the private key. Deny by default (R9). Lane 1, tickets 3 and 03w.
 
-The signer signs only six kinds, each with a fixed target from the allowlist (Policy ids and our HCS topic):
+The signer signs only seven kinds, each with a fixed target from the allowlist (Policy ids and our HCS topic):
 - `token_approve_usdc`: a CryptoApproveAllowance body with exactly one token allowance: USDC to the Prism
   contract, amount == the capital cap (and the request's amount_usd == cap);
 - `contract_call_prism`: a ContractCall body to the Prism contract that sends no HBAR;
@@ -12,8 +12,13 @@ The signer signs only six kinds, each with a fixed target from the allowlist (Po
   BUY only, price inside (0, 1), collateral cap <= the capital cap, deadline in the next hour), builds the
   struct hash and the Hedera message itself, and signs low-S;
 - `prism_cancel_intent`: the tx_id UUID text of the order to cancel (fact sheet 4); same message form.
-The three Prism kinds need an ECDSA_SECP256K1 key. The EIP-712 ens_consent kind (ticket 18) will be a separate
-kind with its own guard; none of these shapes passes for another.
+The three Prism kinds need an ECDSA_SECP256K1 key.
+- `ens_consent` (ticket 18, R136): the ENSIP-28 EIP-712 `Consent` typed data as canonical JSON, target = the ENS
+  name. The guard pins the WHOLE shape (domain fields and chain, only the EIP712Domain and Consent types with
+  their exact field lists, node = namehash of the allowed name, account = our key's address, a bounded expiry);
+  any other typed data (an EIP-712 permit would move funds) is refused. The signer builds the digest itself. It
+  is on the allowlist only when the builder configures it: the allowlist is closed by default.
+None of these shapes passes for another.
 Each Hedera kind is checked on the body bytes the SDK asks us to sign (TransactionBody), not on the request
 label, so a transfer or an account update can never pass as an allowed kind. Every refusal message names the
 kind and rule only; it never holds key text.
@@ -34,10 +39,11 @@ from hiero_sdk_python.hapi.services import transaction_pb2  # type: ignore[impor
 
 from mercatrix.domain import MICROS_PER_UNIT, Usd, usd_micros
 from mercatrix.secrets import Secrets
+from mercatrix.venue import ens_sig
 from mercatrix.venue import prism_sig as ps
 
 TxKind = Literal["token_approve_usdc", "contract_call_prism", "topic_message_submit", "prism_login_challenge",
-                 "prism_order_intent", "prism_cancel_intent"]
+                 "prism_order_intent", "prism_cancel_intent", "ens_consent"]
 KeyType = Literal["ED25519", "ECDSA_SECP256K1"]
 
 LOGIN_TARGET = "prism"
@@ -57,6 +63,14 @@ PRISM_CHAIN_ID = 295  # Hedera mainnet [E fact sheet 3]
 MAX_ORDER_TTL_S = 3_600
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _PRISM_OFFCHAIN: frozenset[str] = frozenset({"prism_login_challenge", "prism_order_intent", "prism_cancel_intent"})
+ENS_MAX_EXPIRY_S = 2 * 365 * 86_400  # ENSIP-28: expiresAt at most two years ahead
+_HEX32 = re.compile(r"^0x[0-9a-f]{64}$")
+_HEX20 = re.compile(r"^0x[0-9a-fA-F]{40}$")
+_TYPED_KEYS = frozenset({"types", "primaryType", "domain", "message"})
+_EXPECTED_TYPES = {
+    "EIP712Domain": [{"name": n, "type": t} for n, t in ens_sig.DOMAIN_FIELDS],
+    "Consent": [{"name": n, "type": t} for n, t in ens_sig.CONSENT_FIELDS],
+}
 
 
 class SignRefused(Exception):
@@ -142,6 +156,9 @@ class AllowlistSigner:
             raise SignRefused(f"{req.kind}: target {req.target!r} is not the allowed target")
         if req.kind != "token_approve_usdc" and req.amount_usd is not None:
             raise SignRefused(f"{req.kind}: an amount is only allowed on the USDC approve")
+        if req.kind == "ens_consent":
+            self._check_ens(req, target)
+            return
         if req.kind in _PRISM_OFFCHAIN:
             self._check_prism(req, target)
             return
@@ -183,6 +200,40 @@ class AllowlistSigner:
             t = body.consensusSubmitMessage.topicID
             if _id3(t.shardNum, t.realmNum, t.topicNum) != target:
                 raise SignRefused("topic_message_submit: other topic")
+
+    def _check_ens(self, req: SignRequest, name: str) -> None:
+        """R136: only the exact ENSIP-28 Consent typed data for the allowed name and our key's address."""
+        try:
+            td = ens_sig.parse_typed_data(req.body)
+        except ValueError as e:
+            raise SignRefused(f"ens_consent: {e}") from None
+        if ens_sig.typed_data_bytes(td) != req.body:
+            raise SignRefused("ens_consent: typed data must be in the canonical JSON form")
+        if set(td) != _TYPED_KEYS or td["primaryType"] != "Consent":
+            raise SignRefused("ens_consent: only the Consent typed data (no other keys, no other primary type)")
+        if td["types"] != _EXPECTED_TYPES:
+            raise SignRefused("ens_consent: types must be exactly EIP712Domain and Consent with the ENSIP-28 fields")
+        d, m = td["domain"], td["message"]
+        if not isinstance(d, dict) or set(d) != {"name", "version", "chainId"}:
+            raise SignRefused("ens_consent: the domain must hold exactly name, version and chainId")
+        if d["name"] != ens_sig.DOMAIN_NAME or d["version"] != ens_sig.DOMAIN_VERSION:
+            raise SignRefused("ens_consent: domain name or version is not the ENSIP-28 one")
+        if type(d["chainId"]) is not int or d["chainId"] != ens_sig.SEPOLIA_CHAIN_ID:
+            raise SignRefused("ens_consent: domain chain id must be Sepolia (11155111)")
+        if not isinstance(m, dict) or set(m) != {"node", "accountChainId", "account", "expiresAt"}:
+            raise SignRefused("ens_consent: the message must hold exactly node, accountChainId, account, expiresAt")
+        if not isinstance(m["node"], str) or not _HEX32.match(m["node"]) or m["node"] != "0x" + ens_sig.namehash(name).hex():
+            raise SignRefused("ens_consent: node is not the namehash of the allowed name")
+        if type(m["accountChainId"]) is not int or m["accountChainId"] != ens_sig.HEDERA_CHAIN_ID:
+            raise SignRefused("ens_consent: account chain id must be 295")
+        if not isinstance(m["account"], str) or not _HEX20.match(m["account"]):
+            raise SignRefused("ens_consent: account must be a 20-byte address")
+        if m["account"][2:].lower() != self.prism_identity()[1]:  # also needs an ECDSA key
+            raise SignRefused("ens_consent: account is not our key's address")
+        exp = m["expiresAt"]
+        now = self._clock()
+        if type(exp) is not int or not now < exp <= now + ENS_MAX_EXPIRY_S:
+            raise SignRefused("ens_consent: expiresAt must be in the future and within two years")
 
     def _check_prism(self, req: SignRequest, target: str) -> None:
         if req.kind == "prism_login_challenge":
@@ -246,6 +297,9 @@ class AllowlistSigner:
 
     def sign(self, req: SignRequest) -> bytes:
         self.check(req)
+        if req.kind == "ens_consent":  # the digest is built here from the checked typed data
+            digest = ens_sig.consent_digest(ens_sig.parse_typed_data(req.body))
+            return ens_sig.sign_digest(self._ecdsa_key().to_bytes_ecdsa_raw(), digest)
         if req.kind in _PRISM_OFFCHAIN:  # the message is built here from the checked body, never taken from the caller
             if req.kind == "prism_login_challenge":
                 message = ps.login_message(req.body.decode("ascii"))

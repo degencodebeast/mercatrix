@@ -157,7 +157,7 @@ def test_record_under_1024() -> None:
     )
     sizes["state"] = len(encode(sc, HASH, UAID, {"ri": "01a21f39", "oid": [INTENT] * 4}))
     p, h = load_policy(str(PAPER_POLICY))
-    cfg = ConfigRecord(policy_hash=h, run_id="01a21f39-d771-70ef-944d-5abc2cf85d99", summary=config_summary(p))
+    cfg = ConfigRecord(policy_hash=h, run_id="01a21f39-d771-70ef-944d-5abc2cf85d99", summary=config_summary(p), ens="a" * 33 + ".eth" + "b" * 3)  # R136: a 40 B ens name
     sizes["config"] = len(encode(cfg, h, UAID, {"t": T0}))
     sizes["identity"] = len(encode(IdentityRecord(uaid=UAID), h, UAID, {"t": T0, "ri": "01a21f39"}))
     assert set(sizes) == NINE

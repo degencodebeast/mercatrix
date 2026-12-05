@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from hiero_sdk_python import PrivateKey
+
 from mercatrix import ens
 from mercatrix.venue import ens_sig
-from hiero_sdk_python import PrivateKey
 
 NAME = "mercatrix.eth"
 NOW = 1_800_000_000

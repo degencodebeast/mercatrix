@@ -57,11 +57,23 @@ class ConfigRecord:  # k="config": full policy hash + config summary
     policy_hash: str
     run_id: str  # R112: UUIDv7 made at each start
     summary: dict[str, object]
+    ens: str | None = None  # R136: the agent's ENS name (checked by `check_ens_name`), the HCS half of the two-way link
 
 
 @dataclass(frozen=True)
 class IdentityRecord:  # k="identity": HCS-14 Agent ID, once
     uaid: str
+
+
+ENS_NAME_MAX_BYTES = 40  # R136 [I]: an ASCII name; a longer one fails closed at start, never cut
+_ENS_NAME = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
+
+
+def check_ens_name(name: str) -> str:
+    """Raises ValueError unless `name` is a lower-case ASCII ENS name of at most 40 bytes."""
+    if len(name) > ENS_NAME_MAX_BYTES or not name.isascii() or not _ENS_NAME.match(name):
+        raise ValueError(f"ens name must be a lower-case ASCII name of at most {ENS_NAME_MAX_BYTES} bytes")
+    return name
 
 
 RecordFields = Decision | StateChange | ConfigRecord | IdentityRecord
@@ -239,6 +251,8 @@ def encode(r: RecordFields, policy_hash_hex: str, uaid: str, extras: dict[str, o
         default_t = r.at
     elif isinstance(r, ConfigRecord):
         core = {"k": "config", "run": r.run_id, "ri": run_ref(r.run_id), "cfg": r.summary, "id": uaid_ref(uaid)}
+        if r.ens is not None:
+            core["ens"] = check_ens_name(r.ens)
         default_t = None
     elif isinstance(r, IdentityRecord):
         core = {"k": "identity", "id": r.uaid}  # the one record with the full UAID

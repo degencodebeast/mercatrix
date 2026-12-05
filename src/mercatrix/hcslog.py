@@ -18,6 +18,7 @@ from mercatrix.records import (
     IdentityRecord,
     RecordTooLarge,
     UnknownRecordKind,
+    check_ens_name,
     config_summary,
     decode,
     encode,
@@ -175,8 +176,9 @@ class _LogBase:
 
     uaid: str
 
-    def __init__(self, uaid: str, hold_every: timedelta | None) -> None:
+    def __init__(self, uaid: str, hold_every: timedelta | None, ens: str | None = None) -> None:
         self.uaid = uaid
+        self.ens = None if ens is None else check_ens_name(ens)  # R136: fails closed at start
         self._run: tuple[str, str] | None = None  # (policy hash, run id) once this log wrote its config record
         self._gate = _HoldGate(hold_every)
 
@@ -185,7 +187,7 @@ class _LogBase:
 
     def commit_policy(self, p: Policy, policy_hash_hex: str, run_id: str) -> HcsReceipt:
         """The `config` record (R112): full Policy hash, `run`, `ri`, summary, `id` of this log's uaid."""
-        rec = encode(ConfigRecord(policy_hash_hex, run_id, config_summary(p)), policy_hash_hex, self.uaid, {})
+        rec = encode(ConfigRecord(policy_hash_hex, run_id, config_summary(p), self.ens), policy_hash_hex, self.uaid, {})
         receipt = self.submit(rec, p.net_timeout_s)
         if receipt.status == "SUCCESS":
             self._run = (policy_hash_hex, run_id)
@@ -210,8 +212,8 @@ class JsonlLog(_LogBase):
     `uaid` is the run's agent id (PAPER: `uaid:paper:<run_id>`), given once at construction (Q-01b-1);
     the `config` record's `id` is its short ref (R48). Readers use read_paper_log and need no uaid."""
 
-    def __init__(self, path: str, uaid: str, hold_every: timedelta | None = None) -> None:
-        super().__init__(uaid, hold_every)
+    def __init__(self, path: str, uaid: str, hold_every: timedelta | None = None, *, ens: str | None = None) -> None:
+        super().__init__(uaid, hold_every, ens)
         self.path = path
         lines = read_paper_log(path)  # raises on a malformed complete line, before the file is touched
         self._cut_torn_tail()
@@ -264,8 +266,9 @@ class HcsLog(_LogBase):
     never retried: a lost record must not block a cancel, and an unknown write may have landed. An exception
     from the chain counts as UNKNOWN. A SUCCESS receipt with no sequence number is also UNKNOWN."""
 
-    def __init__(self, topic_id: str, chain: Chain, uaid: str, hold_every: timedelta | None = None) -> None:
-        super().__init__(uaid, hold_every)
+    def __init__(self, topic_id: str, chain: Chain, uaid: str, hold_every: timedelta | None = None, *,
+                 ens: str | None = None) -> None:
+        super().__init__(uaid, hold_every, ens)
         self.topic_id = topic_id
         self.chain = chain
         self.failed = 0
@@ -347,13 +350,14 @@ class HcsLog(_LogBase):
         return self._read_error
 
 
-def make_record_log(p: Policy, chain: Chain | None, topic_id: str | None, jsonl_path: str, uaid: str) -> RecordLog:
+def make_record_log(p: Policy, chain: Chain | None, topic_id: str | None, jsonl_path: str, uaid: str, *,
+                    ens: str | None = None) -> RecordLog:
     """HcsLog in LIVE, JsonlLog in PAPER. `uaid` is the run's agent id, once per log (Q-01b-1)."""
     if p.mode == "LIVE":
         if chain is None or not topic_id:
             raise ValueError("LIVE record log needs a chain and a topic id")
-        return HcsLog(topic_id, chain, uaid, p.hold_log_every)
-    return JsonlLog(jsonl_path, uaid, p.hold_log_every)
+        return HcsLog(topic_id, chain, uaid, p.hold_log_every, ens=ens)
+    return JsonlLog(jsonl_path, uaid, p.hold_log_every, ens=ens)
 
 
 def _record_logs_conform(h: HcsLog, j: JsonlLog) -> list[RecordLog]:  # mypy proves both satisfy RecordLog
