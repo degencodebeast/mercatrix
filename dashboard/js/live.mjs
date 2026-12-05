@@ -23,7 +23,8 @@ export async function fetchLive(cfg, rawFetch, market, timeoutMs = LIVE_TIMEOUT_
 export function liveNotes({ data, error }) {
   if (!data) return [];
   const rows = [data.book?.source, ...(data.refs ?? [])].filter(Boolean);
-  return rows.map((r) => ({ name: r.name, state: r.state, label: error ? `${r.label} - could not reach the server` : r.label }));
+  const named = (r) => (typeof r.yes_cents === "number" ? `${r.name} ${+r.yes_cents.toFixed(1)}c` : r.name); // a reference is shown as its YES price in cents, the same axis as fair and the book
+  return rows.map((r) => ({ name: named(r), state: r.state, label: error ? `${r.label} - could not reach the server` : r.label }));
 }
 
 export function createLive({ cfg, fetchFn, reduced, onChange, setIntervalFn = setInterval, clearIntervalFn = clearInterval }) {

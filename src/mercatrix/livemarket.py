@@ -48,8 +48,8 @@ def _source(name: str, read_at: object, now: datetime) -> dict[str, Any]:
         return {"name": name, "state": "none", "read_age_s": None, "label": "no read yet"}
     age = round(max(0.0, (now - at).total_seconds()), 1)
     if age > STALE_S:
-        return {"name": name, "state": "stale", "read_age_s": age, "label": f"stale, last read {age:g} s ago"}
-    return {"name": name, "state": "ok", "read_age_s": age, "label": f"read {age:g} s ago"}
+        return {"name": name, "state": "stale", "read_age_s": age, "label": f"stale, last read {age:.0f} s ago"}
+    return {"name": name, "state": "ok", "read_age_s": age, "label": f"read {age:.0f} s ago"}
 
 
 def _levels(rows: object) -> list[list[float]] | None:

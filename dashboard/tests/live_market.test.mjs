@@ -13,8 +13,8 @@ const SNAP = {
   market: "m1", now: "2026-12-05T09:00:04+00:00",
   book: { bids: [[52, 45.8], [46, 39.1], [10, 100]], asks: [[55, 52.4], [60, 62.5], [97.5, 400]],
     source: { name: "Prism order book", state: "ok", read_age_s: 4, label: "read 4 s ago" } },
-  refs: [{ name: "HBAR (Chainlink)", price_usd: 0.0712, state: "ok", read_age_s: 8, label: "read 8 s ago" },
-    { name: "SAUCE (SaucerSwap)", price_usd: null, state: "paused", read_age_s: null, label: "paused (rate limit)" }],
+  refs: [{ name: "Deribit (options)", yes_cents: 52, state: "ok", read_age_s: 8, label: "read 8 s ago" },
+    { name: "HBAR price model", yes_cents: 40.5, state: "stale", read_age_s: 41, label: "stale, last read 41 s ago" }],
   fair: { fair: 0.61, u: 0.03, status_at: "2026-12-05T09:00:00+00:00" },
 };
 const texts = (svg) => { const out = []; walk(svg, (n) => { if (n.tag === "text") out.push(textOf(n)); }); return out; };
@@ -35,10 +35,10 @@ test("26: the market id is encoded in the URL", () => {
   assert.equal(L.liveUrl(cfg, "a/b"), "https://api.example/live/a%2Fb");
 });
 
-test("26: source notes carry each source's name and its read age, and say paused and stale in words", () => {
+test("26: source notes carry each source's name, its value in cents (reference YES probability) and its read age, and say stale in words", () => {
   const notes = L.liveNotes({ data: SNAP, error: null });
   assert.deepEqual(notes.map((n) => `${n.name}: ${n.label}`), [
-    "Prism order book: read 4 s ago", "HBAR (Chainlink): read 8 s ago", "SAUCE (SaucerSwap): paused (rate limit)"]);
+    "Prism order book: read 4 s ago", "Deribit (options) 52c: read 8 s ago", "HBAR price model 40.5c: stale, last read 41 s ago"]);
   const lost = L.liveNotes({ data: SNAP, error: "HTTP 500", errorAtMs: 1000 });
   assert.match(lost[0].label, /could not reach the server/);
   assert.deepEqual(L.liveNotes({ data: null, error: null }), []);

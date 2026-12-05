@@ -169,13 +169,12 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     for (const side of ["bid", "ask"]) {
       for (const [c, usd] of shownLv[side]) {
         const w = Math.max(2, (usd / maxUsd) * 64);
-        grp.append(s("rect", { "data-depth": side, x: R + 6, y: y(c) - 2.5, width: w, height: 5, "stroke-width": 1,
-          style: side === "bid" ? `fill:${INK2};stroke:${INK2}` : `fill:none;stroke:${INK2}` }, s("title", {}, `venue ${side === "bid" ? "bid" : "ask"} ${cents(c)}: USD ${usd}`)));
+        grp.append(s("rect", { "data-depth": side, x: R + 6, y: y(c) - 2.5, width: w, height: 5, class: side === "bid" ? "depth-bid" : "depth-ask" }, s("title", {}, `venue ${side === "bid" ? "bid" : "ask"} ${cents(c)}: USD ${usd}`)));
       }
     }
     g.push(grp);
     const off = (book.bids ?? []).length + (book.asks ?? []).length - shownLv.bid.length - shownLv.ask.length;
-    g.push(s("text", { x: R + 6, y: AX + 10, style: "font-size:10px" }, `depth: filled bids, outlined asks${off ? ` · ${off} level${off === 1 ? "" : "s"} off the scale` : ""}`));
+    g.push(s("text", { x: R + 6, y: AX + 10, class: "depth-cap" }, `depth: filled bids, outlined asks${off ? ` · ${off} level${off === 1 ? "" : "s"} off the scale` : ""}`));
   }
 
   // the NOW edge
