@@ -72,3 +72,28 @@ def test_paper_log_same_checks_as_hcs(tmp_path: Path) -> None:
 def test_make_record_log_paper_is_jsonl(tmp_path: Path) -> None:
     p, _ = load_policy(str(PAPER_POLICY))
     assert isinstance(make_record_log(p, None, None, str(tmp_path / "r.jsonl"), "uaid:paper:test"), JsonlLog)
+
+
+def test_paper_log_torn_final_line(tmp_path: Path) -> None:
+    """A crash mid-write leaves a final line with no newline: readers ignore it; a restart cuts it off and
+    goes on, so the next line is never glued to the torn bytes (gate-01b L1)."""
+    path = tmp_path / "r.jsonl"
+    JsonlLog(str(path), "uaid:paper:test").submit(_hold("a"), 1.0)
+    good = path.read_bytes()
+    path.write_bytes(good + b'{"seq":2,"rec":{"k":"ho')
+    assert [s for s, _ in read_paper_log(str(path))] == [1]
+    log = JsonlLog(str(path), "uaid:paper:test")
+    assert log.last_sequence() == 1
+    assert path.read_bytes() == good
+    assert log.submit(_hold("b"), 1.0).sequence == 2
+    assert [s for s, _ in read_paper_log(str(path))] == [1, 2]
+
+
+def test_paper_log_bad_middle_line_raises(tmp_path: Path) -> None:
+    path = tmp_path / "r.jsonl"
+    JsonlLog(str(path), "uaid:paper:test").submit(_hold("a"), 1.0)
+    path.write_bytes(b'{"seq":1,"rec":{"k":"ho\n' + path.read_bytes())
+    with pytest.raises(ValueError):
+        read_paper_log(str(path))
+    with pytest.raises(ValueError):
+        JsonlLog(str(path), "uaid:paper:test")

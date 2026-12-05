@@ -47,14 +47,21 @@ _LINE_HEAD = b'{"seq":'
 _LINE_MID = b',"rec":'
 
 
+def _complete_part(raw: bytes) -> bytes:
+    """The bytes up to and including the last newline. A final line with no newline is a torn write
+    (a crash mid-line): it never became a record. Every line before it must be whole."""
+    return raw[: raw.rfind(b"\n") + 1]
+
+
 def read_paper_log(path: str) -> list[tuple[int, bytes]]:
-    """(seq, record bytes) per line of a PAPER log, in file order. A missing file is an empty log."""
+    """(seq, record bytes) per complete line of a PAPER log, in file order. A missing file is an empty
+    log; a torn final line is left out; a malformed complete line raises ValueError."""
     try:
         raw = Path(path).read_bytes()
     except FileNotFoundError:
         return []
     out: list[tuple[int, bytes]] = []
-    for line in raw.splitlines():
+    for line in _complete_part(raw).splitlines():
         if not line:
             continue
         mid = line.find(_LINE_MID)
@@ -76,13 +83,24 @@ class JsonlLog:
         self.path = path
         self.uaid = uaid
         self._run: tuple[str, str] | None = None  # (policy hash, run id) of this log's config record
-        lines = read_paper_log(path)
+        lines = read_paper_log(path)  # raises on a malformed complete line, before the file is touched
+        self._cut_torn_tail()
         self._seq = lines[-1][0] if lines else 0
         self._config_hash: str | None = None
         for _, rec in lines:
             fields = decode(rec).fields
             if fields.get("k") == "config":
                 self._config_hash = cast(str, fields["ph"])
+
+    def _cut_torn_tail(self) -> None:
+        """A restart after a crash mid-write: cut the torn final line, so the next line starts clean."""
+        try:
+            raw = Path(self.path).read_bytes()
+        except FileNotFoundError:
+            return
+        keep = len(_complete_part(raw))
+        if keep < len(raw):
+            os.truncate(self.path, keep)
 
     def commit_policy(self, p: Policy, policy_hash_hex: str, run_id: str) -> HcsReceipt:
         """The `config` record (R112): full Policy hash, `run`, `ri`, summary, `id` of this log's uaid."""
