@@ -11,3 +11,32 @@ test("fold: the why sentence is 24-26 px so the timeline axis stays inside 900 p
   const px = Number(m[1]);
   assert.ok(px >= 24 && px <= 26, `.why font-size is ${px}px, expected 24-26`);
 });
+
+// 390 px: the rules inside every `@media (max-width: 639px)` block, joined.
+const mobile = [...css.matchAll(/@media \(max-width: 639px\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)].map((m) => m[1]).join("\n");
+const rule = (sel) => new RegExp(`${sel.replace(/[.*+?^${}()|[\]\\>]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(mobile)?.[1] ?? "";
+
+test("390: the nav wraps on its own row so What this proves does not cover Markets", () => {
+  const r = rule(".hdr-row.r2 .nav");
+  assert.match(r, /flex:\s*1 1 100%/);
+  assert.match(r, /flex-wrap:\s*wrap/);
+  assert.match(r, /overflow-x:\s*visible/);
+});
+
+test("390: the timeline keeps its drawn width and scrolls inside its box", () => {
+  assert.match(rule(".scroll > svg"), /min-width:\s*1000px/);
+});
+
+test("390: each ladder keeps its drawn width and scrolls inside its box", () => {
+  assert.match(rule(".ladder"), /overflow-x:\s*auto/);
+  assert.match(rule(".ladder svg"), /min-width:\s*500px/);
+});
+
+test("ladder: a fair label near 0c stays inside the viewBox", async () => {
+  const { installFakeDom } = await import("./helpers.mjs");
+  installFakeDom();
+  const { ladderSvg } = await import("../js/charts.mjs");
+  const svg = ladderSvg({ fair: 1.1, u: 7.5, foreign: [], title: "t", market: "m" });
+  const [, , , h] = svg.attrs.viewBox.split(" ").map(Number);
+  assert.ok(h >= 292, `viewBox height ${h} cuts the give-or-take label at y ~282`);
+});
