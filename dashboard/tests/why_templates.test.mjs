@@ -50,3 +50,9 @@ test("25-6: previousDecision finds the newest earlier decision of the same marke
   assert.equal(M.previousDecision(ds, 2, "a"), null);
   assert.equal(M.previousDecision(ds, 6, "zz"), null);
 });
+
+test("25-6: the 'before' of a reprice is the newest earlier record that carried prices, skipping a cancel step", () => {
+  const ds = [{ seq: 2, rec: { k: "quote", m: "a", f: 7.5, b: 5.5, a: 9.5 } }, { seq: 3, rec: { k: "reprice", m: "a", rph: "cancel", why: "cancelled bid 5.5c" } }, { seq: 4, rec: { k: "reprice", m: "a", f: 8, b: 6, a: 10 } }];
+  assert.equal(M.previousDecision(ds, 4, "a", M.hasPrices).seq, 2);
+  assert.equal(M.previousDecision(ds, 4, "a").seq, 3);
+});
