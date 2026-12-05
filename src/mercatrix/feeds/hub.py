@@ -98,6 +98,7 @@ def make_feeds(p: Policy, rt: RuntimeConfig, transport: httpx.BaseTransport | No
     """Real read-only feeds. `transport` is for tests (httpx.MockTransport); None uses the network."""
     from mercatrix.feeds.chainlink import ChainlinkSpot
     from mercatrix.feeds.deribit import DeribitFeed
+    from mercatrix.feeds.polymarket import PolymarketFeed
     from mercatrix.feeds.price_model import PriceModelFeed
     from mercatrix.feeds.saucerswap import SaucerSwapSpot
 
@@ -106,4 +107,5 @@ def make_feeds(p: Policy, rt: RuntimeConfig, transport: httpx.BaseTransport | No
         DeribitFeed(client, p.net_timeout_s),
         PriceModelFeed("HBAR", ChainlinkSpot(client, p.net_timeout_s)),
         PriceModelFeed("SAUCE", SaucerSwapSpot(client, p.net_timeout_s)),
+        PolymarketFeed(client, p.net_timeout_s, metadata_refresh=p.metadata_refresh),
     ])

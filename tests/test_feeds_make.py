@@ -35,13 +35,18 @@ def router(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
     if host == "api.saucerswap.finance":
         return httpx.Response(200, json=json.loads((FX / "saucerswap_sauce_latest.json").read_text()))
+    if host == "gamma-api.polymarket.com":
+        name = "gamma_market_btc_dip_60k.json" if "dip" in request.url.params["slug"] else "gamma_market_fed_no_change.json"
+        return httpx.Response(200, json=json.loads((FX / name).read_text()))
+    if host == "clob.polymarket.com":
+        return httpx.Response(200, json=json.loads((FX / "clob_book_fed_yes.json").read_text()))
     raise AssertionError(f"unexpected host {host}")
 
 
 def test_make_feeds_polls_deribit_and_hbar_model(no_network: None) -> None:
     hub = make_feeds(Policy(mode="PAPER"), None, transport=httpx.MockTransport(router))  # type: ignore[arg-type]
     venues = {m.venue for m in hub.markets()}
-    assert {"deribit", "price_model:HBAR", "price_model:SAUCE"} <= venues
+    assert {"deribit", "price_model:HBAR", "price_model:SAUCE", "polymarket"} <= venues
     hbar = RefRequest(RefKey("price_model:HBAR", "HBAR-USD", "0.25"), datetime(2027, 1, 1, tzinfo=UTC), 0.25)
     deribit = RefRequest(WALKING_REF_KEY, datetime(2026, 12, 16, 18, tzinfo=UTC), 60000.0)
     hub.poll([hbar, deribit])
