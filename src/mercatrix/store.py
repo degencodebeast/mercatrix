@@ -96,10 +96,12 @@ class SqliteStore:
                     raise ValueError("unknown Store event kind")
                 data = json.dumps(e.data, sort_keys=True, separators=(",", ":"), allow_nan=False)
                 cur.execute("INSERT INTO events (kind, at, data) VALUES (?, ?, ?)", (e.kind, _at_text(e.at), data))
+            cur.execute("COMMIT")
         except BaseException:
-            cur.execute("ROLLBACK")
+            # also when COMMIT itself fails: leave no open transaction behind
+            if self._con.in_transaction:
+                cur.execute("ROLLBACK")
             raise
-        cur.execute("COMMIT")
 
     def events(self, kind: EventKind, since: datetime | None = None) -> Iterable[StoreEvent]:
         """Events of one kind in Store order (seq)."""
