@@ -40,6 +40,14 @@ def test_paper_venue_reads_real_reader_orders_fake(tmp_path: Path, no_network: N
     assert live.requests and all(r.endswith(("GetMarkets",)) for r in live.requests)
     r = orders.place(orders.new_intent_id(NOW), m.market, "BUY_YES", Micros(100_000), Shares(10_000_000))
     assert r.status == "ACCEPTED"  # the order-side FakePrism
+    from mercatrix.venue.fake import FakeOrderWire
+    from mercatrix.venue.prism_order_wire import decode_place_request
+    from mercatrix.venue.prism_wire import PlaceFields
+
+    assert isinstance(orders.wire, FakeOrderWire)  # type: ignore[attr-defined]
+    sent = decode_place_request(orders.wire.place_request(  # type: ignore[attr-defined]
+        PlaceFields("t", m.market, 0, 0, 100_000, 10_000_000, "0.0.1001", "1" * 40, "mainnet")))
+    assert sent.signature == "" and sent.public_key == ""  # PAPER has no key: nothing is signed
     assert live.places == [] and not any("Intent" in q for q in live.requests)  # nothing reached the read side
     # Q-06-4 overlay: our own order shows in the book read next to the live rows, and live saw no portfolio read
     assert [o.intent for o in read.get_book(m.market).orders] == [r.intent]

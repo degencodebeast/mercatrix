@@ -8,7 +8,7 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from venue_fakes import MARKET, NOW, OWN_ACCOUNT, M, clients, fake_with_market, order, throwaway_signer
+from venue_fakes import MARKET, NOW, OWN_ACCOUNT, M, clients, fake_with_market, order, real_clients, throwaway_signer
 
 from mercatrix.domain import IntentId, MarketId, Micros, PrismMarket, Shares, TxId, TxResult
 from mercatrix.venue import prism_wire as w
@@ -136,6 +136,19 @@ def test_pending_wire_still_refuses_everything(no_network: None) -> None:
     with pytest.raises(WireFactsMissing, match="cancel"):
         c.cancel(IntentId("01a21f85-7676-7505-957a-962e3c1ac61c"), M)
     assert seen == [] and signer.calls == [] and not c.logged_in
+
+
+def test_live_place_before_login_sends_and_signs_nothing(no_network: None) -> None:
+    """R123 (gate F1): with the real wire a place before login raises OrderNotSent before the request is built:
+    zero HTTP requests and zero signer calls."""
+    signer = SpySigner()
+    fake = fake_with_market(require_login=True)
+    _, orders = real_clients(fake, signer)
+    with pytest.raises(OrderNotSent, match="login"):
+        orders.place(orders.new_intent_id(NOW), M, "BUY_YES", Micros(400_000), Shares(2_500_000))
+    assert fake.requests == [] and signer.calls == [] and not orders.logged_in
+    orders.login()
+    assert orders.place(orders.new_intent_id(NOW), M, "BUY_YES", Micros(400_000), Shares(2_500_000)).status == "ACCEPTED"
 
 
 def test_real_wire_sends_signed_login_place_and_cancel(no_network: None) -> None:

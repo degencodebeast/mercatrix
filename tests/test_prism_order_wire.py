@@ -7,7 +7,6 @@ import base64
 from pathlib import Path
 
 import pytest
-from ledger_helpers import M
 from wire_vectors import (
     ACCOUNT,
     ALLOW,
@@ -34,7 +33,7 @@ from wire_vectors import (
     vector_signer,
 )
 
-from mercatrix.domain import IntentId, MarketId, PrismKey, Shares, Usd
+from mercatrix.domain import IntentId, MarketId, Usd
 from mercatrix.venue import prism_sig as ps
 from mercatrix.venue.chain import cancel_authorization_params
 from mercatrix.venue.prism_order_wire import PrismOrderWire
@@ -138,7 +137,7 @@ def _order_req(**over: int | str) -> SignRequest:
     ({"collateral_cap": 0}, "collateral"),
     ({"collateral_cap": 4_000_001}, "collateral"),  # above the capital cap USD 4
     ({"deadline": CLOCK_NOW}, "deadline"),
-    ({"deadline": CLOCK_NOW + 86_401}, "deadline"),
+    ({"deadline": CLOCK_NOW + 3_601}, "deadline"),
     ({"market_id": "00000000-0000-0000-0000-000000000000"}, "market"),
 ])
 def test_order_kind_refuses_each_bad_field(over: dict[str, int | str], why: str) -> None:
@@ -295,31 +294,41 @@ def test_challenge_and_verify_request_fields() -> None:
 # --- NO position (gate 03 money finding; Q-03w-E: not provable offline) -------------------------
 
 
+def _no_fill_run(tmp_path: Path, no_field: int) -> tuple[list[tuple[str, str]], object, list[object]]:
+    """A BUY_NO order on MARKET (the same id the portfolio uses) leaves the book while the venue reports a NO
+    position of 2 shares in Position field `no_field`; the portfolio goes through the real decoder."""
+    from ledger_helpers import at, bo, new_ledger, place, state_of
+
+    from mercatrix.domain import Book, Portfolio
+    from mercatrix.venue import prism_wire as w
+
+    pos = w.enc_str(1, MARKET) + w.enc_int(no_field, 2_000_000)
+    portfolio = w.decode_portfolio(w.grpc_body(w.enc_bytes(1, w.enc_str(1, MARKET) + w.enc_bytes(2, w.enc_bytes(1, pos)))))
+    m = MarketId(MARKET)
+    led, _ = new_ledger(tmp_path)
+    place(led, "i-no", m, side="BUY_NO", price=300_000, size=2.0)
+    order = bo("i-no", side="BUY_NO", price=300_000, size=2.0)
+    led.reconcile({m: Book(m, (order,), at(5))}, Portfolio((), {}, True), at(5))  # baseline: no position yet
+    problems: list[tuple[str, str]] = []
+    for t in (15, 25):  # the order is gone from the book; the portfolio shows the NO position (or not)
+        problems += list(led.reconcile({m: Book(m, (), at(t))}, portfolio, at(t)))
+    return problems, state_of(led, "i-no"), list(led.fills())
+
+
+def test_correct_no_field_records_the_fill(tmp_path: Path) -> None:
+    """Control: with the NO shares in the assumed field (4) the gone order is a fill, with no HALT."""
+    from mercatrix.domain import OrderState
+
+    problems, state, fills = _no_fill_run(tmp_path, no_field=4)
+    assert problems == [] and state == OrderState.FILLED and len(fills) == 1
+
+
 def test_wrong_no_field_fails_closed(tmp_path: Path) -> None:
     """The NO-position field number (4) is [H]: no offline source proves it. If the real field differs, a NO fill
     reads as NO = 0. The ledger must then HALT (R128 reconcile_mismatch) and record no fill: no silent loss.
-    Here the NO shares sit in a field the decoder does not read (5)."""
-    from ledger_helpers import at, bo, new_ledger, place, state_of
-    from ledger_helpers import reconcile as reconcile_ledger
+    The same run with the field the decoder reads is the control above."""
+    from mercatrix.domain import OrderState
 
-    from mercatrix.domain import Book, OrderState, Portfolio
-    from mercatrix.venue import prism_wire as w
-
-    def portfolio(no_field: int) -> Portfolio:
-        pos = w.enc_str(1, MARKET) + w.enc_int(no_field, 2_000_000)
-        info = w.enc_bytes(1, pos)
-        return w.decode_portfolio(w.grpc_body(w.enc_bytes(1, w.enc_str(1, MARKET) + w.enc_bytes(2, info))))
-
-    assert portfolio(4).positions[PrismKey(MarketId(MARKET), "NO")] == Shares(2_000_000)  # the assumed field
-    wrong = portfolio(5)  # the venue used another number: NO reads 0
-    assert wrong.positions[PrismKey(MarketId(MARKET), "NO")] == Shares(0)
-
-    led, _ = new_ledger(tmp_path)
-    place(led, "i-no", side="BUY_NO", price=300_000, size=2.0)
-    reconcile_ledger(led, at(5), {M: (bo("i-no", side="BUY_NO", price=300_000, size=2.0),)}, positions={})
-    problems: list[tuple[str, str]] = []
-    for t in (15, 25):  # gone from the book; NO position still reads 0
-        snap = {M: Book(M, (), at(t))}
-        problems += list(led.reconcile(snap, wrong, at(t)))
+    problems, state, fills = _no_fill_run(tmp_path, no_field=5)  # the venue used another number
     assert [c for c, _ in problems] == ["reconcile_mismatch"] and "i-no" in problems[0][1]
-    assert state_of(led, "i-no") != OrderState.FILLED and list(led.fills()) == []
+    assert state != OrderState.FILLED and fills == []
