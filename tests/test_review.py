@@ -474,7 +474,7 @@ def test_recheck_only_passes_or_holds(move: float, delta: float) -> None:
 def test_pull_path_never_calls_veto(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     """R71: a Pull, a Reprice (cancel or place), a Hold/Refuse with cancels: no veto call, no `rv`."""
     rv, msgs = reviewer(tmp_path)
-    for d in (kind_d(DecisionKind.PULL), kind_d(DecisionKind.REPRICE, "cancel"), kind_d(DecisionKind.REPRICE, "place"),
+    for d in (kind_d(DecisionKind.PULL), kind_d(DecisionKind.REPRICE, "cancel"),
               kind_d(DecisionKind.HOLD, "cancel"), kind_d(DecisionKind.REFUSE, "cancel"), kind_d(DecisionKind.HOLD)):
         assert not rv.needs_review(d, NOW)
         with pytest.raises(ValueError):
@@ -779,3 +779,82 @@ def test_retry_after_sleep_capped_by_deadline(tmp_path: Path, monkeypatch: pytes
     t0 = clock.t
     read, _, _ = llm_mod.make_rule_reader(P, Secrets(role="agent", anthropic_api_key="test-x")).read("t", "x", {})
     assert read is None and sleeps and clock.t - t0 <= llm_mod.READ_TIMEOUT_S + 1e-6
+
+
+# --- Q-10-5 A / Q-10-6 A: the first PLACEMENT of any kind is reviewed -------------------------------------------
+
+
+def place_d(market: MarketId = M) -> Decision:
+    return dataclasses.replace(quote_d(market), kind=DecisionKind.REPRICE, code="reprice_place",
+                               reprice_id=IntentId("i-a"), reprice_phase="place")
+
+
+def cancel_d(market: MarketId = M) -> Decision:
+    return dataclasses.replace(quote_d(market), kind=DecisionKind.REPRICE, code="reprice_cancel", quote=None,
+                               reprice_id=IntentId("i-a"), reprice_phase="cancel")
+
+
+class _Script:
+    """A strategy that returns fixed decisions for the walking market."""
+
+    def __init__(self, *ds: Decision) -> None:
+        self.ds = ds
+
+    def decide(self, v: MarketView, p: Policy) -> list[Decision]:
+        return [dataclasses.replace(d, market=v.market.market) for d in self.ds]
+
+
+def test_first_reprice_place_after_restart_reviewed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                   no_network: None) -> None:
+    """Q-10-5 A: R68 reviews the first PLACEMENT of any kind (a Quote or a Reprice place) per market per run. After a
+    restart the first placement is a Reprice place (the cancel-all left a `ready` market): it is reviewed. The cancel
+    phase never is (R71)."""
+    rv, msgs = reviewer(tmp_path / "u", PROCEED)
+    assert rv.needs_review(place_d(), NOW) and not rv.needs_review(cancel_d(), NOW)
+    with pytest.raises(ValueError):
+        rv.review(cancel_d(), CTX, NOW)
+    assert rv.review(place_d(), CTX, NOW).verdict == "proceed"
+    assert not rv.needs_review(place_d(), NOW) and not rv.needs_review(quote_d(), NOW)  # first placement done
+    assert rv.needs_review(take_d(), NOW)  # every Take still
+    assert len(msgs.calls) == 1 and json.loads(msgs.calls[0]["messages"][0]["content"].split("\n")[1])[
+        "action"] == "reprice"
+
+    monkeypatch.setattr("mercatrix.strategy.make_strategy", lambda p: _Script(place_d()))
+    for run in ("r1", "r2"):  # two runs on the SAME Store: each run reviews its first placement again
+        order: list[str] = []
+        ag, _ = _agent(tmp_path / "a", monkeypatch, ApproveAll, order)
+        ag.tick(NOW)
+        ag.tick(NOW + timedelta(seconds=10))
+        assert order.count("veto") == 1, run  # the first placement only, not the second tick's
+        monkeypatch.undo()
+        monkeypatch.setattr("mercatrix.strategy.make_strategy", lambda p: _Script(place_d()))
+    recs = [r for r in _records(tmp_path / "a") if r["k"] != "config"]
+    assert [r.get("rv") for r in recs] == [{"v": "proceed", "c": "ok"}, None] * 2
+
+
+def test_vetoed_reprice_place_keeps_cancel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    """Q-10-6 condition (R71): a veto Hold on a Reprice PLACE never blocks or delays a Reprice CANCEL. The cancel goes
+    to the executor in the same tick, unchanged and unreviewed; only the place becomes a Hold."""
+    monkeypatch.setattr("mercatrix.strategy.make_strategy", lambda p: _Script(cancel_d(), place_d()))
+    use_recorded_feeds(monkeypatch)
+    c, msgs = client(HOLD)
+    monkeypatch.setattr(llm_mod, "make_veto_llm", lambda p, secrets, store: AnthropicVetoReviewer(c))
+    ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
+    ag.risk = ApproveAll(ag.policy, ag.store)
+    ag.risk.order = []
+    ag.startup()
+    applied: list[Decision] = []
+    real_apply = ag.ex.apply
+
+    def spy(d: Decision) -> Any:
+        applied.append(d)
+        return real_apply(d)
+
+    monkeypatch.setattr(ag.ex, "apply", spy)
+    out = ag.tick(NOW)
+    assert [(d.kind, d.reprice_phase) for d in applied] == [(DecisionKind.REPRICE, "cancel")]
+    assert [(d.kind, d.code) for d in out] == [(DecisionKind.REPRICE, "reprice_cancel"),
+                                              (DecisionKind.HOLD, "veto_hold")]
+    assert len(msgs.calls) == 1  # only the place was reviewed
+    recs = [r for r in _records(tmp_path) if r["k"] != "config"]
+    assert "rv" not in recs[0] and recs[1]["rv"] == {"v": "hold", "c": "price_suspect"}
