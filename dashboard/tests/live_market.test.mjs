@@ -101,12 +101,38 @@ test("26: no live data means no depth group at all", () => {
   assert.equal(any, false);
 });
 
-test("26: the fair line reaches NOW at the agent's live fair price from /status", () => {
+test("26: the live fair at NOW is a lone point after a long gap, never a line from an old record", () => {
   const svg = draw({ depth: SNAP });
   assert.ok(texts(svg).some((t) => t.startsWith("FAIR 61c")), texts(svg).join("|"));
-  let last = null;
-  walk(svg, (n) => { if (n.tag === "polyline" && n.attrs["data-fair"]) last = n.attrs.points.split(" ").at(-1); });
-  assert.equal(Number(last.split(",")[0]), 800);
+  let dot = null, lastX = null;
+  walk(svg, (n) => { if (n.tag === "circle" && n.attrs["data-fair-now"]) dot = n; if (n.tag === "polyline" && n.attrs["data-fair"]) lastX = Number(n.attrs.points.split(" ").at(-1).split(",")[0]); });
+  assert.equal(Number(dot.attrs.cx), 800);
+  assert.ok(lastX < 800, "the record line stops at its last record");
+});
+
+test("26: the live fair joins the line from the last record that has an f when that record is within one tick", () => {
+  const near = [pt(2, 0, "quote", { f: 40, u: 2 }), pt(3, 295, "hold", { f: 45, u: 2 })];
+  const svg = C.timelineSvg(near, {}, null, 3, { nowMs: Date.parse("2026-12-05T09:05:00Z"), depth: SNAP });
+  let lastX = null;
+  walk(svg, (n) => { if (n.tag === "polyline" && n.attrs["data-fair"]) lastX = Number(n.attrs.points.split(" ").at(-1).split(",")[0]); });
+  assert.equal(lastX, 800);
+});
+
+// records [quote f=40, hold with no f, quote f=45], one tick apart: the line has a gap at the hold, never a 0
+const tick = (n) => new Date(Date.parse("2026-12-05T09:00:00Z") + n * 10_000).toISOString();
+test("26: a record with no fair price is a gap in the fair line, never 0 and never an interpolation across it", () => {
+  const p3 = [{ seq: 1, t: tick(0), kind: "quote", f: 40, u: 2 }, { seq: 2, t: tick(1), kind: "hold" }, { seq: 3, t: tick(2), kind: "quote", f: 45, u: 2 }];
+  const svg = C.timelineSvg(p3, {}, null, null, { nowMs: Date.parse(tick(2)) + 3000 });
+  const segs = [], dots = [];
+  walk(svg, (n) => {
+    if (n.tag === "polyline" && n.attrs["data-fair"]) segs.push(n.attrs.points.split(" ").map((q) => q.split(",").map(Number)));
+    if (n.tag === "circle" && n.attrs.r === 2.5) dots.push(Number(n.attrs.cy));
+  });
+  assert.equal(segs.length, 2, "two segments, a gap at the hold");
+  assert.equal(dots.length, 2, "one dot per record that has an f");
+  const ys = new Set(dots);
+  for (const seg of segs) for (const [, y] of seg) assert.ok(ys.has(y), `a point at y=${y} is not at a real f (${[...ys]})`);
+  assert.ok(Math.min(...dots) < Math.max(...dots));
 });
 
 test("26: no depth: the edge labels stay where they were (viewBox 1000 wide)", () => {
