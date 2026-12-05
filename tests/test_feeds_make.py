@@ -33,13 +33,15 @@ def router(request: httpx.Request) -> httpx.Response:
             ts = int(datetime.now(UTC).timestamp())
             result = "0x" + "".join(word(x) for x in (1, 18_500_000, ts, ts, 1))
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+    if host == "api.saucerswap.finance":
+        return httpx.Response(200, json=json.loads((FX / "saucerswap_sauce_latest.json").read_text()))
     raise AssertionError(f"unexpected host {host}")
 
 
 def test_make_feeds_polls_deribit_and_hbar_model(no_network: None) -> None:
     hub = make_feeds(Policy(mode="PAPER"), None, transport=httpx.MockTransport(router))  # type: ignore[arg-type]
     venues = {m.venue for m in hub.markets()}
-    assert {"deribit", "price_model:HBAR"} <= venues
+    assert {"deribit", "price_model:HBAR", "price_model:SAUCE"} <= venues
     hbar = RefRequest(RefKey("price_model:HBAR", "HBAR-USD", "0.25"), datetime(2027, 1, 1, tzinfo=UTC), 0.25)
     deribit = RefRequest(WALKING_REF_KEY, datetime(2026, 12, 16, 18, tzinfo=UTC), 60000.0)
     hub.poll([hbar, deribit])

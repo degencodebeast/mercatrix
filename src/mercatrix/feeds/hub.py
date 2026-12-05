@@ -99,9 +99,11 @@ def make_feeds(p: Policy, rt: RuntimeConfig, transport: httpx.BaseTransport | No
     from mercatrix.feeds.chainlink import ChainlinkSpot
     from mercatrix.feeds.deribit import DeribitFeed
     from mercatrix.feeds.price_model import PriceModelFeed
+    from mercatrix.feeds.saucerswap import SaucerSwapSpot
 
     client = httpx.Client(transport=transport, timeout=p.net_timeout_s)
     return FeedHub([
         DeribitFeed(client, p.net_timeout_s),
         PriceModelFeed("HBAR", ChainlinkSpot(client, p.net_timeout_s)),
+        PriceModelFeed("SAUCE", SaucerSwapSpot(client, p.net_timeout_s)),
     ])

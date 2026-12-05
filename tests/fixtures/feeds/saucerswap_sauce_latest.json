@@ -1,0 +1,21 @@
+[
+  {
+    "tokenId": "0.0.731861",
+    "open": 4100000,
+    "openUsd": 0.00689,
+    "high": 4150000,
+    "highUsd": 0.00697,
+    "low": 4090000,
+    "lowUsd": 0.00687,
+    "close": 4120000,
+    "closeUsd": 0.00692,
+    "avg": 4118000.5,
+    "avgUsd": 0.006917,
+    "volume": "4484168318250",
+    "liquidity": "5976854242691456",
+    "volumeUsd": 2110.33,
+    "liquidityUsd": 2784930.18,
+    "timestampSeconds": 1796464740,
+    "startTimestampSeconds": 1796464500
+  }
+]
