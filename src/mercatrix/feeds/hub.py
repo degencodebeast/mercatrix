@@ -94,5 +94,14 @@ class FeedHub:
         return (now - q.read_at).total_seconds() >= p.stale_reference_s
 
 
-def make_feeds(p: Policy, rt: RuntimeConfig) -> FeedHub:
-    return FeedHub([])
+def make_feeds(p: Policy, rt: RuntimeConfig, transport: httpx.BaseTransport | None = None) -> FeedHub:
+    """Real read-only feeds. `transport` is for tests (httpx.MockTransport); None uses the network."""
+    from mercatrix.feeds.chainlink import ChainlinkSpot
+    from mercatrix.feeds.deribit import DeribitFeed
+    from mercatrix.feeds.price_model import PriceModelFeed
+
+    client = httpx.Client(transport=transport, timeout=p.net_timeout_s)
+    return FeedHub([
+        DeribitFeed(client, p.net_timeout_s),
+        PriceModelFeed("HBAR", ChainlinkSpot(client, p.net_timeout_s)),
+    ])

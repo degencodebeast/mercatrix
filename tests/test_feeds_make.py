@@ -1,0 +1,49 @@
+"""make_feeds wires the real feeds; every call goes through the injected transport (no network)."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+
+from mercatrix.domain import RefKey, RefRequest
+from mercatrix.feeds.chainlink import DECIMALS_SELECTOR
+from mercatrix.feeds.hub import make_feeds
+from mercatrix.policy import Policy
+from mercatrix.walking_path import WALKING_REF_KEY
+
+FX = Path(__file__).parent / "fixtures" / "feeds"
+
+
+def word(n: int) -> str:
+    return n.to_bytes(32, "big").hex()
+
+
+def router(request: httpx.Request) -> httpx.Response:
+    host = request.url.host
+    if host == "www.deribit.com":
+        return httpx.Response(200, json=json.loads((FX / "deribit_book_summary_btc.json").read_text()))
+    if host == "mainnet.hashio.io":
+        body = json.loads(request.content)
+        if body["params"][0]["data"] == DECIMALS_SELECTOR:
+            result = "0x" + word(8)
+        else:
+            ts = int(datetime.now(UTC).timestamp())
+            result = "0x" + "".join(word(x) for x in (1, 18_500_000, ts, ts, 1))
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+    raise AssertionError(f"unexpected host {host}")
+
+
+def test_make_feeds_polls_deribit_and_hbar_model(no_network: None) -> None:
+    hub = make_feeds(Policy(mode="PAPER"), None, transport=httpx.MockTransport(router))  # type: ignore[arg-type]
+    venues = {m.venue for m in hub.markets()}
+    assert {"deribit", "price_model:HBAR"} <= venues
+    hbar = RefRequest(RefKey("price_model:HBAR", "HBAR-USD", "0.25"), datetime(2027, 1, 1, tzinfo=UTC), 0.25)
+    deribit = RefRequest(WALKING_REF_KEY, datetime(2026, 12, 16, 18, tzinfo=UTC), 60000.0)
+    hub.poll([hbar, deribit])
+    for req in (hbar, deribit):
+        q = hub.latest(req.key)
+        assert q is not None and 0.0 <= q.yes_prob <= 1.0 and q.ts_source == "venue"
+        assert not hub.is_stale(req.key, q.read_at, Policy(mode="PAPER"))
