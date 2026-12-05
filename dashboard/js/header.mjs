@@ -43,7 +43,8 @@ export function renderHeader(ctx, view, startedAtMs, nowMs) {
   const more = h("details", { class: "more", "data-key": "more" }, h("summary", {}, "More"),
     h("div", { class: "more-list" }, MORE.map((n) => h("a", { href: n.href, ...(view === n.id ? { "aria-current": "page" } : {}) }, n.text))));
   const row2 = h("div", { class: "hdr-row r2" },
-    h("nav", { class: "nav", "aria-label": "Views" }, NAV.map((n) => h("a", { href: n.href, ...(view === n.id ? { "aria-current": "page" } : {}) }, n.text)), more),
+    h("nav", { class: "nav", "aria-label": "Views" }, NAV.map((n) => h("a", { href: n.href, ...(view === n.id ? { "aria-current": "page" } : {}) }, n.text))),
+    more, // outside the nav: the nav scrolls sideways, which would clip the list
     h("a", { class: "btn ghost proves", href: "#proves" }, "What this proves"));
 
   const facts = status && !d.starting
