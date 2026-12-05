@@ -136,3 +136,9 @@ def test_only_executor_imports_orders() -> None:
                 names = [a.name for a in node.names]
             if any("prism_orders" in n for n in names):
                 assert rel in allowed, rel
+
+
+@pytest.mark.parametrize("name", ["mercatrix.store", "mercatrix.secrets", "mercatrix.runtime"])
+def test_no_stub_real_modules(name: str) -> None:
+    """R91: the real 01a modules carry no STUB flag."""
+    assert not hasattr(importlib.import_module(name), "STUB")
