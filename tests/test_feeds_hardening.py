@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
@@ -11,10 +12,11 @@ import pytest
 
 from mercatrix.domain import RefKey, RefRequest
 from mercatrix.feeds._http import request_json
-from mercatrix.feeds.chainlink import ChainlinkSpot
+from mercatrix.feeds.chainlink import DECIMALS_SELECTOR, ChainlinkSpot
 from mercatrix.feeds.deribit import DeribitFeed
 from mercatrix.feeds.hub import FeedError, FeedHub
 from mercatrix.feeds.keys import dated_key, strike_text
+from mercatrix.feeds.model import EwmaVol
 from mercatrix.feeds.price_model import PriceModelFeed
 from mercatrix.feeds.saucerswap import SaucerSwapSpot
 from mercatrix.policy import Policy
@@ -236,3 +238,63 @@ def test_deribit_no_non_feederror() -> None:
     hub = FeedHub([feed])
     markets = list(hub.markets())
     assert all(m.key.market != name or m.rules_text == name for m in markets)
+
+
+# ---- non-finite values (json Infinity / NaN) ----
+
+def _raw(body: str):  # type: ignore[no-untyped-def]
+    return lambda request: httpx.Response(200, content=body.encode(), headers={"content-type": "application/json"})
+
+
+@pytest.mark.parametrize("bad", ["Infinity", "-Infinity", "NaN"])
+def test_feed_rejects_non_finite(bad: str) -> None:
+    from test_polymarket_feed import FED_SLUG, poly_router
+
+    from mercatrix.feeds.polymarket import PolymarketFeed
+
+    t = TARGET
+    # Deribit: mark_iv, underlying_price, open_interest
+    for field in ("mark_iv", "underlying_price", "open_interest"):
+        text = ('{"result": [{"instrument_name": "BTC-18DEC26-60000-C", "mark_iv": 50.0, '
+                '"underlying_price": 90000.0, "open_interest": 10.0, "creation_timestamp": 1796464740000}]}')
+        text = text.replace(f'"{field}": {"50.0" if field == "mark_iv" else "90000.0" if field == "underlying_price" else "10.0"}',
+                            f'"{field}": {bad}')
+        assert bad in text
+        feed = DeribitFeed(_client(_raw(text)), 5.0, clock=lambda: NOW)
+        hub = FeedHub([feed])
+        req = RefRequest(RefKey("deribit", "BTC-18DEC26-60000-C", "60000"), t, 60000.0)
+        hub.poll([req])
+        assert hub.latest(req.key) is None and hub.is_stale(req.key, NOW, P), field
+    # SaucerSwap closeUsd
+    text = f'[{{"closeUsd": {bad}, "timestampSeconds": 1796464740}}]'
+    hub = FeedHub([PriceModelFeed("SAUCE", SaucerSwapSpot(_client(_raw(text)), 5.0, clock=lambda: NOW), _vol())])
+    req = RefRequest(dated_key(RefKey("price_model:SAUCE", "SAUCE-USD", strike_text(0.009)), t), t, 0.009)
+    hub.poll([req])
+    assert hub.latest(req.key) is None and hub.is_stale(req.key, NOW, P)
+    # Chainlink: an enormous answer still gives a finite price or a FeedError, never inf
+    spot = ChainlinkSpot(_client(_hashio_huge), 5.0, clock=lambda: NOW)
+    try:
+        assert math.isfinite(spot.read().price_usd)
+    except FeedError:
+        pass
+    # Polymarket book price
+    book = {"bids": [{"price": bad, "size": "10"}], "asks": [{"price": "0.82", "size": "10"}],
+            "timestamp": "1796457600000"}
+    pf = PolymarketFeed(_client(lambda r: poly_router(r, book)), 5.0, clock=lambda: NOW)  # type: ignore[arg-type]
+    pf.refresh()
+    with pytest.raises(FeedError):
+        pf.quote(RefRequest(RefKey("polymarket", FED_SLUG, None), t, None))
+
+
+def _hashio_huge(request: httpx.Request) -> httpx.Response:
+    body = json.loads(request.content)
+    w = lambda n: (n % 2**256).to_bytes(32, "big").hex()
+    if body["params"][0]["data"] == DECIMALS_SELECTOR:
+        result = "0x" + w(0)
+    else:
+        result = "0x" + "".join(w(x) for x in (1, 2**255 - 1, 1, 1796464740, 1))
+    return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+
+
+def _vol() -> EwmaVol:
+    return EwmaVol(sigma0=0.7, halflife_s=3600.0, floor=0.05)

@@ -8,6 +8,7 @@ asks descend, so the best level is the LAST element.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -62,16 +63,22 @@ def _yes_token(row: dict[str, Any]) -> str | None:
         return None
 
 
-def _best(levels: object) -> tuple[float, float] | None:
+def _best(levels: object, side: str) -> tuple[float, float] | None:
+    """The best level by price, never by list order: the highest bid or the lowest ask. A level that
+    does not parse, is not finite or is out of range makes the whole side unusable."""
     if not isinstance(levels, list) or not levels:
         return None
-    last = levels[-1]
+    parsed: list[tuple[float, float]] = []
     try:
         with parsing("polymarket book level"):
-            price, size = float(last["price"]), float(last["size"])
+            for level in levels:
+                price, size = float(level["price"]), float(level["size"])
+                if not (math.isfinite(price) and math.isfinite(size)) or not 0.0 < price < 1.0 or size <= 0:
+                    return None
+                parsed.append((price, size))
     except FeedError:
         return None
-    return (price, size) if 0.0 < price < 1.0 and size > 0 else None
+    return max(parsed) if side == "bid" else min(parsed)
 
 
 class PolymarketFeed:
@@ -179,7 +186,7 @@ class PolymarketFeed:
                 venue_ts = datetime.fromtimestamp(int(str(ts)) / 1000.0, UTC) if ts is not None else None
         except FeedError as exc:
             return _Book(None, 0.0, None, str(exc))  # no trusted venue time: not a usable quote
-        bid, ask = _best(body.get("bids")), _best(body.get("asks"))
+        bid, ask = _best(body.get("bids"), "bid"), _best(body.get("asks"), "ask")
         if bid is None or ask is None:
             return _Book(None, 0.0, venue_ts, "one-sided or empty book")
         if bid[0] >= ask[0]:

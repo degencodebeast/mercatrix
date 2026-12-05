@@ -51,7 +51,7 @@ def test_gamma_markets_rules_and_end_date() -> None:
 
 
 def test_fed_clob_mid_from_fixture() -> None:
-    """R87: recorded-shape CLOB book -> Fed YES mid (best bid and ask are the LAST levels), venue time."""
+    """R87: recorded-shape CLOB book -> Fed YES mid (best bid = highest bid, best ask = lowest ask), venue time."""
     feed = _feed()
     feed.refresh()
     q = feed.quote(RefRequest(RefKey("polymarket", FED_SLUG, None), datetime(2027, 1, 1, tzinfo=UTC), None))

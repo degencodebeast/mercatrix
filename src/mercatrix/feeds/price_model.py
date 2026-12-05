@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import Literal
 
@@ -53,6 +54,8 @@ class PriceModelFeed:
 
     def refresh(self) -> None:
         read = self.spot.read()
+        if not math.isfinite(read.price_usd) or read.price_usd <= 0:
+            raise FeedError(f"{self.venue}: spot price is not usable")
         with parsing(self.venue):
             self.vol.update(read.price_usd, read.venue_ts or read.read_at)
         self._read = read

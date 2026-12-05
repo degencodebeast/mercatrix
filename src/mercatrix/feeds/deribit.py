@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeGuard
 
 import httpx
 
@@ -32,6 +33,10 @@ def _parse_name(name: str) -> tuple[str, datetime, str, str]:
         return cur, datetime(year, month, day, 8, 0, tzinfo=UTC), strike, cp
     except (ValueError, KeyError) as exc:
         raise FeedError(f"bad instrument name {name!r}") from exc
+
+
+def _finite(x: object) -> TypeGuard[int | float]:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
 class DeribitFeed:
@@ -100,7 +105,7 @@ class DeribitFeed:
         if row is None:
             raise FeedError(f"deribit: no instrument {req.key.market}")
         iv, spot = row.get("mark_iv"), row.get("underlying_price")
-        if not isinstance(iv, (int, float)) or not isinstance(spot, (int, float)) or iv <= 0 or spot <= 0:
+        if not _finite(iv) or not _finite(spot) or iv <= 0 or spot <= 0:
             raise FeedError("deribit: no usable mark_iv or underlying_price")
         with parsing("deribit"):
             strike = req.strike if req.strike is not None else float(req.key.strike_or_bucket or "nan")
@@ -110,6 +115,8 @@ class DeribitFeed:
             ts_ms = row.get("creation_timestamp")
             venue_ts = datetime.fromtimestamp(ts_ms / 1000.0, UTC) if isinstance(ts_ms, (int, float)) else None
             oi = row.get("open_interest")
+            if isinstance(oi, (int, float)) and not _finite(oi):
+                raise FeedError("deribit: open_interest is not finite")
             depth = float(oi) * float(spot) if isinstance(oi, (int, float)) else 0.0
             return RefQuote(
                 key=req.key,
