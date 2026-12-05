@@ -77,3 +77,11 @@ export function link(href, text, attrs = {}) {
 }
 
 export const utc = (iso) => (iso ? String(iso).replace("T", " ").replace(/Z$/, "").slice(11, 19) : "");
+
+// Run a redraw of `root` and re-open the details elements (by position) that were open before it.
+export async function keepOpen(root, redraw) {
+  const open = new Set(root.querySelectorAll("details[open]"));
+  const was = [...root.querySelectorAll("details")].map((d) => open.has(d));
+  await redraw();
+  [...root.querySelectorAll("details")].forEach((d, i) => { if (was[i]) d.setAttribute("open", ""); });
+}

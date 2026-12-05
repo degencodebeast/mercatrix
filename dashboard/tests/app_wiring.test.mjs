@@ -26,8 +26,3 @@ test("L2: list views redraw their body on every poll; try and rules keep their p
   for (const v of ["board", "audit", "receipts", "markets", "policy", "proof"]) assert.equal(redrawsOnPoll(v), true, v);
   for (const v of ["try", "rules"]) assert.equal(redrawsOnPoll(v), false, v);
 });
-
-test("L2: app.mjs asks redrawsOnPoll, not a view list of its own", () => {
-  const src = readFileSync(new URL("../js/app.mjs", import.meta.url), "utf8");
-  assert.match(src, /redrawsOnPoll\(view\)/);
-});

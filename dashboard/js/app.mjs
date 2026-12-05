@@ -1,8 +1,8 @@
 // /board: header on every view, then the view the hash names. Polls the agent every 10 s (the default tick).
-import { h, link } from "./dom.mjs";
+import { h, link, keepOpen } from "./dom.mjs";
 import { renderHeader } from "./header.mjs";
 import { createController } from "./controller.mjs";
-import { splitRun, boardRows, staleness, parseHash, redrawsOnPoll } from "./model.mjs";
+import { splitRun, boardRows, staleness, parseHash, redrawKey, needsRedraw } from "./model.mjs";
 import { renderBoard, renderLadders, renderReceiptsList } from "./views_board.mjs";
 import { renderVerify } from "./views_verify.mjs";
 import { renderTry, renderRules, renderAudit, renderProof, renderPolicy, renderProves } from "./views_panels.mjs";
@@ -15,6 +15,7 @@ let view = "board";
 let hashArg = null;
 let wantSeq = null;
 let drawn = false;
+let lastKey = null;
 
 function readHash() {
   const p = parseHash(location.hash);
@@ -44,6 +45,7 @@ function context() {
   return { cfg, data, run, rows, selRec, stale: st };
 }
 
+const isStale = () => Boolean(data.status && staleness(data.status, Date.now()).stale);
 const startedFor = () => (data.starting || !splitRun(data.rows).config ? firstSeenStarting() : Date.parse(splitRun(data.rows).config.rec.t));
 const headerEl = (ctx) => renderHeader(ctx, view, startedFor(), Date.now());
 
@@ -65,7 +67,8 @@ async function render() {
   body.append(content, h("footer", { class: "site" }, h("span", {}, "Built on Hedera"), cfg.REPO_URL ? link(cfg.REPO_URL, "Repo") : h("span", {}, "Repo link not set"),
     h("span", {}, "No edge is proven. This page shows decisions, not profit.")));
   const hdr = h("div", { class: "wrap" }, headerEl(ctx));
-  app.replaceChildren(hdr, body);
+  lastKey = redrawKey(view, data, ctx.stale.stale);
+  await keepOpen(app, async () => app.replaceChildren(hdr, body));
 }
 
 const startedAt = (d) => {
@@ -76,8 +79,8 @@ const ctl = createController({
   cfg, fetchFn: (url, init) => fetch(url, init), startedAt,
   render: async (d) => {
     data = d;
-    if (!drawn || redrawsOnPoll(view)) { drawn = true; await render(); }
-    else document.querySelector("#app .hdr")?.replaceWith(headerEl(context())); // try, rules and the static pages keep their page, the header stays true
+    if (needsRedraw({ drawn, view, lastKey, data, stale: isStale() })) { drawn = true; await render(); }
+    else await keepOpen(document.getElementById("app"), async () => document.querySelector("#app .hdr")?.replaceWith(headerEl(context()))); // same data: the page stays, the header stays true
     document.documentElement.setAttribute("data-ready", "1");
   },
 });

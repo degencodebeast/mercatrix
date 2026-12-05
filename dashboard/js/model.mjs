@@ -246,9 +246,18 @@ export function parseHash(hash) {
   return { view, arg: name === "rules" ? arg : null, receipt: null };
 }
 
-// L2: which views redraw their body on every poll. try and rules keep their page (the visitor may be typing or reading
+// L2: which views redraw their body on a poll. try and rules keep their page (the visitor may be typing or reading
 // a diff); the header still updates there. Everything else is a list or a read-only page that must follow new records.
 export const redrawsOnPoll = (view) => ["board", "audit", "receipts", "markets", "policy", "proof"].includes(view);
+
+// d2: what a view body shows. The newest record seq, the record count, and the status without its time stamp, and whether it is stale (stale dims the body) (the
+// time moves every poll and the header shows it). Same key, same body: no rewrite, nothing collapses.
+export function redrawKey(_view, d, stale = false) {
+  const { at: _at, ...status } = d.status ?? {};
+  const rows = d.rows ?? [];
+  return JSON.stringify([rows.length ? rows[rows.length - 1].seq : null, rows.length, d.starting, stale, status]);
+}
+export const needsRedraw = ({ drawn, view, lastKey, data, stale = false }) => !drawn || (redrawsOnPoll(view) && redrawKey(view, data, stale) !== lastKey);
 
 // One row per market: /status gives the live book facts, the latest decision record of the run gives the choice.
 export function boardRows(status, decisions, st = { stale: false, asOf: null }) {

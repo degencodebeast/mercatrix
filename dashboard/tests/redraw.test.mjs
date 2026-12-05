@@ -27,6 +27,11 @@ test("d2: a rewrite when a new seq lands, when the state changes, and on first d
   assert.equal(M.needsRedraw({ drawn: false, view: "board", lastKey: a, data: data([1, 2]) }), true);
 });
 
+test("d2: a rewrite when the data turns stale, with no new record", () => {
+  const k = M.redrawKey("board", data([1]), false);
+  assert.equal(M.needsRedraw({ drawn: true, view: "board", lastKey: k, data: data([1]), stale: true }), true);
+});
+
 test("d2: try and rules never rewrite on a poll", () => {
   assert.equal(M.needsRedraw({ drawn: true, view: "try", lastKey: "x", data: data([1, 2, 3]) }), false);
   assert.equal(M.needsRedraw({ drawn: true, view: "rules", lastKey: "x", data: data([1, 2, 3]) }), false);
