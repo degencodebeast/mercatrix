@@ -29,27 +29,39 @@ def _rt(tmp_path: Path) -> RuntimeConfig:
 
 
 class FakeClock:
-    """Time moves only when the loop waits. The 3rd wait asks the loop to stop."""
+    """Wall clock and monotonic clock, apart. Time moves only when the loop waits (or a test moves it).
+    The `stop_after`-th wait asks the loop to stop."""
 
     def __init__(self, stop_after: int) -> None:
         self.now = T0
+        self.mono_s = 1000.0
         self.waits: list[float] = []
         self.stop_after = stop_after
 
     def clock(self) -> datetime:
         return self.now
 
+    def mono(self) -> float:
+        return self.mono_s
+
+    def advance(self, seconds: float) -> None:
+        self.now += timedelta(seconds=seconds)
+        self.mono_s += seconds
+
     def wait(self, seconds: float) -> bool:
         self.waits.append(seconds)
-        self.now += timedelta(seconds=seconds)
+        self.advance(seconds)
         return len(self.waits) >= self.stop_after
+
+    def attach(self, ag: agent_mod.Agent) -> None:
+        ag.clock, ag.mono, ag.wait = self.clock, self.mono, self.wait
 
 
 def test_run_loop_ticks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     use_recorded_feeds(monkeypatch)
     ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
     fake = FakeClock(stop_after=3)
-    ag.clock, ag.wait = fake.clock, fake.wait
+    fake.attach(ag)
     ag.startup()
     ag.run()
     ev = list(ag.store.events("status"))
@@ -64,19 +76,42 @@ def test_run_loop_late_tick_no_burst(tmp_path: Path, monkeypatch: pytest.MonkeyP
     use_recorded_feeds(monkeypatch)
     ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
     fake = FakeClock(stop_after=3)
-    ag.clock, ag.wait = fake.clock, fake.wait
+    fake.attach(ag)
     real_tick = ag.tick
     late = timedelta(seconds=ag.policy.tick_s * 2.5)
 
     def slow_first(now: datetime) -> object:
         out = real_tick(now)
         if fake.now == T0:
-            fake.now += late
+            fake.advance(late.total_seconds())
         return out
 
     ag.tick = slow_first  # type: ignore[method-assign]
     ag.run()
     assert fake.waits == [0.0, ag.policy.tick_s, ag.policy.tick_s]
+
+
+def test_run_loop_wall_clock_step_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    """The schedule runs on the monotonic clock: a wall-clock step back of 1 h (NTP, a VM resume) does not
+    stretch the wait; the wall clock only stamps the tick (gate-01b L2)."""
+    use_recorded_feeds(monkeypatch)
+    ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
+    fake = FakeClock(stop_after=3)
+    fake.attach(ag)
+    real_tick = ag.tick
+
+    def tick_then_step_back(now: datetime) -> object:
+        out = real_tick(now)
+        if now == T0:
+            fake.now -= timedelta(hours=1)
+        return out
+
+    ag.tick = tick_then_step_back  # type: ignore[method-assign]
+    ag.run()
+    step = timedelta(seconds=ag.policy.tick_s)
+    assert fake.waits == [ag.policy.tick_s] * 3
+    assert [e.at for e in ag.store.events("status")] == [T0, T0 - timedelta(hours=1) + step,
+                                                         T0 - timedelta(hours=1) + 2 * step]
 
 
 def test_run_loop_stop_ends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:

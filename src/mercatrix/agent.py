@@ -17,8 +17,9 @@ import enum
 import os
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterable, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Literal
 
 import mercatrix.feeds.hub
@@ -128,7 +129,8 @@ class Agent:
         self._ids: dict[MarketId, tuple[PrismMarket, list[IdentityResult], datetime]] = {}
         self._last: dict[MarketId, Decision] = {}
         self._stop = threading.Event()
-        self.clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+        self.clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # stamps ticks and records only
+        self.mono: Callable[[], float] = time.monotonic  # the run-loop schedule
         self.wait: Callable[[float], bool] = self._stop.wait  # returns True once a stop is asked
 
     # --- lifecycle ----------------------------------------------------------------------------
@@ -151,16 +153,16 @@ class Agent:
         self._stop.set()
 
     def run(self) -> None:
-        """R124: tick every Policy.tick_s until stop_loop(). Fixed rate: a late tick does not cause
-        a burst of catch-up ticks; the schedule restarts from the late tick."""
-        period = timedelta(seconds=self.policy.tick_s)
-        next_at = self.clock()
+        """R124: tick every Policy.tick_s until stop_loop(). The schedule runs on the monotonic clock, so a
+        wall-clock step (NTP, VM resume) never stretches or skips a wait. Fixed rate: a late tick does not
+        cause a burst of catch-up ticks; the schedule restarts from the late tick."""
+        next_at = self.mono()
         while not self._stop.is_set():
             self.tick(self.clock())
-            next_at += period
-            now = self.clock()
+            next_at += self.policy.tick_s
+            now = self.mono()
             next_at = max(next_at, now)
-            if self.wait((next_at - now).total_seconds()):
+            if self.wait(next_at - now):
                 return
 
     # --- the tick (spec 7.1) ------------------------------------------------------------------
