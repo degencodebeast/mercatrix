@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Literal
 from mercatrix.domain import (
     LIVE_STATES,
     MICROS_PER_UNIT,
+    RESUME_WAIT,  # R134(a): one code shared with the RiskGate's resume counter
     BookOrder,
     Decision,
     DecisionKind,
@@ -69,7 +70,6 @@ VENUE_SEED = "venue_seed"
 TAKE_PATH_OFF = "take_path_off"
 CHECK_MAPPING = "check_mapping"
 BAD_TICK = "bad_tick"
-RESUME_WAIT = "resume_wait"  # R134(a)
 FED_SIDE_UNPROVEN = "fed_side_unproven"  # R135
 LIVE_ORDER_CANCEL = "live_order_cancel"  # R134: the exit step's own Hold when no Refuse/Hold can carry it
 
