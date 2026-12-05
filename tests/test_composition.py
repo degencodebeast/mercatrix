@@ -149,7 +149,7 @@ def test_every_module_has_stub_flag_or_is_contract() -> None:
             "mercatrix.venue.accounts", "mercatrix.venue.endpoints", "mercatrix.venue.prism_orders",
             "mercatrix.venue.prism_read", "mercatrix.venue.fake", "mercatrix.venue.book", "mercatrix.venue",
             "mercatrix.executor", "mercatrix.ops",
-            "mercatrix.pricer", "mercatrix.strategy"}
+            "mercatrix.pricer", "mercatrix.strategy", "mercatrix.web", "mercatrix.trypanel"}
     names = [m.name for m in pkgutil.walk_packages(mercatrix.__path__, "mercatrix.")] + ["mercatrix"]
     for name in names:
         mod = importlib.import_module(name)

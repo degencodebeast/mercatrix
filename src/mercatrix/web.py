@@ -1,32 +1,132 @@
-"""web: FastAPI read API + the one-way stop endpoint. Lane 2, ticket 11 (GET /records: ticket 1b, real).
+"""web: FastAPI read API, judge-try and the one-way stop endpoint. Lane 2, tickets 1b (/records) and 11.
 
-`make_app` holds the routes. Ticket 11 adds /status, /try, /stop and /rules/{market} here.
+No signing key and no order path (R8). It writes only two kinds of Store event: `stop_request` (POST /stop) and
+`llm_spend` with bucket `try` (through the judge-try panel). `OwnKindsStore` makes that a rule of the code.
 """
 
 from __future__ import annotations
 
+import hmac
 import json
-from typing import TYPE_CHECKING, Literal
+import sys
+import threading
+import uuid
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import asdict
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
-from mercatrix.domain import MarketId, RuleDiff
+from mercatrix.domain import MarketId, MatchClass, PlantedId, RuleDiff, TryAnswer
 from mercatrix.hcslog import read_paper_log
+from mercatrix.store import EventKind, Store, StoreEvent
+from mercatrix.trypanel import TryPanel, TryRateLimited, TryUnavailable, UnknownMarket, verbatim_clause
 
 if TYPE_CHECKING:
     from mercatrix.policy import Policy
-    from mercatrix.store import Store
+    from mercatrix.runtime import RuntimeConfig
+    from mercatrix.secrets import Secrets
 
-STUB = True  # stop_endpoint and get_rules: ticket 11
+STOP_HEADER = "x-stop-secret"
+REASON_MAX = 200
+STATUS_RECENT = timedelta(minutes=5)  # the agent writes a status event every tick; look at recent ones first
+WEB_KINDS: frozenset[str] = frozenset({"stop_request", "llm_spend"})  # R73: the only kinds web writes
 
 
-def stop_endpoint(secret_header: str) -> Literal["REQUESTED", "DENIED"]:
-    """Stub: always DENIED, writes nothing."""
-    return "DENIED"
+class OwnKindsStore:
+    """Wraps the Store: reads pass through; a write of any kind except stop_request and llm_spend raises.
+
+    FastAPI runs a sync route in a worker thread and a SQLite connection belongs to one thread, so the wrapper takes
+    a Store or a factory; a factory gives each thread its own connection (WAL lets them share the file)."""
+
+    def __init__(self, inner: Store | Callable[[], Store]) -> None:
+        self._make = inner if callable(inner) else None
+        self._one = None if callable(inner) else inner
+        self._local = threading.local()
+
+    @property
+    def _inner(self) -> Store:
+        if self._one is not None:
+            return self._one
+        if not hasattr(self._local, "store"):
+            assert self._make is not None
+            self._local.store = self._make()
+        store: Store = self._local.store
+        return store
+
+    def append(self, e: StoreEvent) -> None:
+        self.append_many([e])
+
+    def append_many(self, es: Sequence[StoreEvent]) -> None:
+        for e in es:
+            if e.kind not in WEB_KINDS:
+                raise ValueError(f"web may not write {e.kind}")
+            if e.kind == "llm_spend" and e.data.get("bucket") != "try":
+                raise ValueError("web writes only the try bucket")
+        self._inner.append_many(es)
+
+    def events(self, kind: EventKind, since: datetime | None = None) -> Iterable[StoreEvent]:
+        return self._inner.events(kind, since)
+
+
+def stop_endpoint(
+    store: Store, stop_secret: str | None, given: str | None, reason: str
+) -> Literal["REQUESTED", "DENIED"]:
+    """R41, R122: one-way. No stop secret set, no secret given or a wrong one: DENIED and nothing written. The right
+    secret (constant-time compare): append one `stop_request` and answer REQUESTED. The agent applies it (ticket 4a);
+    a missing `source` reads as CLI there, so web says "web"."""
+    if not stop_secret or given is None or not hmac.compare_digest(given.encode(), stop_secret.encode()):
+        return "DENIED"
+    store.append(StoreEvent("stop_request", datetime.now(UTC),
+                            {"request_id": uuid.uuid4().hex, "source": "web", "reason": reason[:REASON_MAX]}))
+    return "REQUESTED"
+
+
+def _last_status(store: Store, now: datetime) -> dict[str, object] | None:
+    """The latest `status` event data. Reads the last minutes first; an agent that stopped long ago falls back to
+    the whole history (rare, and it costs one read)."""
+    events = list(store.events("status", now - STATUS_RECENT)) or list(store.events("status"))
+    return events[-1].data if events else None
+
+
+def rule_rows(store: Store, market: MarketId) -> list[tuple[str, RuleDiff]]:
+    """R98: the latest `identity_result` per reference of one market, joined with the `rule_text` events by text
+    hash. The clause is the evidence quote (from the `rule_read` events) found verbatim in the reference text; the
+    Identity check's own code-made line when no quote fits. Reads the Store only; no LLM call."""
+    latest: dict[str, dict[str, Any]] = {}
+    for e in store.events("identity_result"):
+        if e.data.get("market") == str(market):
+            latest[str(e.data.get("ref", ""))] = e.data  # later events replace earlier ones
+    if not latest:
+        return []
+    texts: dict[str, str] = {}
+    for e in store.events("rule_text"):
+        texts.setdefault(str(e.data["h"]), str(e.data["text"]))
+    quotes: dict[str, list[str]] = {}
+    for e in store.events("rule_read"):
+        read = e.data.get("read")
+        if isinstance(read, dict):
+            quotes[str(e.data["h"])] = [str(q) for q in read.get("evidence_quotes", [])]
+    rows: list[tuple[str, RuleDiff]] = []
+    for ref, d in latest.items():
+        ref_hash = d.get("ref_hash")
+        venue_text = texts.get(str(d.get("venue_hash")), "")
+        ref_text = texts.get(str(ref_hash)) if ref_hash else None
+        coded = d.get("clause")
+        clause = str(coded) if coded is not None else None
+        if ref_hash and ref_text is not None:
+            clause = verbatim_clause(clause, quotes.get(str(ref_hash), ()), ref_text) or clause
+        rows.append((ref, RuleDiff(venue_text=venue_text, ref_text=ref_text, clause=clause,
+                                   match=MatchClass(str(d["match"])))))
+    return rows
 
 
 def get_rules(store: Store, market: MarketId) -> list[RuleDiff]:
-    return []
+    return [d for _, d in rule_rows(store, market)]
 
 
 def get_records(p: Policy, jsonl_path: str) -> list[dict[str, object]] | None:
@@ -36,8 +136,44 @@ def get_records(p: Policy, jsonl_path: str) -> list[dict[str, object]] | None:
     return [{"seq": seq, "rec": json.loads(rec)} for seq, rec in read_paper_log(jsonl_path)]
 
 
-def make_app(p: Policy, jsonl_path: str) -> FastAPI:
+class TryBody(BaseModel):
+    """Exactly one of `market` (a live Prism market id) and `planted` (a stored text). No free text (D15)."""
+
+    model_config = ConfigDict(extra="forbid")
+    market: str | None = Field(default=None, max_length=100)
+    planted: PlantedId | None = None
+
+
+class StopBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(default="stop endpoint", max_length=REASON_MAX)
+
+
+def answer_json(a: TryAnswer) -> dict[str, Any]:
+    out = asdict(a)
+    out["match"] = a.match.value
+    out["would"] = a.would.value
+    if a.diff is not None:
+        out["diff"]["match"] = a.diff.match.value
+    return out
+
+
+def make_app(
+    p: Policy,
+    jsonl_path: str,
+    *,
+    store: Store | Callable[[], Store] | None = None,
+    panel: TryPanel | None = None,
+    stop_secret: str | None = None,
+    cors_origin: str | None = None,
+) -> FastAPI:
+    """`make_app(p, jsonl_path)` serves /records only (ticket 1b). With a Store: /status, /stop, /rules; with a
+    panel too: /try. CORS goes to `cors_origin` only (R74, R110); none given: no CORS header at all."""
     app = FastAPI(title="mercatrix web")
+    if cors_origin:
+        app.add_middleware(CORSMiddleware, allow_origins=[cors_origin], allow_methods=["GET", "POST"],
+                           allow_headers=["content-type", STOP_HEADER])
+    own = OwnKindsStore(store) if store is not None else None
 
     @app.get("/records")
     def records() -> list[dict[str, object]]:
@@ -46,4 +182,80 @@ def make_app(p: Policy, jsonl_path: str) -> FastAPI:
             raise HTTPException(status_code=404, detail="records are PAPER only; LIVE reads the mirror node")
         return out
 
+    if own is None:
+        return app
+
+    @app.get("/status")
+    def status() -> dict[str, object]:
+        s = _last_status(own, datetime.now(UTC))
+        if s is None:
+            raise HTTPException(status_code=404, detail="no status yet")
+        return s
+
+    @app.post("/stop")
+    def stop(request: Request, body: StopBody | None = None) -> JSONResponse:
+        result = stop_endpoint(own, stop_secret, request.headers.get(STOP_HEADER), (body or StopBody()).reason)
+        return JSONResponse({"result": result}, status_code=200 if result == "REQUESTED" else 403)
+
+    @app.get("/rules/{market}")
+    def rules(market: str) -> list[dict[str, object]]:
+        rows = rule_rows(own, MarketId(market))
+        if not rows:
+            raise HTTPException(status_code=404, detail="no identity result for this market")
+        return [{"ref": ref, **asdict(d), "match": d.match.value} for ref, d in rows]
+
+    if panel is not None:
+
+        @app.post("/try")
+        def try_it(request: Request, body: TryBody) -> JSONResponse:
+            if (body.market is None) == (body.planted is None):
+                raise HTTPException(status_code=422, detail="give exactly one of market and planted")
+            visitor = request.client.host if request.client else "unknown"
+            try:
+                a = panel.answer(MarketId(body.market) if body.market else None, body.planted, visitor)
+            except TryRateLimited as e:
+                return JSONResponse({"detail": "rate limit"}, status_code=429,
+                                    headers={"Retry-After": str(int(e.retry_after_s) + 1)})
+            except UnknownMarket:
+                raise HTTPException(status_code=404, detail="unknown market") from None
+            except TryUnavailable:
+                raise HTTPException(status_code=503, detail="a public read failed; try again") from None
+            return JSONResponse(answer_json(a))
+
     return app
+
+
+def build_app(rt: RuntimeConfig, secrets: Secrets) -> FastAPI:
+    """The composition for `python -m mercatrix.web`: Policy, Store and the judge-try panel, through the factories."""
+    from mercatrix import policy as policy_mod
+    from mercatrix import store as store_mod
+    from mercatrix import trypanel as trypanel_mod
+
+    p, _ = policy_mod.load_policy(rt.policy_path)
+    store = OwnKindsStore(lambda: store_mod.make_store(rt))
+    return make_app(p, rt.jsonl_path, store=store, panel=trypanel_mod.make_trypanel(p, rt, secrets, store),
+                    stop_secret=secrets.stop_secret, cors_origin=rt.cors_origin)
+
+
+def main() -> int:
+    """`python -m mercatrix.web`: env config (R110) and secrets (R83), then serve on WEB_HOST:WEB_PORT."""
+    import os
+
+    from mercatrix.runtime import ConfigMissing, load_runtime
+    from mercatrix.secrets import SecretsMissing, load_secrets
+
+    try:
+        rt = load_runtime("web")
+        secrets = load_secrets("web", rt.mode)
+    except (ConfigMissing, SecretsMissing, ValueError) as e:
+        print(f"mercatrix web: start refused: {e}", file=sys.stderr)
+        return 2
+    import uvicorn
+
+    uvicorn.run(build_app(rt, secrets), host=os.environ.get("WEB_HOST", "0.0.0.0"),
+                port=int(os.environ.get("WEB_PORT", "8000")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
