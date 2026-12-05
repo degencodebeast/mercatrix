@@ -8,17 +8,21 @@ import pkgutil
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 import pytest
 from conftest import PAPER_POLICY, REPO_ROOT
+from test_feeds_make import router as feed_router
 
 import mercatrix
 from mercatrix import agent as agent_mod
 from mercatrix.domain import Decision, DecisionKind, MarketView
+from mercatrix.feeds import hub as feeds_hub
+from mercatrix.feeds.model import YEAR_S, digital_prob
 from mercatrix.identity.check import identity_check, ref_requests
 from mercatrix.pricer import fair_price
 from mercatrix.runtime import RuntimeConfig
 from mercatrix.secrets import Secrets
-from mercatrix.walking_path import WALKING_MARKET, WALKING_REF_KEY, WALKING_YES_PROB
+from mercatrix.walking_path import WALKING_CLOSES_AT, WALKING_MARKET, WALKING_REF_KEY
 
 FACTORIES = {
     "mercatrix.store": "make_store",
@@ -91,7 +95,12 @@ def test_factory_swap_changes_behavior(tmp_path: Path, monkeypatch: pytest.Monke
     assert Path(agent_mod.__file__).read_bytes() == agent_src
 
 
-def test_stub_path_gives_one_fair_price(tmp_path: Path, no_network: None) -> None:
+def test_stub_path_gives_one_fair_price(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    # Real feeds, recorded transport: the Deribit fixture carries the walking instrument.
+    real_make = feeds_hub.make_feeds
+    monkeypatch.setattr(
+        feeds_hub, "make_feeds", lambda p, rt: real_make(p, rt, transport=httpx.MockTransport(feed_router))
+    )
     ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
     now = datetime(2026, 12, 5, 7, 0, tzinfo=UTC)
     markets = ag.read.get_markets()
@@ -106,14 +115,22 @@ def test_stub_path_gives_one_fair_price(tmp_path: Path, no_network: None) -> Non
             fairs.append(f)
     assert len(fairs) == 1
     assert fairs[0].market == WALKING_MARKET
-    assert fairs[0].fair == WALKING_YES_PROB
+    # The stub pricer passes the quote through, so F is the feed's N(d2) from the fixture's own numbers.
+    q = ag.feeds.latest(WALKING_REF_KEY)
+    assert q is not None
+    t_years = (WALKING_CLOSES_AT - q.read_at).total_seconds() / YEAR_S
+    assert fairs[0].fair == pytest.approx(digital_prob(48800.0, 60000.0, 0.525, t_years), abs=1e-6)
+    assert fairs[0].fair == q.yes_prob
     assert fairs[0].sources == (WALKING_REF_KEY,)
 
 
 def test_every_module_has_stub_flag_or_is_contract() -> None:
     """Each stub module says STUB = True; contract modules (real) have no STUB."""
     real = {"mercatrix", "mercatrix.domain", "mercatrix.policy", "mercatrix.records", "mercatrix.walking_path",
-            "mercatrix.feeds", "mercatrix.identity", "mercatrix.secrets", "mercatrix.runtime", "mercatrix.store"}
+            "mercatrix.feeds",
+            "mercatrix.feeds.hub", "mercatrix.feeds.model", "mercatrix.feeds.deribit", "mercatrix.feeds.chainlink",
+            "mercatrix.feeds.saucerswap", "mercatrix.feeds.price_model", "mercatrix.feeds.spot",
+            "mercatrix.feeds._http", "mercatrix.identity", "mercatrix.secrets", "mercatrix.runtime", "mercatrix.store"}
     names = [m.name for m in pkgutil.walk_packages(mercatrix.__path__, "mercatrix.")] + ["mercatrix"]
     for name in names:
         mod = importlib.import_module(name)
