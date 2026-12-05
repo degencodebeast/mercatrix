@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-import pytest
 from conftest import STATEFUL_STEP_COUNT
 from hypothesis import settings
 from hypothesis import strategies as st
@@ -360,6 +359,5 @@ class LedgerMachine(RuleBasedStateMachine):
             assert o.state != OrderState.FAILED or o.ack_at is None  # FAILED only from an explicit reject
 
 
-@pytest.mark.timeout(600)  # the deep profile (200 steps x 2000 examples) runs about 60 s; the suite limit is 60 s
 def test_ledger_state_machine() -> None:
     run_state_machine_as_test(LedgerMachine, settings=settings(stateful_step_count=STATEFUL_STEP_COUNT, report_multiple_bugs=False))
