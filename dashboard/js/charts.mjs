@@ -45,7 +45,7 @@ export function ladderSvg(row) {
 
 // Timeline of one market: F with the u band, our bid and ask as step lines, one marker per Decision and per state.
 export function timelineSvg(points, venue, onPick) {
-  const W = 1000, L = 44, R = 800, TOP = 44, H = 150, B = TOP + H, AX = B + 32;
+  const W = 1000, L = 44, R = 800, TOP = 44, H = 62, B = TOP + H, AX = B + 32;
   const n = points.length;
   const x = (i) => (n <= 1 ? (L + R) / 2 : L + (i * (R - L)) / (n - 1));
   const vals = [];

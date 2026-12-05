@@ -96,11 +96,14 @@ export function renderBoard(ctx) {
     if (rec.why) root.append(h("p", { class: "small" }, `Record text: ${rec.why}`, reason && !whySentence(rec, null).includes(reason) ? ` ${reason}` : ""));
   }
 
+  // v3 fold: board, why sentence, pipeline strip and the timeline come first; the ladders and the full receipt follow.
+  if (ctx.selRec) {
+    root.append(h("div", { class: "strip" }, pipelineBlock(ctx.selRec.rec, ctx.selRec.seq)));
+    root.append(renderTimeline(ctx));
+  }
   root.append(renderLadders(ctx));
-
   if (ctx.selRec) {
     root.append(renderReceipt(ctx));
-    root.append(renderTimeline(ctx));
     root.append(renderFeed(ctx));
   }
   return root;
@@ -117,9 +120,6 @@ export function renderReceipt(ctx) {
   const title = row?.title ?? `market ${shortMarket(rec.m)}`;
   const pre = clausePreview(rec.cl);
   const url = hashscanTopicMessage(ctx, d.seq);
-  const pipe = pipelineFor(rec, d.seq);
-  const mark = { passed: "✓", skipped: "○", held: "▌", tripped: "✕", stopped: "✕", notreached: "·" };
-  const word = { passed: "passed", skipped: "skipped", held: "held here", tripped: "tripped", stopped: "stopped here", notreached: "not reached" };
   const clauseDd = pre
     ? [pre.text, pre.cut ? h("span", { class: "sub" }, "cut preview, not the whole rule") : null,
        link(`#rules=${rec.m}`, pre.cut ? "Full clause in the rule diff" : "Open the rule diff", { class: "sub" })]
@@ -145,10 +145,7 @@ export function renderReceipt(ctx) {
       h("div", { class: "right" }, h("div", { class: "seq" }, `#${d.seq}`), h("div", { class: "sub" }, `${rec.t ?? ""}`))),
     h("p", { class: "rc-why" }, whySentence(rec, title)),
     h("p", { class: "rc-code" }, `Log code: ${rec.code ?? "none"}. ${rec.why ?? ""}`),
-    h("div", { class: "rc-sec" }, h("div", { class: "label" }, h("span", {}, "Pipeline"), h("span", {}, "steps tagged LLM ran on the model; code steps did not")),
-      h("div", { class: "pipe" }, pipe.map((c, i) => h("div", { class: c.status },
-        h("span", { class: "st" }, `${i + 1} ${c.step}`), h("span", { class: "res" }, c.result),
-        h("span", { class: "stat" }, `${mark[c.status]} ${word[c.status]}`), h("span", { class: "tg" }, c.tag))))),
+    h("div", { class: "rc-sec" }, pipelineBlock(rec, d.seq)),
     h("div", { class: "rc-cols" }, h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Rule and price"), left),
       h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Order and review"), right)),
     h("div", { class: "rc-sec" }, h("div", { class: "label" }, h("span", {}, "On Hedera and Prism")),
@@ -202,4 +199,16 @@ export function renderReceiptsList(ctx) {
       h("tbody", {}, all.map((x) => h("tr", {}, h("td", {}, h("a", { href: `#receipt=${x.seq}` }, `#${x.seq}`)), h("td", {}, fmtTime(x.rec.t)),
         h("td", {}, ticker(ctx.rows.find((r) => r.market === x.rec.m)?.title, x.rec.m)),
         h("td", { class: ACCENT_KINDS.has(x.rec.k) ? "accent" : "" }, headline(x.rec)), h("td", { class: "mono" }, x.rec.code ?? ""), h("td", {}, x.rec.why ?? "")))))));
+}
+
+const PMARK = { passed: "\u2713", skipped: "\u25cb", held: "\u258c", tripped: "\u2715", stopped: "\u2715", notreached: "\u00b7" };
+const PWORD = { passed: "passed", skipped: "skipped", held: "held here", tripped: "tripped", stopped: "stopped here", notreached: "not reached" };
+
+// The decision pipeline: seven steps, each with its result, status and LLM or code tag (1.4 #3).
+export function pipelineBlock(rec, seq) {
+  const pipe = pipelineFor(rec, seq);
+  return h("div", {}, h("div", { class: "label" }, h("span", {}, "Pipeline"), h("span", {}, "steps tagged LLM ran on the model; code steps did not")),
+    h("div", { class: "pipe" }, pipe.map((c, i) => h("div", { class: c.status },
+      h("span", { class: "st" }, `${i + 1} ${c.step}`), h("span", { class: "res" }, c.result),
+      h("span", { class: "stat" }, `${PMARK[c.status]} ${PWORD[c.status]}`), h("span", { class: "tg" }, c.tag)))));
 }

@@ -263,6 +263,8 @@ def main() -> int:
                 failures.append("board: the ladder grid shows fewer than 2 ladders")
             if pass_through and PASS_THROUGH not in board:
                 failures.append("risk pass-through label not shown in the page")
+            check(go(f"/board#receipt={hbar_seq}", "fold-hbar", wide), "fold-hbar", ["Timeline: HBAR"], failures)
+            check(go(f"/board#receipt={seqs['cut']}", "fold-btc", wide), "fold-btc", ["Timeline: BTC"], failures)
             cut = go(f"/board#receipt={seqs['cut']}", "receipt-cut-clause", tall)
             check(cut, "receipt-cut-clause", ["cut preview, not the whole rule", "Full clause in the rule diff"], failures)
             cancel = go(f"/board#receipt={seqs['cancel']}", "receipt-cancel", tall)

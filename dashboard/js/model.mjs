@@ -260,7 +260,7 @@ export function boardRows(status, decisions, st = { stale: false, asOf: null }) 
     return {
       market: id,
       title: m?.title ?? null,
-      pulled: m?.pulled ?? last?.rec.k === "pull",
+      pulled: (status?.trading_state === "HALTED" && m !== null) || (m?.pulled ?? last?.rec.k === "pull"),
       venueBid: microsToCents(m?.best_bid ?? null),
       venueAsk: microsToCents(m?.best_ask ?? null),
       seed: seedAtBest,

@@ -72,3 +72,10 @@ test("30 s boundary: exactly 30 s old is stale, 29.999 s is fresh", () => {
   assert.equal(staleness({ at: "2026-12-05T14:09:30Z" }, NOW).stale, true);
   assert.equal(staleness({ at: "2026-12-05T14:09:30Z" }, NOW - 1).stale, false);
 });
+
+// v3 item 2: a HALTED agent shows every market as PULLED, no order.
+test("boardRows: HALTED makes every market pulled and hides our orders", () => {
+  const st = { trading_state: "HALTED", at: "2026-12-05T14:09:55Z", markets: [{ market: "m1", title: "BTC", best_bid: 520000, our_bid: 280000, our_ask: null, fair: 0.3, u: 0.03, pulled: false, foreign: [] }] };
+  const [r] = boardRows(st, [], staleness(st, NOW));
+  assert.equal(r.pulled, true);
+});

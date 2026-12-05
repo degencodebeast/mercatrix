@@ -13,8 +13,8 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --page: #0F1012; --paper: #17191C; --ink: #EDEDE8; --ink2: #A9AEB4; --rule: #373A3F;
-    --board: #1C1F22; --board-edge: #6B7077; --board-rule: #34383D; --board-sel: #2A2E33; --tile: #33373C; --tile-edge: #6B7077;
-    --hinge: #0F1012; --flap-dim: #9A9FA6; --accent: #FF9A55; --band: rgba(237,237,232,0.11); --zone: rgba(237,237,232,0.18);
+    --board: #1C1F22; --board-edge: #7E838A; --board-rule: #34383D; --board-sel: #2A2E33; --tile: #33373C; --tile-edge: #7E838A;
+    --hinge: #0F1012; --flap-dim: #A3A8AE; --accent: #FF9A55; --band: rgba(237,237,232,0.11); --zone: rgba(237,237,232,0.18);
     --diff: rgba(255,154,85,0.16); --focus: #F3F2EC; --focus-in: #0F1012;
   }
 }
@@ -226,3 +226,7 @@ footer.site { margin: 40px 0 24px; padding-top: 10px; border-top: 1px solid var(
   .home .flap-row { gap: 8px; }
   .home .flap-row .flap.l .tile { width: 15px; height: 22px; font-size: 15px; }
 }
+.strip { margin-top: 10px; }
+.strip .label { display: flex; justify-content: space-between; gap: 8px; border-top: 2px solid var(--ink); padding-top: 8px; margin-bottom: 6px; }
+.strip .label span + span { letter-spacing: 0; font-weight: 500; text-transform: none; }
+.board-note { display: none; }
