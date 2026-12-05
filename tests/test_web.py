@@ -305,7 +305,7 @@ def test_try_rate_limit(rig: Rig) -> None:
     assert rig.panel.answer(None, "planted_2", "testclient").cached is True
     with pytest.raises(Exception, match="rate"):
         rig.panel.answer(MarketId(str(WALKING_MARKET)), None, "testclient")
-    assert rig.panel.answer(MarketId(str(WALKING_MARKET)), None, "other-visitor").label == "LIVE"
+    assert rig.panel.answer(MarketId(str(WALKING_MARKET)), None, "other-visitor").label == "PAPER"
 
 
 def test_try_rate_limit_window(tmp_path: Path) -> None:
@@ -328,7 +328,7 @@ def test_try_spend_cap(rig: Rig) -> None:
     rig.store.append(StoreEvent("llm_spend", NOW, {"bucket": "try", "usd": 0.999}))
     a = rig.client.post("/try", json={"planted": "planted_2"}).json()
     assert rig.reader.calls == 0
-    assert a["would"] == "refuse" and "llm_cap" in a["reasons"]
+    assert a["would"] == "refuse" and "llm_cap" in a["reasons"] and a["match"] is None
     assert len(list(rig.store.events("llm_spend"))) == 2  # nothing more spent
 
 
@@ -336,7 +336,7 @@ def test_try_live_market_picker(rig: Rig) -> None:
     """R75: a live market through the real identity check, pricer and strategy: Match class, F, u, the would-be
     Decision. BTC: Deribit ADJUSTABLE gives a F; the dip-to-60k reference is Rejected."""
     a = rig.client.post("/try", json={"market": str(WALKING_MARKET)}).json()
-    assert a["label"] == "LIVE" and a["cached"] is False
+    assert a["label"] == "PAPER" and a["cached"] is False  # PAPER policy: StubPrismRead data is never "LIVE"
     assert a["match"] == "ADJUSTABLE" and a["would"] == "quote"
     assert 0.0 < a["fair"] < 0.2 and 0.0 < a["u"] < 0.5
     assert a["diff"]["match"] == "DIFFERENT" and a["diff"]["clause"] in a["diff"]["ref_text"]
@@ -373,3 +373,84 @@ def test_try_injection_refused_without_spend_surprise(rig: Rig) -> None:
         assert a["label"] == "TEST INPUT"
 
 
+
+
+# --- gate 11 fix round 1 ----------------------------------------------------------------------------------
+
+
+def test_paper_try_answer_label(rig: Rig) -> None:
+    """R76: in PAPER every market-picker answer says PAPER, never LIVE; a planted text says TEST INPUT."""
+    assert rig.p.mode == "PAPER"
+    assert rig.panel.answer(MarketId(str(WALKING_MARKET)), None, "v").label == "PAPER"
+    assert rig.panel.answer(None, "dip_to_60k", "v").label == "TEST INPUT"
+
+
+def test_live_mode_market_label_is_live(tmp_path: Path) -> None:
+    import dataclasses
+
+    rig = Rig(tmp_path)
+    live = dataclasses.replace(rig.p, mode="LIVE")
+    panel = LiveTryPanel(live, OwnKindsStore(rig.store), rig.reader, StubPrismRead(),
+                         make_feeds(live, rig.rt, transport=httpx.MockTransport(feed_router)),
+                         __import__("mercatrix.strategy", fromlist=["x"]).make_strategy(live))
+    assert panel.answer(MarketId(str(WALKING_MARKET)), None, "v").label == "LIVE"
+
+
+def test_clause_kind_in_rules_and_try(rig: Rig) -> None:
+    """R98: the clause says what it is: a quote found in the reference text, or the code-made line."""
+    _identity_in_store(rig)
+    rows = rig.client.get(f"/rules/{WALKING_MARKET}").json()
+    dip = next(r for r in rows if r["ref"].startswith("polymarket|"))
+    assert dip["clause_kind"] == "best-match quote"
+    deribit = next(r for r in rows if r["ref"].startswith("deribit"))
+    assert deribit["clause_kind"] == "code-made line"  # a usable reference: its reason line is no quote
+    a = rig.client.post("/try", json={"planted": "dip_to_60k"}).json()
+    assert a["diff"]["clause_kind"] == "best-match quote"
+
+
+def test_verbatim_clause_needs_a_shared_word() -> None:
+    from mercatrix.trypanel import clause_kind, verbatim_clause
+
+    text = "Prices come from Binance candles. Settles on the daily close."
+    # no word of the quote is in the clause: not a fit
+    assert verbatim_clause("observation single_reading vs any_time_in_period", ["Settles on the daily close."],
+                           text) is None
+    assert verbatim_clause("observation vs daily close", ["Settles on the daily close."], text) == (
+        "Settles on the daily close.")
+    assert clause_kind("observation x vs y (other event)", text) == "code-made line"
+    assert clause_kind("Settles on the daily close.", text) == "best-match quote"
+
+
+class FlakyReader:
+    """An API error on the first call, then the recorded reads."""
+
+    def __init__(self) -> None:
+        self.inner = walking_reader()
+        self.calls = 0
+
+    def read(self, title: str, text: str, venue_metadata: dict[str, str]) -> Any:
+        self.calls += 1
+        if self.calls == 1:
+            return None, Usd(0.001), "error:APIConnectionError"
+        return self.inner.read(title, text, venue_metadata)
+
+
+def test_failed_first_press_is_not_cached(tmp_path: Path) -> None:
+    """A failed read shows no Match class and is not kept: the next press reads again and succeeds."""
+    rig = Rig(tmp_path, reader=FlakyReader())
+    first = rig.client.post("/try", json={"planted": "dip_to_60k"}).json()
+    assert first["match"] is None and first["would"] == "refuse" and first["diff"] is None
+    assert first["reasons"][0] == "llm_fail"
+    second = rig.client.post("/try", json={"planted": "dip_to_60k"}).json()
+    assert second["cached"] is False and second["match"] == "DIFFERENT" and second["reasons"][0] == "rejected_reference"
+    assert rig.client.post("/try", json={"planted": "dip_to_60k"}).json()["cached"] is True
+
+
+def test_no_key_and_cap_answers_have_no_match_and_are_not_cached(tmp_path: Path) -> None:
+    p, _ = load_policy(str(PAPER_POLICY))
+    rt = _rt(tmp_path)
+    store = SqliteStore(rt.store_path)
+    panel = make_trypanel(p, rt, Secrets(role="web"), store, read=StubPrismRead(),
+                          feeds=make_feeds(p, rt, transport=httpx.MockTransport(feed_router)))
+    assert panel.answer(None, "dip_to_60k", "v").cached is False
+    assert panel.answer(None, "dip_to_60k", "v").cached is False  # not served from a cache
