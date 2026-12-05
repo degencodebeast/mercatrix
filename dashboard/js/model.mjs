@@ -116,7 +116,37 @@ function sidesText(rec) {
 }
 
 // The plain "why" sentence, built by code from the record fields (1.4 #4). The record's own `why` follows as detail.
-export function whySentence(rec, title) {
+const isNum = (x) => typeof x === "number" && Number.isFinite(x);
+
+// The newest decision of the same market before `seq`, or null. Used to say how a reprice moved.
+export function previousDecision(decisions, seq, market) {
+  let best = null;
+  for (const d of decisions) if (d.rec.m === market && d.seq < seq && (best === null || d.seq > best.seq)) best = d;
+  return best;
+}
+
+// A reprice told from two records: how the fair price moved and what we did to each side. Only numbers both records carry.
+// null when nothing can be said (no previous record, nothing moved).
+function repriceStory(rec, prev) {
+  if (!prev) return null;
+  const moves = [];
+  for (const [key, word] of [["b", "bid"], ["a", "ask"]]) {
+    if (isNum(rec[key]) && isNum(prev[key]) && rec[key] !== prev[key]) moves.push({ word, up: rec[key] > prev[key], from: prev[key], to: rec[key] });
+  }
+  if (!moves.length) return null;
+  const verb = (m) => (m.up ? "raised" : "lowered");
+  const clauses = moves.map((m, i) => `${i > 0 && verb(m) === verb(moves[0]) ? "" : `${verb(m)} `}our ${m.word} from ${cents(m.from)} to ${cents(m.to)}`);
+  const acts = clauses.join(" and ");
+  const fairMoved = isNum(rec.f) && isNum(prev.f) && rec.f !== prev.f;
+  let out = fairMoved
+    ? `The fair price ${rec.f > prev.f ? "rose" : "fell"} from ${cents(prev.f)} to ${cents(rec.f)}, so we ${acts}.`
+    : `We ${acts}.`;
+  const missing = [["b", "bid"], ["a", "ask"]].filter(([k]) => !isNum(rec[k])).map(([, w]) => w);
+  if (missing.length === 1) out += ` We did not place the ${missing[0]}.${plainReason(rec) ? ` ${plainReason(rec)}` : ""}`;
+  return out;
+}
+
+export function whySentence(rec, title, prev = null) {
   const name = title ? `\u201c${title}\u201d` : `market ${shortMarket(rec.m ?? "")}`;
   const fair = rec.f !== undefined ? `fair ${cents(rec.f)} give or take ${cents(rec.u)}` : "no fair price";
   switch (rec.k) {
@@ -124,6 +154,7 @@ export function whySentence(rec, title) {
       return `We quoted ${name}: ${sidesText(rec)}. ${fair[0].toUpperCase()}${fair.slice(1)}.`;
     case "reprice":
       if (orderAction(rec).kind === "cancel") return `We cancelled our quote on ${name} to move it. ${fair[0].toUpperCase()}${fair.slice(1)}.`;
+      { const story = repriceStory(rec, prev); if (story) return story; }
       return `We moved our quote on ${name}: ${sidesText(rec)}. ${fair[0].toUpperCase()}${fair.slice(1)}.`;
     case "take":
       return `We took a stale order on ${name} at ${cents(rec.tk?.p)}. Fair was ${cents(rec.f)}.`;

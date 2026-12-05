@@ -1,7 +1,7 @@
 // The /board main view: board rows, ladder grid, selected strip with the why sentence, receipt, timeline.
 import { h, flap, link, utc } from "./dom.mjs";
 import {
-  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, pipelineFor, clausePreview,
+  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, pipelineFor, clausePreview,
   shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps,
 } from "./model.mjs";
 import { ladderSvg, timelineSvg } from "./charts.mjs";
@@ -14,6 +14,9 @@ export function ticker(title, id) {
   if (/bitcoin/i.test(t)) return "BTC";
   return shortMarket(id).slice(0, 4).toUpperCase();
 }
+
+// The record of the decision before `d` in the same market, to tell how a reprice moved.
+const prevRec = (ctx, d) => previousDecision(ctx.run.decisions, d.seq, d.rec.m)?.rec ?? null;
 
 const flapOf = (txt, size = "s", accent = false, key = null, neutral = false) => flap(txt, { size, accent, key, neutral });
 const fmtTime = (t) => (t ? utc(t) : "");
@@ -124,8 +127,8 @@ export function renderDecision(ctx) {
       h("div", { class: "meta" }, h("span", { class: "label" }, `Decision · ${ctx.cfg.MODE}`), h("span", { style: "font-size:16px;font-weight:600" }, title),
         h("span", { style: "font-size:13px;font-weight:600" }, headline(rec))),
       h("div", { class: "right" }, h("div", { class: "seq" }, `#${d.seq}`), copyLink(ctx, d.seq))),
-    h("p", { class: "why" }, whySentence(rec, row?.title ?? null)),
-    rec.why ? h("p", { class: "small" }, `Record text: ${rec.why}`, reason && !whySentence(rec, null).includes(reason) ? ` ${reason}` : "") : null,
+    h("p", { class: "why" }, whySentence(rec, row?.title ?? null, prevRec(ctx, ctx.selRec))),
+    rec.why ? h("p", { class: "small" }, `Record text: ${rec.why}`, reason && !whySentence(rec, null, prevRec(ctx, ctx.selRec)).includes(reason) ? ` ${reason}` : "") : null,
     line,
     h("div", { class: "strip" }, pipelineBlock(rec, d.seq)));
 }
@@ -187,7 +190,7 @@ export function renderReceipt(ctx, { detailOnly = false } = {}) {
       h("div", { class: "meta" }, h("span", { class: "label" }, `Decision receipt · ${ctx.cfg.MODE}`), h("span", { style: "font-size:16px;font-weight:600" }, title),
         h("span", { style: "font-size:13px;font-weight:600" }, headline(rec))),
       h("div", { class: "right" }, h("div", { class: "seq" }, `#${d.seq}`), h("div", { class: "sub" }, `${rec.t ?? ""}`), copyLink(ctx, d.seq))),
-    detailOnly ? null : h("p", { class: "rc-why" }, whySentence(rec, title)),
+    detailOnly ? null : h("p", { class: "rc-why" }, whySentence(rec, title, prevRec(ctx, d))),
     h("p", { class: "rc-code" }, `Log code: ${rec.code ?? "none"}. ${rec.why ?? ""}`),
     detailOnly ? null : h("div", { class: "rc-sec" }, pipelineBlock(rec, d.seq)),
     h("div", { class: "rc-cols" }, h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Rule and price"), left),
