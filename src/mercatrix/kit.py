@@ -85,10 +85,10 @@ def init_cli(directory: Path) -> int:
     print("HEDERA_ACCOUNT_ID and EVM_ADDRESS, then run: kit start")
     if p.mode == "LIVE":
         print("Allowance (builder step B4, not done here). Run it yourself:")
-        print(f"  python -m mercatrix.ops approve --usd {p.capital_cap_usd:g} --yes")
+        print(f"  uv run python -m mercatrix.ops approve --usd {p.capital_cap_usd:g} --yes")
     else:
         print(f"PAPER needs no allowance. For LIVE (builder step B4) you run: "
-              f"python -m mercatrix.ops approve --usd {p.capital_cap_usd:g} --yes")
+              f"uv run python -m mercatrix.ops approve --usd {p.capital_cap_usd:g} --yes")
     return 0
 
 
