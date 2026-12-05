@@ -1,6 +1,6 @@
 // SVG ladder (1.4 #1) and timeline (1.4 #2). Drawn from rows built by model.mjs; all text via text nodes.
 import { s } from "./dom.mjs";
-import { cents, kindWord, ACCENT_KINDS, orderLines, ageText } from "./model.mjs";
+import { cents, kindWord, ACCENT_KINDS, orderLines, ageText, probToCents } from "./model.mjs";
 import { utc } from "./dom.mjs";
 
 const INK = "var(--ink)";
@@ -75,7 +75,8 @@ function spreadLabels(labels, min, max) {
 // with their age, ghosts of what a Reprice moved and a Pull took away, and a fair price tag at the right edge.
 // opts: nowMs (default: the newest point), txUrl (HashScan link of a transaction), live ({bid, ask} from /status).
 export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
-  const W = 1000, L = 44, R = 800;
+  const depth = opts.depth ?? null; // ticket 26: GET /live data. Depth bars sit right of the NOW edge; the edge labels move over.
+  const W = depth ? 1100 : 1000, L = 44, R = 800, LBL = depth ? 78 : 8;
   const ms = (p) => Date.parse(p.t);
   const times = points.map(ms).filter(Number.isFinite);
   const nowMs = opts.nowMs ?? (times.length ? Math.max(...times) : Date.now());
@@ -101,6 +102,8 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   for (const p of points) for (const v of [p.f !== undefined && p.u !== undefined ? p.f + p.u : p.f, p.f !== undefined && p.u !== undefined ? p.f - p.u : p.f, p.b, p.a]) if (typeof v === "number") vals.push(v);
   for (const v of [venue?.venueBid, venue?.venueAsk]) if (typeof v === "number") vals.push(v);
   for (const sd of [orders.bid, orders.ask]) for (const gh of sd.ghosts) vals.push(gh.price);
+  const liveFair = typeof depth?.fair?.fair === "number" ? { f: probToCents(depth.fair.fair), u: typeof depth.fair.u === "number" ? probToCents(depth.fair.u) : undefined } : null;
+  if (liveFair) vals.push(liveFair.f);
   const lo = vals.length ? Math.max(0, Math.floor(Math.min(...vals) - 4)) : 0;
   const hi = vals.length ? Math.min(100, Math.ceil(Math.max(...vals) + 4)) : 100;
   const range = Math.max(8, hi - lo);
@@ -113,7 +116,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   }
 
   const fPts = points.filter((p) => typeof p.f === "number");
-  const lastF = fPts[fPts.length - 1];
+  const lastF = liveFair ?? fPts[fPts.length - 1]; // the agent's own newest fair price (/status): never recomputed here
   if (fPts.length) {
     const up = fPts.map((p) => `${px(p)},${y(p.f + (p.u ?? 0))}`);
     const dn = fPts.map((p) => `${px(p)},${y(p.f - (p.u ?? 0))}`).reverse();
@@ -154,7 +157,26 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   }
   edge.push({ y: B - 2, text: `venue best ask: ${typeof venue?.venueAsk === "number" ? cents(venue.venueAsk) : "none"}` });
   if (lastF) edge.push({ y: y(lastF.f) + 4, text: `FAIR ${cents(lastF.f)}${lastF.u !== undefined ? ` ±${+Number(lastF.u).toFixed(1)}` : ""}`, style: `fill:${INK};font-weight:700` });
-  for (const { y: ly, text, style } of spreadLabels(edge, TOP + 4, B + 8)) g.push(s("text", { x: R + 8, y: ly, ...(style ? { style } : {}) }, text));
+  for (const { y: ly, text, style } of spreadLabels(edge, TOP + 4, B + 8)) g.push(s("text", { x: R + LBL, y: ly, ...(style ? { style } : {}) }, text));
+
+  // venue depth on the side (ticket 26): bids filled, asks outlined, one bar per public level on the price scale
+  const book = depth?.book;
+  const inScale = (lv) => lv[0] >= lo && lv[0] <= lo + range;
+  const shownLv = book ? { bid: (book.bids ?? []).filter(inScale), ask: (book.asks ?? []).filter(inScale) } : null;
+  if (shownLv && shownLv.bid.length + shownLv.ask.length > 0) {
+    const maxUsd = Math.max(...shownLv.bid.concat(shownLv.ask).map((lv) => lv[1]));
+    const grp = s("g", { "data-depth-group": "1" });
+    for (const side of ["bid", "ask"]) {
+      for (const [c, usd] of shownLv[side]) {
+        const w = Math.max(2, (usd / maxUsd) * 64);
+        grp.append(s("rect", { "data-depth": side, x: R + 6, y: y(c) - 2.5, width: w, height: 5, "stroke-width": 1,
+          style: side === "bid" ? `fill:${INK2};stroke:${INK2}` : `fill:none;stroke:${INK2}` }, s("title", {}, `venue ${side === "bid" ? "bid" : "ask"} ${cents(c)}: USD ${usd}`)));
+      }
+    }
+    g.push(grp);
+    const off = (book.bids ?? []).length + (book.asks ?? []).length - shownLv.bid.length - shownLv.ask.length;
+    g.push(s("text", { x: R + 6, y: AX + 10, style: "font-size:10px" }, `depth: filled bids, outlined asks${off ? ` · ${off} level${off === 1 ? "" : "s"} off the scale` : ""}`));
+  }
 
   // the NOW edge
   g.push(s("line", { "data-now": "1", x1: R, x2: R, y1: TOP - 6, y2: B + 8, "stroke-width": 2, style: `stroke:${INK}` }));
@@ -183,5 +205,5 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   }
   g.push(s("text", { x: R, y: AX - 8, "text-anchor": "middle", style: "font-weight:700" }, `NOW ${utc(new Date(nowMs).toISOString())}`));
   g.push(s("line", { x1: L, x2: R, y1: B + 8, y2: B + 8, style: `stroke:${INK}` }));
-  return s("svg", { viewBox: `0 0 ${W} ${AX + 12}`, role: "img", "aria-label": "Market timeline: fair price with its band, our orders with their age, one marker per decision, spaced by time to now" }, ...g);
+  return s("svg", { viewBox: `0 0 ${W} ${AX + (depth ? 24 : 12)}`, role: "img", "aria-label": "Market timeline: fair price with its band, our orders with their age, one marker per decision, spaced by time to now" }, ...g);
 }

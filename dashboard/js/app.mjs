@@ -3,7 +3,8 @@ import { h, link, keepOpen, redrawKeeping, scrollToNow } from "./dom.mjs";
 import { renderHeader } from "./header.mjs";
 import { createController } from "./controller.mjs";
 import { splitRun, boardRows, parseRec, pickRecord, staleness, parseHash, redrawKey, needsRedraw } from "./model.mjs";
-import { renderBoard, renderLadders, renderReceiptsList } from "./views_board.mjs";
+import { renderBoard, renderLadders, renderReceiptsList, setLive, refreshTimeline } from "./views_board.mjs";
+import { createLive } from "./live.mjs";
 import { renderVerify } from "./views_verify.mjs";
 import { renderAsk } from "./views_ask.mjs";
 import { renderTry, renderRules, renderAudit, renderProof, renderPolicy, renderProves } from "./views_panels.mjs";
@@ -87,6 +88,8 @@ const startedAt = (d) => {
   const t = splitRun(d.rows).config?.rec.t;
   return t ? Date.parse(t) : firstSeenStarting();
 };
+setLive(createLive({ cfg, fetchFn: (url, init) => fetch(url, init), onChange: refreshTimeline,
+  reduced: Boolean(globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) }));
 const ctl = createController({
   cfg, fetchFn: (url, init) => fetch(url, init), startedAt,
   render: async (d) => {

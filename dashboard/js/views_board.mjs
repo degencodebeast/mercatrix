@@ -5,6 +5,7 @@ import {
   shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps,
 } from "./model.mjs";
 import { ladderSvg, timelineSvg } from "./charts.mjs";
+import { liveNotes } from "./live.mjs";
 
 const TICKERS = ["BTC", "ETH", "HBAR", "SAUCE", "SOL", "FED"];
 export function ticker(title, id) {
@@ -200,15 +201,47 @@ export function renderReceipt(ctx, { detailOnly = false } = {}) {
   return el;
 }
 
+// Ticket 26: the live layer (public depth, our read ages, the agent's fair price) is held in one place by app.mjs.
+let live = null;
+let lastCtx = null;
+export function setLive(l) { live = l; }
+
+// A live frame arrived: swap only the timeline, so the rest of the page and its scroll stay as they are.
+export function refreshTimeline() {
+  const old = globalThis.document?.querySelector?.(".tl");
+  if (!old || !lastCtx?.selRec) return;
+  const box = old.querySelector(".scroll");
+  const atEnd = !box || box.scrollLeft + box.clientWidth >= box.scrollWidth - 4;
+  const fresh = renderTimeline(lastCtx);
+  old.replaceWith(fresh);
+  const nb = fresh.querySelector(".scroll");
+  if (nb && atEnd) nb.scrollLeft = nb.scrollWidth;
+}
+
+function liveNote(st) {
+  if (!live) return null;
+  if (st.unavailable) return h("p", { class: "note live-src" }, "Live market layer: not available for this market.");
+  const notes = liveNotes(st);
+  if (!notes.length) return h("p", { class: "note live-src" }, "Live market layer: reading...");
+  return h("div", { class: "live-src", "data-live-sources": "1" },
+    h("ul", {}, notes.map((n) => h("li", { class: n.state === "ok" ? "" : "warn", "data-source-state": n.state }, `${n.name}: ${n.label}`))),
+    st.still ? h("p", { class: "note" }, "Still frame: your system asks for less motion. Reload the page to read again.") : null);
+}
+
 export function renderTimeline(ctx) {
+  lastCtx = ctx;
   const rec = ctx.selRec.rec;
+  if (live) void live.watch(rec.m);
+  const st = live ? live.state() : { data: null };
   const row = ctx.rows.find((r) => r.market === rec.m);
   const pts = timelinePoints(ctx.run.decisions, ctx.run.states, rec.m);
   return h("section", { class: "sec tl", "aria-label": "Market timeline" },
     h("div", { class: "sec-head" }, h("h2", {}, `Timeline: ${row?.title ? ticker(row.title, rec.m) : shortMarket(rec.m)}`),
       h("span", { class: "small" }, "fair price and band, our orders with their age, one marker per decision of this market")),
     h("div", { class: "scroll" }, timelineSvg(pts, row, null, ctx.selRec.seq, {
-      nowMs: ctx.nowMs ?? Date.now(), txUrl: (tx) => hashscanTx(ctx, tx), live: row?.hasStatus ? { bid: row.ourBid, ask: row.ourAsk } : {} })),
+      nowMs: ctx.nowMs ?? Date.now(), txUrl: (tx) => hashscanTx(ctx, tx), live: row?.hasStatus ? { bid: row.ourBid, ask: row.ourAsk } : {},
+      depth: st.data ?? null })),
+    liveNote(st),
     h("p", { class: "note" }, "The time axis is to scale. The right edge is now. Markers are only this market's decisions."));
 }
 
