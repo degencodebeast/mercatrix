@@ -41,6 +41,7 @@ ADJUSTABLE_BASIS_U = Prob(0.01)  # a listed ADJUSTABLE reference: basis between 
 ONE_SOURCE_U = Prob(0.02)  # F from one source only (R87 `src1`): no cross-check [I]
 U_WEIGHT_FLOOR = 0.005  # weight cap: a quote with u_i = 0 still has a finite weight [I]
 U_MAX = Prob(1.0)
+REFS_PER_RECORD = 3  # R130: references per record, used first, then rejected; `rn` gives the total
 HISTORY_MAX = 20_000  # F values kept per market: about 55 h at a 10 s tick [I]
 
 _USABLE = (MatchClass.SAME, MatchClass.ADJUSTABLE)
@@ -119,21 +120,37 @@ def fair_price(
 
 
 def record_extras(ids: Sequence[IdentityResult], fair: FairPrice | None) -> dict[str, object]:
-    """Record fields the Decision type does not hold (records.encode extras): `ref` (R118: only
-    feeds.keys.record_ref; used references first, then Rejected ones), `rh` (first 8 hex of the rule text
-    hashes) and `src1` (F from one source, R87). Keys with no value are left out."""
-    used = set(fair.sources) if fair is not None else set()
-    keys = [r.ref for r in ids if r.ref is not None and r.ref in used]
-    keys += [r.ref for r in ids if r.ref is not None and r.ref not in used]
-    refs = list(dict.fromkeys(record_ref(k) for k in keys))
-    hashes = [h for r in ids for h in (r.venue_hash, r.ref_hash) if h]
-    rh = list(dict.fromkeys(h[:8] for h in hashes))
+    """Record fields the Decision type does not hold (records.encode extras, R130):
+    - `ref`: the USED references (F's sources), `rj`: the Rejected (DIFFERENT) references, each only as
+      feeds.keys.record_ref(key) (R118), at most REFS_PER_RECORD in total, used first;
+    - `rn`: the total count of used + rejected references, so a cut is never silent;
+    - `rh`: the rule-text hashes (first 8 hex) in the same split and order: {"v": venue text, "ref": [...],
+      "rj": [...]}, one entry per kept reference (null when that reference has no text, e.g. a Price model);
+    - `src1`: True when F has one source (R87).
+    Keys with no value are left out."""
+    sources = fair.sources if fair is not None else ()
+    by_key: dict[RefKey, IdentityResult] = {}
+    for r in ids:
+        if r.ref is not None and r.ref not in by_key:
+            by_key[r.ref] = r
+    used = [k for k in dict.fromkeys(sources) if k in by_key]
+    rejected = [k for k, r in by_key.items() if r.match == MatchClass.DIFFERENT and k not in sources]
+    kept_used = used[:REFS_PER_RECORD]
+    kept_rj = rejected[: REFS_PER_RECORD - len(kept_used)]
     out: dict[str, object] = {}
-    if refs:
-        out["ref"] = refs
-    if rh:
+    if kept_used:
+        out["ref"] = [record_ref(k) for k in kept_used]
+    if kept_rj:
+        out["rj"] = [record_ref(k) for k in kept_rj]
+    if used or rejected:
+        out["rn"] = len(used) + len(rejected)
+        venue = next((r.venue_hash for r in ids if r.venue_hash), None)
+        rh: dict[str, object] = {"v": venue[:8]} if venue else {}
+        for name, keys in (("ref", kept_used), ("rj", kept_rj)):
+            if keys:
+                rh[name] = [h[:8] if (h := by_key[k].ref_hash) else None for k in keys]
         out["rh"] = rh
-    if fair is not None and len(fair.sources) == 1:
+    if len(sources) == 1:
         out["src1"] = True
     return out
 

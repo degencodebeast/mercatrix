@@ -18,11 +18,16 @@ from mercatrix.domain import (
     DecisionKind,
     FairPrice,
     IdentityResult,
+    IntentId,
     MarketId,
     MatchClass,
+    Micros,
     Prob,
+    QuotePair,
     RefKey,
     RefQuote,
+    StalenessProof,
+    TakeOrder,
     TextHash,
     Usd,
 )
@@ -250,25 +255,60 @@ def test_make_pricer_and_no_stub() -> None:
 # --- R118: record refs only through feeds.keys.record_ref ---------------------------------------
 
 
-def test_record_extras_refs() -> None:
+def test_record_extras_used_and_rejected() -> None:
+    """R130: `ref` = used references, `rj` = Rejected ones, each only as record_ref; `rh` split the same way."""
     ids = [ident(DIP, MatchClass.DIFFERENT, why="clause", vh="a" * 64, rh="b" * 64),
            ident(DERIBIT, MatchClass.ADJUSTABLE, vh="a" * 64, rh="c" * 64)]
     f = FairPrice(M, Prob(0.2), Prob(0.03), 0.001, (DERIBIT,), T0)
     ex = record_extras(ids, f)
-    assert ex["ref"] == [record_ref(DERIBIT), record_ref(DIP)]  # used first, then the Rejected one
-    assert ex["rh"] == ["a" * 8, "b" * 8, "c" * 8]
-    assert ex["src1"] is True
+    assert ex == {"ref": [record_ref(DERIBIT)], "rj": [record_ref(DIP)], "rn": 2,
+                  "rh": {"v": "a" * 8, "ref": ["c" * 8], "rj": ["b" * 8]}, "src1": True}
     assert all(key_text(k) not in json.dumps(ex) for k in (DIP, DERIBIT))  # never the full dated key
     assert record_extras([ident(None, MatchClass.DIFFERENT)], None) == {}
+    # a usable reference with no quote is neither used nor rejected; a Price model ref has no text hash
+    unquoted = ident(POLY, MatchClass.SAME, vh="a" * 64, rh="d" * 64)
+    pm = FairPrice(M, Prob(0.4), Prob(0.03), 0.001, (HBAR,), T0)
+    ex2 = record_extras([unquoted, ident(HBAR, MatchClass.ADJUSTABLE, vh="a" * 64)], pm)
+    assert ex2 == {"ref": [record_ref(HBAR)], "rn": 1, "rh": {"v": "a" * 8, "ref": [None]}, "src1": True}
+    two = FairPrice(M, Prob(0.4), Prob(0.03), 0.001, (POLY, HBAR), T0)
+    assert "src1" not in record_extras([unquoted, ident(HBAR, MatchClass.ADJUSTABLE)], two)
 
 
-def test_record_extras_fit_record() -> None:
-    """R6: a Quote record with the extras of several long dated refs stays under 1024 B."""
-    keys = [dated_key(RefKey("deribit", f"BTC-18DEC26-{60000 + i}-C", str(60000 + i)), TARGET) for i in range(3)]
+def test_record_ref_cap_and_count() -> None:
+    """R130: 4 refs -> 3 kept, used first, then rejected; rn = 4."""
+    rj1 = RefKey("polymarket", "rejected-one", None)
+    rj2 = RefKey("polymarket", "rejected-two", None)
+    ids = [ident(rj1, MatchClass.DIFFERENT, rh="1" * 64), ident(rj2, MatchClass.DIFFERENT, rh="2" * 64),
+           ident(POLY, MatchClass.SAME, rh="3" * 64), ident(POLY2, MatchClass.SAME, rh="4" * 64)]
+    f = FairPrice(M, Prob(0.4), Prob(0.03), 0.001, (POLY, POLY2), T0)
+    ex = record_extras(ids, f)
+    assert ex["ref"] == [record_ref(POLY), record_ref(POLY2)]
+    assert ex["rj"] == [record_ref(rj1)]
+    assert ex["rn"] == 4
+    assert ex["rh"] == {"ref": ["3" * 8, "4" * 8], "rj": ["1" * 8]}
+    four = FairPrice(M, Prob(0.4), Prob(0.03), 0.001, (POLY, POLY2, rj1, rj2), T0)  # 4 used: 3 kept, no rj
+    ids4 = [ident(k, MatchClass.SAME) for k in (POLY, POLY2, rj1, rj2)]
+    ex4 = record_extras(ids4, four)
+    assert ex4["ref"] == [record_ref(k) for k in (POLY, POLY2, rj1)] and "rj" not in ex4 and ex4["rn"] == 4
+
+
+def test_record_size_worst_case_refs() -> None:
+    """R130, R6: cap reached with the longest dated keys, rh and src1 present: the record stays < 1024 B."""
+    keys = [dated_key(RefKey("deribit", f"BTC-18DEC26-{600000 + i}-C", str(600000 + i)), TARGET) for i in range(2)]
     keys += [dated_key(RefKey("price_model:SAUCE", "SAUCE-USD", "0.0123456789"), TARGET), DIP]
-    ids = [ident(k, MatchClass.ADJUSTABLE, vh="d" * 64, rh=f"{i}" * 64) for i, k in enumerate(keys)]
-    f = FairPrice(M, Prob(0.2), Prob(0.03), 0.001, tuple(keys[:1]), T0)
-    d = Decision(M, DecisionKind.QUOTE, "quote", "x" * 200, "y" * 300, MatchClass.ADJUSTABLE, Prob(0.2),
-                 Prob(0.03), Prob(0.04), None, None)
-    raw = encode(d, "f" * 64, "uaid:paper:x", {"t": T0, "ri": "01a21f39", **record_extras(ids, f)})
-    assert len(raw) < 1024
+    ids = [ident(k, MatchClass.ADJUSTABLE, vh="d" * 64, rh=f"{i}" * 64) for i, k in enumerate(keys[:1])]
+    ids += [ident(k, MatchClass.DIFFERENT, why="w" * 200, vh="d" * 64, rh=f"{i + 5}" * 64) for i, k in enumerate(keys[1:])]
+    f = FairPrice(M, Prob(0.2), Prob(0.03), 0.001, (keys[0],), T0)
+    ex = record_extras(ids, f)
+    assert ex["rn"] == 4 and len(ex["ref"]) + len(ex["rj"]) == 3 and ex["src1"] is True  # type: ignore[arg-type]
+    for kind in DecisionKind:
+        sp = StalenessProof(T0, "first_seen", timedelta(days=30), Prob(0.987654), Prob(0.123456), Micros(987_654),
+                            "unknown_seen_before_start", Usd(123456.78))
+        take = TakeOrder(IntentId("01a21f39-d771-70ef-944d-5abc2cf85d99"), "BUY_NO", Micros(987_654),
+                         Usd(1.0), sp)
+        d = Decision(M, kind, "c" * 60, "x" * 200, "y" * 300, MatchClass.ADJUSTABLE, Prob(0.123456),
+                     Prob(0.0345678), Prob(0.0456789), QuotePair(Micros(123_456), Micros(987_654), Usd(1.0)),
+                     take, reprice_id=IntentId("01a21f39-d771-70ef-944d-5abc2cf85d99"), reprice_phase="cancel")
+        raw = encode(d, "f" * 64, "uaid:paper:x", {"t": T0, "ri": "01a21f39", "rv": {"v": "proceed", "c": "z" * 60},
+                                                  **ex})
+        assert len(raw) < 1024, len(raw)
