@@ -943,3 +943,17 @@ def test_cancel_record_names_all_cancelled() -> None:
         assert m is not None, why
         assert int(m.group(1)) == len(many) - len(shown) > 0
         assert shown == names[: len(shown)]  # in IntentId order, none skipped in between
+
+
+def test_cancel_why_drops_hedge_before_names() -> None:
+    """Gate 10 F3: when the names and the hedge do not fit in 120 B together, the hedge goes first; names give way
+    ("+N more") only when the names alone do not fit."""
+    hedge = "Hedge: skipped, below minimum (USD 2)"
+    ten = [own(f"i-{k:02d}", "BUY_YES" if k % 2 else "BUY_NO", 10 + k * 3, 0.40) for k in range(10)]
+    v = view(fair(0.40), own_orders=ten)
+    hold = Decision(M, DecisionKind.HOLD, "would_cross", "x" * 50, None, None, None, None, None, None, None)
+    d = strategy_mod._finish(v, strategy_mod._exit_step(v, [hold], None, None)[0], hedge)
+    why = str(record(d)["why"])
+    names = _named(sorted(ten, key=lambda o: o.intent))
+    assert encoded_len("cancelled " + ", ".join(names)) <= 120 < encoded_len("cancelled " + ", ".join(names)) + 2 + len(hedge)
+    assert all(n in why for n in names) and "more" not in why and hedge not in why

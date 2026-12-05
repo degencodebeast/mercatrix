@@ -595,3 +595,187 @@ def test_veto_test_script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsy
     assert "veto score 10/10; false proceed 0; false hold 0" in out and len(msgs.calls) == 10
     assert SpendMeter(SqliteStore(db), "agent", Usd(4.0)).spent() > 0
     assert script.main(["--store", db, "--budget", "0.01"]) == 2 and len(msgs.calls) == 10  # over budget: no call
+
+
+# --- gate 10 fix round 1 -----------------------------------------------------------------------------------
+
+
+class _Port:
+    """A VetoReviewer port double (not the Anthropic adapter)."""
+
+    def __init__(self, out: ReviewResult | BaseException) -> None:
+        self.out = out
+        self.calls = 0
+
+    def review(self, d: Decision, gate_context: dict[str, object]) -> ReviewResult:
+        self.calls += 1
+        if isinstance(self.out, BaseException):
+            raise self.out
+        return self.out
+
+
+def test_port_exception_holds_charged_with_cooldown(tmp_path: Path) -> None:
+    """R69 (gate M2): a port whose review() raises gives hold veto_error, charged at the worst case (the call may
+    have been billed), and starts the cooldown."""
+    port = _Port(RuntimeError("boom"))
+    rv = Reviewer(P, port, store(tmp_path))  # type: ignore[arg-type]
+    r = rv.review(quote_d(), CTX, NOW)
+    assert (r.verdict, r.code) == ("hold", "veto_error") and r.cost_usd > 0
+    assert r.cost_usd == pytest.approx(veto_worst_case_usd(quote_d(), CTX)) == pytest.approx(rv.spend.spent())
+    assert rv.in_cooldown(M, NOW + timedelta(minutes=1))
+    assert rv.review(quote_d(), CTX, NOW + timedelta(minutes=1)).code == "review_cooldown" and port.calls == 1
+
+
+def test_unnormalised_verdict_holds(tmp_path: Path) -> None:
+    """R69 (gate M2b): a port that returns verdict "PROCEED" (not the literal "proceed") gives hold veto_error, keeps
+    its cost, and starts the cooldown."""
+    port = _Port(ReviewResult("PROCEED", "ok", Usd(0.003)))  # type: ignore[arg-type]
+    rv = Reviewer(P, port, store(tmp_path))  # type: ignore[arg-type]
+    r = rv.review(quote_d(), CTX, NOW)
+    assert (r.verdict, r.code, r.cost_usd) == ("hold", "veto_error", 0.003)
+    assert rv.spend.spent() == pytest.approx(0.003) and rv.in_cooldown(M, NOW)
+    assert rv.needs_review(quote_d(), NOW)  # not counted as the first Quote reviewed
+
+
+def _sdk_requests(monkeypatch: pytest.MonkeyPatch, status: int, headers: dict[str, str] | None = None
+                  ) -> list[Any]:
+    """The REAL anthropic SDK (2.17, on httpx2) over a MockTransport: each attempt is one request. No network."""
+    import httpx2
+
+    seen: list[Any] = []
+
+    def handler(req: Any) -> Any:
+        seen.append(req)
+        return httpx2.Response(status, headers=headers or {},
+                               json={"type": "error", "error": {"type": "overloaded_error", "message": "x"}})
+
+    monkeypatch.setattr(llm_mod, "_http_client", lambda: httpx2.Client(transport=httpx2.MockTransport(handler)))
+    return seen
+
+
+@pytest.mark.parametrize("status", [529, 500, 429])
+def test_veto_api_error_one_request_real_sdk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int,
+                                            no_network: None) -> None:
+    """R69 through the real SDK retry loop: the veto client sends exactly 1 request on 529, 500 or 429 (no SDK
+    retry) and the review holds, charged at the worst case."""
+    seen = _sdk_requests(monkeypatch, status)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    s = store(tmp_path)
+    rv = Reviewer(P, make_veto_llm(P, Secrets(role="agent", anthropic_api_key="test-x"), s), s)
+    r = rv.review(quote_d(), CTX, NOW)
+    assert (r.verdict, r.code) == ("hold", "veto_error") and len(seen) == 1
+    assert r.cost_usd == pytest.approx(veto_worst_case_usd(quote_d(), CTX))
+
+
+def test_rule_read_retries_three_requests_real_sdk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                  no_network: None) -> None:
+    """Control: the rule reader (SDK max_retries 2) sends 3 requests on 529 and pays all 3 at the worst case."""
+    seen = _sdk_requests(monkeypatch, 529)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    r = llm_mod.make_rule_reader(P, Secrets(role="agent", anthropic_api_key="test-x"))
+    read, cost, stop = r.read("t", "text", {})
+    assert read is None and len(seen) == 3 and stop == "error:InternalServerError"
+    assert cost == pytest.approx(llm_mod.worst_case_usd("t", "text", {}))
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.t = 1000.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+class _SlowStream:
+    """A server that never answers: each read waits its whole timeout, then times out."""
+
+    def __init__(self, clock: _Clock, log: list[tuple[str, float | None]]) -> None:
+        self.clock, self.log = clock, log
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        import httpcore2
+
+        self.log.append(("read", timeout))
+        self.clock.t += timeout if timeout is not None else 1e9
+        raise httpcore2.ReadTimeout("slow read")
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self.log.append(("write", timeout))
+
+    def close(self) -> None:
+        pass
+
+    def start_tls(self, ssl_context: Any, server_hostname: str | None = None, timeout: float | None = None) -> Any:
+        self.log.append(("tls", timeout))
+        return self
+
+    def get_extra_info(self, info: str) -> Any:
+        return None
+
+
+class _SlowConnect:
+    """A network backend whose connect takes 18 s (inside its 20 s connect timeout)."""
+
+    def __init__(self, clock: _Clock) -> None:
+        self.clock = clock
+        self.log: list[tuple[str, float | None]] = []
+
+    def connect_tcp(self, host: str, port: int, timeout: float | None = None, local_address: str | None = None,
+                    socket_options: Any = None) -> Any:
+        self.log.append(("connect", timeout))
+        self.clock.t += 18.0
+        return _SlowStream(self.clock, self.log)
+
+    def sleep(self, seconds: float) -> None:
+        self.clock.t += seconds
+
+
+def _slow_network(monkeypatch: pytest.MonkeyPatch) -> tuple[_Clock, _SlowConnect]:
+    clock = _Clock()
+    inner = _SlowConnect(clock)
+    monkeypatch.setattr(llm_mod, "_clock", clock)
+    monkeypatch.setattr(llm_mod, "_http_client", lambda: llm_mod.deadline_http_client(inner))  # type: ignore[arg-type]
+    monkeypatch.setattr("time.sleep", lambda s: setattr(clock, "t", clock.t + s))
+    return clock, inner
+
+
+def test_llm_total_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    """Q-10-4 A: ONE total deadline per LLM call. A slow connect (18 s) plus a slow read gives a hold at about 20 s
+    (the read gets only the 2 s left), not 38 s (20 s per phase). Same for the RuleReader, over all its SDK
+    attempts. Fake clock: no real wait."""
+    clock, inner = _slow_network(monkeypatch)
+    s = store(tmp_path)
+    rv = Reviewer(P, make_veto_llm(P, Secrets(role="agent", anthropic_api_key="test-x"), s), s)
+    t0 = clock.t
+    r = rv.review(quote_d(), CTX, NOW)
+    assert (r.verdict, r.code) == ("hold", "veto_timeout")
+    assert clock.t - t0 == pytest.approx(P.veto_timeout_s)  # 18 s connect + 2 s read, not 18 + 20
+    assert ("read", pytest.approx(2.0)) in inner.log
+    assert rv.spend.spent() == pytest.approx(veto_worst_case_usd(quote_d(), CTX))  # reserved bound, charged
+
+    clock2, _ = _slow_network(monkeypatch)
+    reader = llm_mod.make_rule_reader(P, Secrets(role="agent", anthropic_api_key="test-x"))
+    t1 = clock2.t
+    read, cost, stop = reader.read("t", "text", {})
+    assert read is None and stop == "error:APITimeoutError"
+    assert clock2.t - t1 <= llm_mod.READ_TIMEOUT_S + 1e-6  # retries and their sleeps stay inside the one deadline
+    assert cost == pytest.approx(llm_mod.worst_case_usd("t", "text", {}))
+
+
+def test_retry_after_sleep_capped_by_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                              no_network: None) -> None:
+    """Q-10-4 A: a 429 with retry-after 60 s cannot hold a rule read past its total deadline: the SDK's sleep
+    before a retry is cut to the time left."""
+    clock = _Clock()
+    monkeypatch.setattr(llm_mod, "_clock", clock)
+    sleeps: list[float] = []
+
+    def sleep(s: float) -> None:
+        sleeps.append(s)
+        clock.t += s
+
+    monkeypatch.setattr("time.sleep", sleep)
+    _sdk_requests(monkeypatch, 429, {"retry-after": "60"})
+    t0 = clock.t
+    read, _, _ = llm_mod.make_rule_reader(P, Secrets(role="agent", anthropic_api_key="test-x")).read("t", "x", {})
+    assert read is None and sleeps and clock.t - t0 <= llm_mod.READ_TIMEOUT_S + 1e-6

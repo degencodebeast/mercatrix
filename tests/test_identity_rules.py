@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from identity_fakes import HAND, TEXTS, FakeRuleReader, hand_read, recorded
 
 from mercatrix.domain import MarketId, MatchClass, RefKey, Usd
@@ -227,23 +229,48 @@ def test_any_time_different_months_not_same() -> None:
     assert classify(dec, dec, MAX_GAP_H)[0] == MatchClass.SAME
 
 
-def test_cap_never_exceeded(tmp_path: Path) -> None:
-    """Gate 08 M2: the cap check uses the worst case of THIS prompt (length and max_tokens), before the call."""
-    store = _store(tmp_path)
-    meter = SpendMeter(store, "agent", Usd(4.0))
-    meter.record(Usd(3.88))
-    reader = FakeRuleReader()
-    long_text = "Resolves YES at 60,000. " * 8000  # about 190 kB: worst case far above the USD 0.12 left
-    assert worst_case_usd("t", long_text, {}) > 0.12
-    res = RuleBook(reader, meter, store, False).get_or_read("t", long_text, {}, "prism", MarketId("m1"))
-    assert reader.calls == [] and res.problems == ("llm_cap",)
-    assert meter.spent() <= 4.0
-    # a short text whose worst case fits the remainder is read
-    row = TEXTS["prism_btc_dec16"]
-    assert worst_case_usd(row["title"], row["text"], {}) < 0.12  # 3 attempts (SDK max_retries 2), ticket 10
-    RuleBook(reader, meter, store, False).get_or_read(row["title"], row["text"], {}, "prism", MarketId("m2"))
-    assert len(reader.calls) == 1 and meter.spent() <= 4.0
+@settings(max_examples=60)  # each example opens a fresh SQLite Store
+@given(
+    mode=st.sampled_from(["fail", "retried_max", "ok_max"]),
+    slack=st.floats(-0.02, 0.02, allow_nan=False),
+    reads=st.integers(1, 4),
+)
+def test_cap_never_exceeded(mode: str, slack: float, reads: int) -> None:
+    """Gate 08 M2 + Q-10-3: the cap check uses the worst case of THIS prompt, SDK retries included, before the call.
+    The reader is the real adapter over a fake client that charges retries (2 retries before a maximal answer, or a
+    failed call with no usage), run at the cap edge: total spend incl. retries never passes USD 4."""
+    import json
+    import tempfile
 
+    import anthropic
+    import httpx
+    from identity_fakes import READS
+    from veto_fakes import client, resp
+
+    from mercatrix import llm as llm_mod
+
+    row = TEXTS["prism_btc_dec16"]
+    worst = float(worst_case_usd(row["title"], row["text"], {}))
+    good = json.dumps(READS["meta"]["prism_btc_dec16"]["read"])
+    bound = llm_mod.input_token_bound(row["title"], row["text"], {})
+    reply = {
+        "fail": anthropic.APITimeoutError(request=httpx.Request("POST", "https://api.invalid")),
+        "retried_max": resp("end_turn", good, tin=bound, tout=llm_mod.MAX_TOKENS),
+        "ok_max": resp("end_turn", good, tin=bound, tout=llm_mod.MAX_TOKENS),
+    }[mode]
+    with tempfile.TemporaryDirectory() as d:
+        store = SqliteStore(str(Path(d) / "s.db"))
+        meter = SpendMeter(store, "agent", Usd(4.0))
+        meter.record(Usd(4.0 - worst + slack))  # at the cap edge: exactly room for one worst case, +- slack
+        c, msgs = client(reply, retries_taken=2 if mode == "retried_max" else 0)
+        for k in range(reads):  # new texts: each one is a new call if the cap lets it through
+            RuleBook(llm_mod.AnthropicRuleReader(c), meter, store, False).get_or_read(
+                row["title"], row["text"] + " " * k, {}, "prism", MarketId(f"m{k}"))
+        assert meter.spent() <= 4.0 + 1e-9
+        if slack <= 0:
+            assert len(msgs.calls) >= 1  # the edge itself is allowed: one call fits
+        if slack > 1e-9:  # (a smaller slack is lost in float rounding of 4 - worst)
+            assert msgs.calls == []  # past the edge: no call at all
 
 def test_extra_fields_rejected() -> None:
     """Gate 08 L1: a read with an extra key (e.g. a model-chosen match class) is a schema error."""
