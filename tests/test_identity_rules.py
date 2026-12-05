@@ -212,3 +212,16 @@ def test_read_cost_is_recorded(tmp_path: Path) -> None:
     RuleBook(FakeRuleReader(), meter, store, False).get_or_read(row["title"], row["text"], {}, "kalshi",
                                                                 RefKey("kalshi", "KXFED", None))
     assert meter.spent() == pytest.approx(0.0087)
+
+
+def test_any_time_different_months_not_same() -> None:
+    """Gate 08 M1: two touch markets of other periods are other events (strict SAME, R58)."""
+    dec = recorded("poly_btc_dip_dec", "meta")
+    apr = dec.model_copy(update={"observation_time_utc": "2027-05-01T04:00:00Z"})
+    cls, why = classify(dec, apr, MAX_GAP_H)
+    assert cls == MatchClass.DIFFERENT and "period end" in why[0]
+    near = dec.model_copy(update={"observation_time_utc": "2027-01-01T06:00:00Z"})  # 1 h later: still not SAME
+    assert classify(dec, near, MAX_GAP_H)[0] == MatchClass.DIFFERENT
+    no_time = dec.model_copy(update={"observation_time_utc": None})
+    assert classify(dec, no_time, MAX_GAP_H)[0] == MatchClass.DIFFERENT
+    assert classify(dec, dec, MAX_GAP_H)[0] == MatchClass.SAME

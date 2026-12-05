@@ -240,6 +240,14 @@ def classify(venue: RuleRead, ref: RuleRead | None, max_gap_h: float) -> tuple[M
             return MatchClass.DIFFERENT, [f"time gap {gap:.0f} h > {max_gap_h:g} h (uncalibrated prior)"]
         if gap > 0:
             why.append(f"time gap {gap:.1f} h (variance interpolation between expiries)")
+    elif v.observation == "any_time_in_period":
+        # a touch market's period is its event: another period end is another event (strict, no gap prior)
+        tv, tr = _safe_ts(v.observation_time_utc), _safe_ts(r.observation_time_utc)
+        if tv is None or tr is None:
+            return MatchClass.DIFFERENT, ["period end missing"]
+        if tv != tr or v.reference_period != r.reference_period:
+            return MatchClass.DIFFERENT, [f"period end {v.observation_time_utc} vs {r.observation_time_utc} "
+                                          "(other period)"]
     elif v.reference_period != r.reference_period:
         return MatchClass.DIFFERENT, [f"reference period {v.reference_period} vs {r.reference_period}"]
 
