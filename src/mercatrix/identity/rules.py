@@ -41,6 +41,11 @@ NO_LLM_KEY = "no_llm_key"  # R122
 LLM_CAP = "llm_cap"  # SpendMeter bucket full: no call
 LLM_FAIL = "llm_fail"  # R56: non-end_turn stop, refusal, schema error, API error
 
+# R57 span rules: a quote must carry content. Calibrated on the recorded P3 reads (shortest real quote:
+# 26 chars; fewest words: 2, a "Source: <url>" quote) and the scene texts; no real verdict is lost.
+QUOTE_MIN_CHARS = 12
+QUOTE_MIN_WORDS = 2
+
 DISCRETE_UNDERLYINGS = frozenset({"US_UNEMPLOYMENT_U3"})
 _POINT = frozenset({"single_reading", "average_window"})
 
@@ -206,9 +211,16 @@ def check_read(read: RuleRead, title: str, text: str) -> list[str]:
     if len(quotes) < 2:
         problems.append("fewer than 2 evidence quotes")
     hay = normalize(title + "\n" + text).lower()
+    seen: set[str] = set()
     for q in quotes:
-        if not normalize(q) or normalize(q).lower() not in hay:
+        nq = normalize(q).lower()
+        if len(nq) < QUOTE_MIN_CHARS or len(nq.split()) < QUOTE_MIN_WORDS:
+            problems.append(f"quote too short: {q[:60]!r}")
+        elif nq not in hay:
             problems.append(f"quote not in text: {q[:60]!r}")
+        if nq in seen:
+            problems.append(f"quote repeated: {q[:60]!r}")
+        seen.add(nq)
     if read.observation_time_utc:
         try:
             if datetime.fromisoformat(read.observation_time_utc).tzinfo is None:

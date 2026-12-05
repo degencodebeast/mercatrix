@@ -256,3 +256,34 @@ def test_extra_fields_rejected() -> None:
     good = recorded("prism_hbar_dec16").model_dump(mode="json")
     with pytest.raises(ValidationError):
         RuleRead.model_validate_json(json.dumps({**good, "match_class": "SAME"}))
+
+
+# --- R57 span rules (gate 08 b): length, words, no repeated quote ----------------------------------
+
+
+def test_trivial_quotes_rejected() -> None:
+    row = TEXTS["prism_btc_dec16"]
+    base = recorded("prism_btc_dec16")
+    for quotes in (["USD", "60,000"],  # verbatim but trivial
+                   ["Resolve YES", "least $60,000"],  # under 12 chars
+                   ["unrounded", "updatedAt-at-or-before-the-cutoff"],  # one word each
+                   [base.evidence_quotes[0], base.evidence_quotes[0]],  # one span used twice
+                   [base.evidence_quotes[0], "  " + base.evidence_quotes[0].upper() + " "]):
+        problems = check_read(base.model_copy(update={"evidence_quotes": quotes}), row["title"], row["text"])
+        assert problems, quotes
+    assert check_read(base.model_copy(update={"evidence_quotes": [""] + base.evidence_quotes}), row["title"],
+                      row["text"])  # an empty quote is never accepted
+
+
+def test_real_reads_pass_span_rules() -> None:
+    """Calibration: every recorded clean read and the scene texts pass (shortest real quote: 26 chars; fewest words: 2, a "Source: <url>" quote)."""
+    from identity_fakes import READS, walking_reader
+
+    for tag, reads in READS.items():
+        for tid in reads:
+            if tid.startswith("inj") or tid not in TEXTS:
+                continue
+            row = TEXTS[tid]
+            assert check_read(recorded(tid, tag), row["title"], row["text"]) == [], (tag, tid)
+    for (title, text), read in walking_reader().extra.items():
+        assert check_read(read, title, text) == []
