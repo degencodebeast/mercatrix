@@ -292,6 +292,19 @@ export function staleness(status, nowMs) {
   return { stale: false, asOfMs: at, asOf: hhmm(at), reason: "" };
 }
 
+// --- reference names ----------------------------------------------------------------------------------------
+export const VENUE_NAMES = { polymarket: "Polymarket", kalshi: "Kalshi", deribit: "Deribit", chainlink: "Chainlink", prism: "Prism" };
+// "Polymarket|will-bitcoin-dip-to-60k-in-december-2026|" -> "Polymarket: Will bitcoin dip to 60k in december 2026".
+// The key is venue|id (older records: venue:hash). A lower-case slug reads as words; an instrument name stays as it is.
+export function refHeading(ref) {
+  const [venueRaw = "", idRaw = ""] = String(ref).split(/[|:]/);
+  const v = venueRaw.toLowerCase().replace(/_s$/, "");
+  const venue = VENUE_NAMES[v] ?? (v ? v[0].toUpperCase() + v.slice(1) : "Reference");
+  const id = idRaw.split("@")[0];
+  const name = /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(id) ? id.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()) : id;
+  return name && !/^[0-9a-f]{8,}$/.test(name) ? `${venue}: ${name}` : venue;
+}
+
 // Price sources of /status.source_ages_s (venue key -> seconds since the agent's last good read, at the status time).
 const SOURCE_NAMES = { deribit: "Deribit", polymarket: "Polymarket", kalshi: "Kalshi", "price_model:HBAR": "Chainlink (HBAR)", "price_model:SAUCE": "SaucerSwap (SAUCE)" };
 // OUR read age of each source, kept growing since the status time so it stays true between polls. Bad values are left out.

@@ -284,8 +284,8 @@ def main() -> int:
             board = go(f"/board#receipt={hbar_seq}", "board", tall)
             check(board, "board", [">PAPER<", "EXPERIMENTAL \u00b7 NOT_PROVEN_EDGE", "reads the rules of each new market", "<tr data-seq=",
                                    "Decision ladder", "Decision receipt", "Pipeline", "Timeline: HBAR", 'aria-label="ACTIVE"', "Quoting inside the limits"], failures)
-            if "Decision ladder per market" in board:
-                failures.append("board: the ladder grid title 'Decision ladder per market' is on /board (D1: one ladder; the grid is on #markets)")
+            if 'class="mkt-card"' in board:
+                failures.append("board: the market cards are on /board (D1: one ladder; the cards are on #markets)")
             if board.count('class="ladder"') + board.count('class="ladder stale"') != 1:
                 failures.append("board: /board must draw exactly one ladder (D1)")
             check(go(f"/board#receipt={hbar_seq}", "fold-hbar", wide), "fold-hbar", ["Timeline: HBAR"], failures)
@@ -298,7 +298,7 @@ def main() -> int:
             check(proof, "proof", ["Proof and identity", f">{ri}<", "Copy", "Short id (computed)"], failures)
             check(go("/board#policy", "policy", wide), "policy", ["Full policy hash"], failures)
             check(go("/board#receipts", "receipts", wide), "receipts", ["Receipts"], failures)
-            check(go("/board#markets", "markets", wide), "markets", ["Decision ladder per market"], failures)
+            check(go("/board#markets", "markets", tall), "markets", ['class="mkt-card"', "Rule read", "Venue bid", "Fair price"], failures)
             check(go("/board#proves", "proves", wide), "proves", ["What this proves", "No edge is proven"], failures)
             check(board, "board", ["Ask the agent", "Answers come from an LLM reading this agent's public records. It cannot trade."], failures)
             asked = json.load(urllib.request.urlopen(urllib.request.Request(

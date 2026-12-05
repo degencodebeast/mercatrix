@@ -1,7 +1,7 @@
 // The /board main view: board rows, ladder grid, selected strip with the why sentence, receipt, timeline.
 import { h, flap, link, utc } from "./dom.mjs";
 import {
-  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, eventLine, pipelineFor, clausePreview,
+  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, eventLine, refHeading, pipelineFor, clausePreview,
   shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps,
 } from "./model.mjs";
 import { ladderSvg, timelineSvg } from "./charts.mjs";
@@ -320,10 +320,28 @@ function ladderCard(ctx, row, auto) {
     r.hasStatus || r.fair !== null ? ladderSvg(r, { auto }) : h("p", { class: "small" }, "No price data for this market yet."));
 }
 
+// One card per market: what the venue and we quote, the fair price, the rule read with its references, the last decision.
+// Every line is a field of /status or of the market's last decision record; a missing one reads "none".
+function marketCard(ctx, row) {
+  const last = row.last;
+  const rec = last?.rec ?? null;
+  const side = (v) => (typeof v === "number" ? cents(v) : "none");
+  const names = (list) => (Array.isArray(list) && list.length ? list.map(refHeading).join("; ") : "none");
+  const rule = rec?.mc ? [rec.mc, h("span", { class: "sub" }, `Used: ${names(rec.ref)}. Rejected: ${names(rec.rj)}.`)] : "none in the last record";
+  return h("article", { class: "mkt-card", "aria-label": `Market ${ticker(row.title, row.market)}` },
+    ladderCard(ctx, row, false),
+    h("dl", { class: "kv" },
+      field("Venue bid", side(row.venueBid), row.seed ? "seed" : null), field("Venue ask", side(row.venueAsk)),
+      field("Our bid", side(row.ourBid)), field("Our ask", side(row.ourAsk)),
+      field("Fair price", typeof row.fair === "number" ? cents(row.fair) : "none", typeof row.u === "number" ? `give or take ${cents(row.u)}` : null),
+      field("Rule read", ...(Array.isArray(rule) ? rule : [rule])),
+      field("Decision", last ? headline(rec) : "none", last ? `${fmtTime(rec.t)} UTC` : null, last ? h("a", { href: `#receipt=${last.seq}` }, `#${last.seq}`) : null)));
+}
+
 export function renderLadders(ctx) {
-  return h("section", { class: "sec", "aria-label": "Decision ladders" },
-    h("div", { class: "sec-head" }, h("h2", {}, "Decision ladder per market"), h("span", { class: "small" }, "F dashed, shaded band is the give-or-take, thick rails are our orders, dots are other orders (ring = seed)")),
-    h("div", { class: "ladders" }, ctx.rows.map((row) => ladderCard(ctx, row, false))));
+  return h("section", { class: "sec", "aria-label": "Markets" },
+    h("div", { class: "sec-head" }, h("h2", {}, "Markets"), h("span", { class: "small" }, "one card per market. F dashed, shaded band is the give-or-take, thick rails are our orders, dots are other orders (ring = seed)")),
+    h("div", { class: "mkt-cards" }, ctx.rows.length ? ctx.rows.map((row) => marketCard(ctx, row)) : h("p", { class: "small" }, "No market yet.")));
 }
 
 // All decisions of the run, newest first, across markets (the Receipts view).

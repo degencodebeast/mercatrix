@@ -278,3 +278,6 @@ table.t .flap { vertical-align: middle; }
 .event-card { border: 1px solid var(--rule); padding: 10px 14px; margin: 14px 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .event-card .event-line { margin: 0; font-weight: 600; }
 .event-card .event-actions { display: flex; align-items: center; gap: 10px; }
+.mkt-cards { display: grid; gap: 18px; }
+.mkt-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 24px; border: 1px solid var(--rule); padding: 12px 14px; align-items: start; }
+@media (max-width: 800px) { .mkt-card { grid-template-columns: 1fr; } }

@@ -1,6 +1,6 @@
 // Judge-try (1.4 #10), rule diff (1.4 #5) and the HCS audit page (1.4 #9).
 import { h, link } from "./dom.mjs";
-import { shortId, policyBadge, shortMarket, cents, kindWord } from "./model.mjs";
+import { shortId, policyBadge, shortMarket, cents, kindWord, refHeading, VENUE_NAMES } from "./model.mjs";
 import { ticker, hashscanTopicMessage } from "./views_board.mjs";
 import { topicCount } from "./data.mjs";
 import { hashscanBase } from "./model.mjs";
@@ -44,17 +44,7 @@ export function renderDiff({ venueText, refText, clause, clauseKind, match, inje
       h("div", {}, h("div", { class: "label" }, "Reference rule text"), h("pre", {}, ...(refText ? mark(refText, spans) : ["(no reference text: price model or not stored)"])))));
 }
 
-const VENUE_NAMES = { polymarket: "Polymarket", kalshi: "Kalshi", deribit: "Deribit", chainlink: "Chainlink", prism: "Prism" };
-// "Polymarket|will-bitcoin-dip-to-60k-in-december-2026|" -> "Polymarket: Will bitcoin dip to 60k in december 2026".
-// The key is venue|id (older records: venue:hash). A lower-case slug reads as words; an instrument name stays as it is.
-export function refHeading(ref) {
-  const [venueRaw = "", idRaw = ""] = String(ref).split(/[|:]/);
-  const v = venueRaw.toLowerCase().replace(/_s$/, "");
-  const venue = VENUE_NAMES[v] ?? (v ? v[0].toUpperCase() + v.slice(1) : "Reference");
-  const id = idRaw.split("@")[0];
-  const name = /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(id) ? id.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()) : id;
-  return name && !/^[0-9a-f]{8,}$/.test(name) ? `${venue}: ${name}` : venue;
-}
+export { refHeading };
 
 export async function renderRules(ctx, market, fetchFn = fetch) {
   const root = h("div", {});
