@@ -150,7 +150,7 @@ def test_exit_step_uses_the_last_plain_decision_as_carrier() -> None:
     out = strategy_mod._exit_step(v, [first, last, take], None, None)
     assert out[0] is first and out[2] is take
     assert (out[1].code, out[1].reprice_phase, out[1].reprice_id) == ("resting", "cancel", "i-a")
-    assert out[1].reason.startswith("rests; cancelled bid")
+    assert strategy_mod._finish(v, out[1], None).reason.startswith("cancelled bid 50c; rests")  # F3 (Q-10-7)
     assert len(out) == 3
 
 
@@ -184,7 +184,7 @@ def test_ready_market_with_exposed_side_adds_its_own_hold() -> None:
     assert place[0].quote.ask is None and place[0].reprice_id == "i-r"
     carrier = [d for d in out if d.reprice_phase == "cancel"]
     assert [(d.kind, d.code, d.reprice_id) for d in carrier] == [(DecisionKind.HOLD, "live_order_cancel", "i-a")]
-    assert "ask" in carrier[0].reason and "bid" not in carrier[0].reason.split("cancelled")[1]
+    assert "bid 94c" in carrier[0].reason and "ask 99c" in carrier[0].reason  # F3 (Q-10-7): every cancel is named
 
 
 def test_one_cancel_when_main_already_cancels() -> None:
