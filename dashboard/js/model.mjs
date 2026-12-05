@@ -2,11 +2,12 @@
 // stays data here; the views set it with textContent only.
 
 export const DECISION_KINDS = new Set(["quote", "reprice", "hold", "refuse", "pull", "take"]);
-export const ACCENT_KINDS = new Set(["hold", "refuse", "pull"]);
+export const ACCENT_KINDS = new Set(["refuse", "pull"]); // v3: a Hold held by a check is neutral, not accent
+export const NEUTRAL_KINDS = new Set(["hold"]);
 export const STARTING_WARN_MS = 5 * 60 * 1000; // F-06-3 [I]: five minutes of "starting" is a warning
 
 export const ROLE_SENTENCE =
-  "Mercatrix reads the rules of each new market the first time it sees them. It reviews every Take, and the first Quote on each market, before it acts. The LLM can stop an order; it can never start or enlarge one.";
+  "Mercatrix reads the rules of each new market the first time it sees them, and reviews its first quote on each market before it acts. The LLM can stop an order; it can never start or enlarge one.";
 
 export const cents = (x) => (x === null || x === undefined ? "none" : `${+Number(x).toFixed(1)}c`);
 export const microsToCents = (m) => (m === null || m === undefined ? null : Math.round(m / 100) / 100);
@@ -241,7 +242,7 @@ export function parseHash(hash) {
     const n = Number(arg);
     return { view: "board", arg, receipt: Number.isInteger(n) && n > 0 ? n : null };
   }
-  const view = ["try", "rules", "audit"].includes(name) ? name : "board";
+  const view = ["try", "rules", "audit", "receipts", "markets", "proof", "policy", "proves"].includes(name) ? name : "board";
   return { view, arg: name === "rules" ? arg : null, receipt: null };
 }
 

@@ -1,0 +1,64 @@
+// The header, three rows (R3): 1 name, mode badge, quiet tokens, clock and record count, then the role sentence;
+// 2 navigation; 3 the status strip. The run id and the full Agent ID are on Proof and identity, not here.
+import { h, flap, counterFlap } from "./dom.mjs";
+import { pulse, stateReadout, ROLE_SENTENCE } from "./model.mjs";
+
+export const NAV = [
+  { id: "board", text: "Board", href: "#board" },
+  { id: "receipts", text: "Receipts", href: "#receipts" },
+  { id: "markets", text: "Markets", href: "#markets" },
+  { id: "audit", text: "HCS audit", href: "#audit" },
+  { id: "try", text: "Judge try", href: "#try" },
+];
+export const MORE = [
+  { id: "rules", text: "Rule diff", href: "#rules" },
+  { id: "policy", text: "Policy", href: "#policy" },
+  { id: "proof", text: "Proof and identity", href: "#proof" },
+];
+
+export function renderHeader(ctx, view, startedAtMs, nowMs) {
+  const { data: d, run } = ctx;
+  const status = d.status;
+  const live = ctx.cfg.MODE === "LIVE";
+  const stale = ctx.stale.stale && status !== null;
+  const p = pulse(d.starting ? { state: "starting" } : status, startedAtMs, nowMs);
+  const ro = stateReadout(d.starting ? null : status, d.starting, nowMs);
+  const asOf = stale ? ` as of ${ctx.stale.asOf ?? "unknown time"}` : "";
+
+  const banner = stale
+    ? h("div", { class: "banner loud hdr-banner", role: "alert", id: "stale-banner" }, p.text, ". Every live value below is from the last status and is not current.")
+    : null;
+
+  const row1 = h("div", { class: "hdr-row r1" },
+    h("div", { class: "line" },
+      h("a", { class: "wordmark", href: "/" }, "MERCATRIX"),
+      h("span", { class: `tag ${live ? "solid" : "dashed"}` }, live ? "LIVE" : "PAPER"),
+      h("span", { class: "quiet" }, "EXPERIMENTAL · NOT_PROVEN_EDGE"),
+      h("span", { class: "right small" },
+        "UTC ", h("b", { id: "clock", class: "mono" }, new Date(nowMs).toISOString().slice(11, 19)),
+        h("a", { href: "#audit", class: "count" }, counterFlap(d.count), live ? " records on Hedera" : " records in the PAPER log"))),
+    h("p", { class: "role" }, ROLE_SENTENCE));
+
+  const more = h("details", { class: "more" }, h("summary", {}, "More"),
+    h("div", { class: "more-list" }, MORE.map((n) => h("a", { href: n.href, ...(view === n.id ? { "aria-current": "page" } : {}) }, n.text))));
+  const row2 = h("div", { class: "hdr-row r2" },
+    h("nav", { class: "nav", "aria-label": "Views" }, NAV.map((n) => h("a", { href: n.href, ...(view === n.id ? { "aria-current": "page" } : {}) }, n.text)), more),
+    h("a", { class: "btn ghost proves", href: "#proves" }, "What this proves"));
+
+  const facts = status && !d.starting
+    ? [["capital", `USD ${status.capital_used_usd} of ${status.capital_cap_usd}`], ["breaker trips", status.breaker_trips], ["open orders", status.open_orders]]
+    : [];
+  const ageS = status && Number.isFinite(Date.parse(status.at)) ? Math.max(0, Math.round((nowMs - Date.parse(status.at)) / 1000)) : null;
+  const row3 = h("div", { class: "hdr-row r3", role: "status", "aria-label": "Trading state" },
+    h("div", { class: "state" }, h("span", { class: "label" }, "Trading state"),
+      ro.flap ? flap(ro.word, { size: "m", accent: ro.accent, key: "state" }) : h("span", { class: ro.accent ? "accent big" : "big" }, ro.word),
+      h("span", { class: ro.flap ? "" : "small" }, ro.line), ro.flap ? h("span", { class: "small" }, `cause: ${ro.cause}`) : null,
+      h("span", { class: `pulse${p.kind === "warn" ? " warn" : ""}`, id: "pulse" }, p.text)),
+    h("div", { class: `facts${stale ? " stale" : ""}` }, facts.map(([k, v]) => h("span", {}, `${k} `, h("b", {}, String(v)), asOf))),
+    h("div", { class: "small ages" }, ageS === null ? "no status time" : `status ${ageS} s old`));
+
+  return h("header", { class: "hdr" }, banner, row1, row2, row3,
+    d.errors.length ? h("div", { class: "banner" }, d.errors.map((e) => h("div", {}, `Read problem: ${e}`))) : null,
+    d.behind ? h("div", { class: "banner" }, "Catching up on records from the mirror node. The newest may arrive on the next poll.") : null,
+    run.config ? null : h("div", { class: "banner" }, "No config record yet. No run is shown."));
+}

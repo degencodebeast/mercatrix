@@ -87,7 +87,7 @@ export function timelineSvg(points, venue, onPick) {
   }
   g.push(s("text", { x: R + 8, y: B - 2 }, `venue best ask: ${typeof venue?.venueAsk === "number" ? cents(venue.venueAsk) : "none"}`));
   points.forEach((p, i) => {
-    const hot = p.kind === "state" || ACCENT_KINDS.has(p.kind);
+    const hot = p.kind === "state" ? true : ACCENT_KINDS.has(p.kind); // a Hold is neutral (v3)
     const label = `${p.kind === "state" ? `state to ${p.to}` : kindWord(p.kind)} #${p.seq}`;
     const a = s("a", { href: `#receipt=${p.seq}`, "aria-label": label, style: "cursor:pointer" },
       s("title", {}, `${label}${p.code ? `, ${p.code}` : ""}`),

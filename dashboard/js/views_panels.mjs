@@ -151,3 +151,64 @@ export async function renderAudit(ctx) {
         h("td", {}, ticker(ctx.rows.find((r) => r.market === d.rec.m)?.title, d.rec.m)), h("td", { class: "mono" }, d.rec.id ?? ""), h("td", {}, u ? link(u, "open") : "PAPER log")); }))))));
   return root;
 }
+
+// --- proof and identity, policy, what this proves ---------------------------------------------------------
+
+const copyBtn = (text) => h("button", { class: "btn ghost", type: "button", style: "margin-left:8px;padding:2px 10px", onclick: () => navigator.clipboard?.writeText(text) }, "Copy");
+
+// The run id and the full Agent ID live here, complete, with Copy. The short id is computed, never copied (R48).
+export function renderProof(ctx) {
+  const cfgRec = ctx.run.config?.rec;
+  const live = ctx.cfg.MODE === "LIVE";
+  const uaid = ctx.run.identity?.rec.id ?? ctx.data.status?.uaid ?? null;
+  const badge = policyBadge(ctx.run.config, ctx.data.status);
+  const hs = hashscanBase(ctx.cfg.MIRROR_BASE_URL);
+  const top = ctx.cfg.HCS_TOPIC_ID;
+  const computed = document.createTextNode("computing...");
+  if (uaid) shortId(uaid).then((v) => { computed.data = v ?? "cannot compute here (needs a secure browser context)"; });
+  else computed.data = "no UAID yet";
+  const row = (k, ...v) => h("tr", {}, h("th", {}, k), h("td", {}, ...v));
+  return h("div", {},
+    h("div", { class: "sec-head" }, h("h2", {}, "Proof and identity"), h("span", { class: "small" }, "who the agent is and where its records live")),
+    h("div", { class: "scroll" }, h("table", { class: "t" }, h("tbody", {},
+      row("Run id (ri)", h("span", { class: "mono" }, cfgRec?.ri ?? "no run yet")),
+      cfgRec?.run ? row("Full run id", h("span", { class: "mono" }, cfgRec.run), copyBtn(cfgRec.run)) : null,
+      row("Agent ID (UAID)", h("span", { class: "mono" }, uaid ?? "unknown"), uaid ? copyBtn(uaid) : null,
+        ctx.run.identity ? null : h("div", { class: "small" }, live ? "No identity record read yet." : "PAPER: from /status. A PAPER id is never an HCS-14 id.")),
+      row("Short id (computed)", h("span", { class: "mono" }, computed), h("div", { class: "small" }, "first 8 hex of sha256 of the UAID text (R48); records carry this as `id`")),
+      row("Policy hash", h("span", { class: "mono" }, badge.config ?? "unknown"), badge.config ? copyBtn(badge.config) : null,
+        h("div", {}, h("span", { class: `badge${badge.state === "changed" ? " changed" : ""}` }, badge.state === "match" ? "MATCH" : badge.state === "changed" ? "CHANGED" : "NO DATA"), " ", h("span", { class: "small" }, badge.text))),
+      row("Where it really happened", live && top ? [link(`${hs}/topic/${top}`, `HashScan topic ${top}`), " · ", link(`${ctx.cfg.MIRROR_BASE_URL}/api/v1/topics/${top}/messages`, "mirror node messages")] : "PAPER: nowhere on Hedera. This is a local log."),
+    ))));
+}
+
+// The Policy page: the config record's summary and the full hash. Values come from the record, never typed here.
+export function renderPolicy(ctx) {
+  const rec = ctx.run.config?.rec;
+  const cfg = rec?.cfg ?? null;
+  const flat = (v) => (v !== null && typeof v === "object" ? JSON.stringify(v) : String(v));
+  return h("div", {},
+    h("div", { class: "sec-head" }, h("h2", {}, "Policy"), h("span", { class: "small" }, "the limits the agent runs under, from its config record")),
+    rec ? h("p", {}, "Full policy hash ", h("span", { class: "mono" }, rec.ph), copyBtn(rec.ph)) : h("p", { class: "banner" }, "No config record yet, so no policy to show."),
+    cfg ? h("div", { class: "scroll" }, h("table", { class: "t" }, h("thead", {}, h("tr", {}, ["Setting", "Value"].map((c) => h("th", {}, c)))),
+      h("tbody", {}, Object.entries(cfg).map(([k, v]) => h("tr", {}, h("td", { class: "mono" }, k), h("td", { class: "mono" }, k === "seed" ? `${v.join(", ")} (Seed accounts, from the Policy)` : flat(v))))))) : null);
+}
+
+// "What this proves": the drawer text, as its own view (spec 1.4 #7).
+export function renderProves() {
+  return h("div", {},
+    h("div", { class: "sec-head" }, h("h2", {}, "What this proves"), h("span", { class: "small" }, "and what it does not")),
+    h("div", { class: "diff" },
+      h("div", { class: "box" }, h("div", { class: "label" }, "It proves"),
+        h("ul", { class: "steps" }, [
+          "Each decision was written to the log under the agent's Policy hash, before or as the agent acted.",
+          "A record's short id matches the agent's UAID, so you can check who wrote it.",
+          "The rule texts and the clause behind a Refuse are the ones the agent read.",
+        ].map((t) => h("li", {}, t)))),
+      h("div", { class: "box" }, h("div", { class: "label" }, "It does not prove"),
+        h("ul", { class: "steps" }, [
+          "That the agent makes money. No edge is proven. This page shows decisions, not profit.",
+          "That a fair price is right. It is an estimate from reference markets.",
+          "That a PAPER log is on Hedera. Only the LIVE label means the records are read from the mirror node.",
+        ].map((t) => h("li", {}, t))))));
+}

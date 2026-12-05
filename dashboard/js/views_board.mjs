@@ -1,7 +1,7 @@
 // The /board main view: board rows, ladder grid, selected strip with the why sentence, receipt, timeline.
 import { h, flap, link, utc } from "./dom.mjs";
 import {
-  ACCENT_KINDS, cents, kindWord, headline, whySentence, plainReason, pipelineFor, clausePreview,
+  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, whySentence, plainReason, pipelineFor, clausePreview,
   shortMarket, timelinePoints, hashscanBase,
 } from "./model.mjs";
 import { ladderSvg, timelineSvg } from "./charts.mjs";
@@ -14,7 +14,7 @@ export function ticker(title, id) {
   return shortMarket(id).slice(0, 4).toUpperCase();
 }
 
-const flapOf = (txt, size = "s", accent = false) => flap(txt, { size, accent });
+const flapOf = (txt, size = "s", accent = false, key = null, neutral = false) => flap(txt, { size, accent, key, neutral });
 const fmtTime = (t) => (t ? utc(t) : "");
 
 export function hashscanTopicMessage(ctx, seq) {
@@ -39,8 +39,8 @@ function boardRow(ctx, row, selected) {
   const name = row.title ?? `market ${shortMarket(row.market)}`;
   const kind = rec ? kindWord(rec.k) : "NONE YET";
   const noData = h("span", { class: "nodata" }, "no data yet");
-  const ours = row.pulled ? flapOf("PULLED", "s", true)
-    : row.ourBid !== null || row.ourAsk !== null ? flapOf(`${row.ourBid !== null ? `B ${row.ourBid}` : ""}${row.ourBid !== null && row.ourAsk !== null ? " " : ""}${row.ourAsk !== null ? `A ${row.ourAsk}` : ""}`, "s")
+  const ours = row.pulled ? flapOf("PULLED", "s", true, `r:${row.market}:o`)
+    : row.ourBid !== null || row.ourAsk !== null ? flapOf(`${row.ourBid !== null ? `B ${row.ourBid}` : ""}${row.ourBid !== null && row.ourAsk !== null ? " " : ""}${row.ourAsk !== null ? `A ${row.ourAsk}` : ""}`, "s", false, `r:${row.market}:o`)
     : row.hasStatus ? h("span", { class: "nodata" }, "no order") : noData;
   const more = ctx.run.decisions.filter((x) => x.rec.m === row.market).length - 1;
   const live = (node) => (row.stale ? h("span", { class: "stale" }, node) : node);
@@ -51,18 +51,18 @@ function boardRow(ctx, row, selected) {
     onclick: () => { location.hash = d ? `receipt=${d.seq}` : "board"; },
     onkeydown: (e) => { if ((e.key === "Enter" || e.key === " ") && d) { e.preventDefault(); location.hash = `receipt=${d.seq}`; } },
   },
-    h("div", { class: "cell" }, flapOf(ticker(row.title, row.market), "s"), h("span", { class: "sub", title: name }, name)),
+    h("div", { class: "cell" }, flapOf(ticker(row.title, row.market), "s", false, `r:${row.market}:t`), h("span", { class: "sub", title: name }, name)),
     h("div", { class: "cell" },
-      row.venueBid !== null ? live(h("span", {}, flapOf(`${row.venueBid}c`, "s"), row.seed ? h("span", { class: "seedtag" }, "seed") : null)) : (row.hasStatus ? h("span", { class: "nodata" }, "no bid") : noData),
+      row.venueBid !== null ? live(h("span", {}, flapOf(`${row.venueBid}c`, "s", false, `r:${row.market}:vb`), row.seed ? h("span", { class: "seedtag" }, "seed") : null)) : (row.hasStatus ? h("span", { class: "nodata" }, "no bid") : noData),
       h("span", { class: "sub" }, row.hasStatus ? `ask ${row.venueAsk !== null ? `${row.venueAsk}c` : "none"}${asOfTxt}` : "")),
     h("div", { class: "cell" },
-      row.fair !== null ? live(flapOf(`${row.fair}c`, "s")) : h("span", { class: "nodata" }, "no fair price"),
+      row.fair !== null ? live(flapOf(`${row.fair}c`, "s", false, `r:${row.market}:f`)) : h("span", { class: "nodata" }, "no fair price"),
       h("span", { class: "sub" }, row.fair !== null && row.u !== null ? `give or take ${cents(row.u)}${asOfTxt}` : "")),
     h("div", { class: "cell" }, live(ours),
       h("span", { class: "sub" }, row.ourBid !== null || row.ourAsk !== null ? [h("span", { class: "m-off" }), `off-chain signed order${asOfTxt}`] : "")),
-    h("div", { class: "cell" }, flapOf(kind, "s", rec ? ACCENT_KINDS.has(rec.k) : false),
+    h("div", { class: "cell" }, flapOf(kind, "s", rec ? ACCENT_KINDS.has(rec.k) : false, `r:${row.market}:d`, rec ? NEUTRAL_KINDS.has(rec.k) : false),
       h("span", { class: "sub" }, rec ? `${rec.code ?? ""}${more > 0 ? `  +${more} earlier` : ""}` : "")),
-    h("div", { class: "cell" }, d ? flapOf(fmtTime(rec.t), "xs") : null),
+    h("div", { class: "cell" }, d ? flapOf(fmtTime(rec.t), "xs", false, `r:${row.market}:time`) : null),
     recordCell(ctx, d),
     h("div", { class: "cell" }, rec?.tx ? [h("span", { style: "font-size:12.5px;font-weight:600" }, h("span", { class: "m-on" }), "on-chain"), link(hashscanTx(ctx, rec.tx), "HashScan", { style: "font-size:12px" })] : null));
   return el;
@@ -96,13 +96,7 @@ export function renderBoard(ctx) {
     if (rec.why) root.append(h("p", { class: "small" }, `Record text: ${rec.why}`, reason && !whySentence(rec, null).includes(reason) ? ` ${reason}` : ""));
   }
 
-  root.append(h("section", { class: "sec", "aria-label": "Decision ladders" },
-    h("div", { class: "sec-head" }, h("h2", {}, "Decision ladder per market"), h("span", { class: "small" }, "F dashed, shaded band is the give-or-take, thick rails are our orders, dots are other orders (ring = seed)")),
-    h("div", { class: "ladders" }, ctx.rows.map((r) => h("div", { class: `ladder${r.stale ? " stale" : ""}` },
-      h("h3", {}, ticker(r.title, r.market), h("span", { class: "small" }, r.title ?? shortMarket(r.market)), r.pulled ? h("span", { class: "pulled-badge" }, "PULLED") : null,
-        r.last ? h("span", { class: ACCENT_KINDS.has(r.last.rec.k) ? "accent" : "" }, kindWord(r.last.rec.k)) : null),
-      r.stale ? h("p", { class: "small accent" }, `As of ${r.asOf ?? "unknown time"} UTC, not current`) : null,
-      r.hasStatus || r.fair !== null ? ladderSvg(r) : h("p", { class: "small" }, "No price data for this market yet."))))));
+  root.append(renderLadders(ctx));
 
   if (ctx.selRec) {
     root.append(renderReceipt(ctx));
@@ -145,7 +139,7 @@ export function renderReceipt(ctx) {
     rec.sp !== undefined ? field("Staleness proof", String(rec.sp), rec.sxg !== undefined ? `size times gap USD ${rec.sxg}` : null) : [],
     rec.lat !== undefined ? field("Latency", typeof rec.lat === "object" ? JSON.stringify(rec.lat) : `${rec.lat} ms`) : []);
   const el = h("article", { class: "receipt", "aria-label": "Decision receipt", id: "receipt" },
-    h("div", { class: "rc-head" }, flap(kindWord(rec.k), { size: "m", accent: ACCENT_KINDS.has(rec.k) }),
+    h("div", { class: "rc-head" }, flap(kindWord(rec.k), { size: "m", accent: ACCENT_KINDS.has(rec.k), neutral: NEUTRAL_KINDS.has(rec.k) }),
       h("div", { class: "meta" }, h("span", { class: "label" }, `Decision receipt · ${ctx.cfg.MODE}`), h("span", { style: "font-size:16px;font-weight:600" }, title),
         h("span", { style: "font-size:13px;font-weight:600" }, headline(rec))),
       h("div", { class: "right" }, h("div", { class: "seq" }, `#${d.seq}`), h("div", { class: "sub" }, `${rec.t ?? ""}`))),
@@ -185,5 +179,27 @@ export function renderFeed(ctx) {
     h("div", { class: "scroll" }, h("table", { class: "t" },
       h("thead", {}, h("tr", {}, ["Record", "Time UTC", "Decision", "Code", "Why"].map((c) => h("th", {}, c)))),
       h("tbody", {}, mine.map((x) => h("tr", {}, h("td", {}, h("a", { href: `#receipt=${x.seq}` }, `#${x.seq}`)), h("td", {}, fmtTime(x.rec.t)),
+        h("td", { class: ACCENT_KINDS.has(x.rec.k) ? "accent" : "" }, headline(x.rec)), h("td", { class: "mono" }, x.rec.code ?? ""), h("td", {}, x.rec.why ?? "")))))));
+}
+
+export function renderLadders(ctx) {
+  return (h("section", { class: "sec", "aria-label": "Decision ladders" },
+    h("div", { class: "sec-head" }, h("h2", {}, "Decision ladder per market"), h("span", { class: "small" }, "F dashed, shaded band is the give-or-take, thick rails are our orders, dots are other orders (ring = seed)")),
+    h("div", { class: "ladders" }, ctx.rows.map((r) => h("div", { class: `ladder${r.stale ? " stale" : ""}` },
+      h("h3", {}, ticker(r.title, r.market), h("span", { class: "small" }, r.title ?? shortMarket(r.market)), r.pulled ? h("span", { class: "pulled-badge" }, "PULLED") : null,
+        r.last ? h("span", { class: ACCENT_KINDS.has(r.last.rec.k) ? "accent" : "" }, kindWord(r.last.rec.k)) : null),
+      r.stale ? h("p", { class: "small accent" }, `As of ${r.asOf ?? "unknown time"} UTC, not current`) : null,
+      r.hasStatus || r.fair !== null ? ladderSvg(r) : h("p", { class: "small" }, "No price data for this market yet."))))));
+}
+
+// All decisions of the run, newest first, across markets (the Receipts view).
+export function renderReceiptsList(ctx) {
+  const all = ctx.run.decisions.slice(-60).reverse();
+  return h("section", { class: "sec", "aria-label": "Receipts" },
+    h("div", { class: "sec-head" }, h("h2", {}, "Receipts"), h("span", { class: "small" }, `${all.length} newest decisions of this run`)),
+    h("div", { class: "scroll" }, h("table", { class: "t" },
+      h("thead", {}, h("tr", {}, ["Record", "Time UTC", "Market", "Decision", "Code", "Why"].map((c) => h("th", {}, c)))),
+      h("tbody", {}, all.map((x) => h("tr", {}, h("td", {}, h("a", { href: `#receipt=${x.seq}` }, `#${x.seq}`)), h("td", {}, fmtTime(x.rec.t)),
+        h("td", {}, ticker(ctx.rows.find((r) => r.market === x.rec.m)?.title, x.rec.m)),
         h("td", { class: ACCENT_KINDS.has(x.rec.k) ? "accent" : "" }, headline(x.rec)), h("td", { class: "mono" }, x.rec.code ?? ""), h("td", {}, x.rec.why ?? "")))))));
 }

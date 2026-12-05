@@ -257,7 +257,7 @@ def main() -> int:
             home = go("/", "home", wide)
             check(home, "home", [">PAPER<", "Enter the live board", "The market maker that reads the rules before it quotes.", "Judge path"], failures)
             board = go(f"/board#receipt={hbar_seq}", "board", tall)
-            check(board, "board", [">PAPER<", "EXPERIMENTAL", "NOT_PROVEN_EDGE", "reads the rules of each new market", f">{ri}<", "<tr><td>",
+            check(board, "board", [">PAPER<", "EXPERIMENTAL \u00b7 NOT_PROVEN_EDGE", "reads the rules of each new market", "<tr><td>",
                                    "Decision ladder per market", "Decision receipt", "Pipeline", "Timeline: HBAR", 'aria-label="ACTIVE"', "Quoting inside the limits"], failures)
             if board.count('class="ladder') < 2:
                 failures.append("board: the ladder grid shows fewer than 2 ladders")
@@ -267,6 +267,12 @@ def main() -> int:
             check(cut, "receipt-cut-clause", ["cut preview, not the whole rule", "Full clause in the rule diff"], failures)
             cancel = go(f"/board#receipt={seqs['cancel']}", "receipt-cancel", tall)
             check(cancel, "receipt-cancel", ["Refuse, cancelled bid 28c"], failures)
+            proof = go("/board#proof", "proof", wide)
+            check(proof, "proof", ["Proof and identity", f">{ri}<", "Copy", "Short id (computed)"], failures)
+            check(go("/board#policy", "policy", wide), "policy", ["Full policy hash"], failures)
+            check(go("/board#receipts", "receipts", wide), "receipts", ["Receipts"], failures)
+            check(go("/board#markets", "markets", wide), "markets", ["Decision ladder per market"], failures)
+            check(go("/board#proves", "proves", wide), "proves", ["What this proves", "No edge is proven"], failures)
             check(go("/board#try", "try", wide), "try", ["Judge try", "TEST INPUT", "Planted text 1"], failures)
             check(go(f"/board#rules={market}", "rules", wide), "rules", ["Rule diff", "Venue rule text"], failures)
             audit = go("/board#audit", "audit", wide)
