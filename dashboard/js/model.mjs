@@ -123,6 +123,7 @@ export function whySentence(rec, title) {
     case "quote":
       return `We quoted ${name}: ${sidesText(rec)}. ${fair[0].toUpperCase()}${fair.slice(1)}.`;
     case "reprice":
+      if (orderAction(rec).kind === "cancel") return `We cancelled our quote on ${name} to move it. ${fair[0].toUpperCase()}${fair.slice(1)}.`;
       return `We moved our quote on ${name}: ${sidesText(rec)}. ${fair[0].toUpperCase()}${fair.slice(1)}.`;
     case "take":
       return `We took a stale order on ${name} at ${cents(rec.tk?.p)}. Fair was ${cents(rec.f)}.`;

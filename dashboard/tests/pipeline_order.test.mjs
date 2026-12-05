@@ -56,3 +56,10 @@ test("step 6 and the Our order line never contradict, for every record kind", ()
     if (act.kind === "cancel") assert.match(step6(rec), /^cancel /, name);
   }
 });
+
+test("whySentence: a reprice cancel record does not say 'moved ... no order'", async () => {
+  const { whySentence } = await import("../js/model.mjs");
+  const s = whySentence(RECS.repriceCancel, "HBAR");
+  assert.match(s, /cancelled our quote on \u201cHBAR\u201d/);
+  assert.doesNotMatch(s, /no order/);
+});
