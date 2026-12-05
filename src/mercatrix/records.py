@@ -9,7 +9,8 @@ plus id (UAID short ref, R48), code, lat, sp, sxg, src1, tsl, rid, rph, and ri (
 of the run id; `config` also carries the full `run`); `state` adds fr to cz who. R130: `ref` holds the used
 references and `rj` the Rejected ones (record_ref form, 3 in total), `rn` their full count, and `rh` one flat
 list [venue, *ref, *rj] of 8-hex rule-text hash prefixes (pricer.record_extras builds them).
-None values are left out. why, cl and code are cut to a byte limit at a character boundary.
+None values are left out. why, cl and code are cut to a byte limit at a character boundary; a cut cl ends
+with "..." inside its limit (R130).
 """
 
 from __future__ import annotations
@@ -98,6 +99,18 @@ def cut_bytes(text: str | None, limit: int) -> str | None:
     return raw[:limit].decode("utf-8", errors="ignore")
 
 
+CUT_MARK = "..."  # ASCII suffix on a cut clause, counted inside CL_MAX_BYTES
+
+
+def cut_clause(text: str | None) -> str | None:
+    """R130 (Q-09-4 D2): a clause over CL_MAX_BYTES is cut by bytes on a UTF-8 character boundary and ends with
+    CUT_MARK inside the limit; one of CL_MAX_BYTES or less stays unchanged. The full clause stays in the
+    identity_result and rule_text Store events."""
+    if text is None or len(text.encode("utf-8")) <= CL_MAX_BYTES:
+        return text
+    return f"{cut_bytes(text, CL_MAX_BYTES - len(CUT_MARK))}{CUT_MARK}"
+
+
 def cents(p: Prob | None) -> float | None:
     return None if p is None else round(p * 100, 1)
 
@@ -148,7 +161,7 @@ def _decision_fields(d: Decision, uaid: str) -> dict[str, object]:
         "id": uaid_ref(uaid),
         "code": cut_bytes(d.code, CODE_MAX_BYTES),
         "why": cut_bytes(d.reason, WHY_MAX_BYTES),
-        "cl": cut_bytes(d.clause, CL_MAX_BYTES),
+        "cl": cut_clause(d.clause),
         "mc": d.match.value if d.match is not None else None,
         "f": cents(d.fair),
         "u": cents(d.u),

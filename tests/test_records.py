@@ -75,7 +75,7 @@ def test_record_kinds() -> None:
 # Fields per kind follow the sketch: cl on Refuse/Pull (and Hold gates), tk/tkn/sp/sxg on Take and the
 # venue_seed/take_path_off/check_mapping Holds, rv on Take, first Quote and a veto Hold, rid/rph on Reprice.
 LONG_WHY = "\u00e9" * 400  # 2-byte chars, cut by bytes
-LONG_CL = "\u20ac" * 400  # 3-byte chars, cut by bytes
+LONG_CL = "a" + "\u2265\u20ac" * 200  # "≥" and "€" (3 bytes each); the cut falls inside a character
 LONG_CODE = "c" * 200
 REFS = ["deribit:" + "D" * 24, "polymarket:" + "P" * 21, "kalshi:" + "K" * 25]
 assert all(len(r) == 32 for r in REFS)
@@ -159,6 +159,7 @@ def test_record_under_1024() -> None:
     sizes["config"] = len(encode(cfg, h, UAID, {"t": T0}))
     sizes["identity"] = len(encode(IdentityRecord(uaid=UAID), h, UAID, {"t": T0, "ri": "01a21f39"}))
     assert set(sizes) == NINE
+    print(f"R6 worst-case sizes (B): {sizes}")  # R130 D2: the HOLD carries rid, 3 refs, cl at the cap
     for k, n in sizes.items():
         assert n < MAX_RECORD_BYTES, (k, n)
     # the kind in the bytes comes from the type
@@ -251,11 +252,23 @@ def test_config_record_worst_case_under_1024(tmp_path: Path) -> None:
 
 
 def test_clause_cap_utf8() -> None:
-    """R130 (Q-09-4 D2): `cl` is cut to 120 bytes on a UTF-8 character boundary, never mid-character."""
+    """R130 (Q-09-4 D2): `cl` is cut by bytes to 120 B on a UTF-8 character boundary, never mid-character; a cut
+    ends with the ASCII suffix "..." counted inside the 120 B; a clause of 120 B or less stays unchanged."""
     assert CL_MAX_BYTES == 120
-    for clause in ("a" * 119 + "\u00e9" * 5, "\u20ac" * 60, "x" * 120, "y" * 121, "\U0001f600" * 40):
+
+    def cl_of(clause: str) -> str:
         d = dataclasses.replace(_worst_decision(DecisionKind.HOLD), clause=clause)
-        cl = json.loads(encode(d, HASH, UAID, {"t": T0}))["cl"]
-        raw = cl.encode("utf-8")
-        assert len(raw) <= 120 and clause.startswith(cl)
-        assert len(raw) > 120 - 4 or raw == clause.encode()  # cut at most one character short
+        return str(json.loads(encode(d, HASH, UAID, {"t": T0}))["cl"])
+
+    for same in ("x" * 120, "\u20ac" * 40, "a" * 118 + "\u00e9", "short clause"):
+        assert cl_of(same) == same  # 120 B or less: unchanged, no suffix
+    # boundary inside a multi-byte character: "a" + "≥€"... -> 117 B of room ends inside a 3-byte char
+    cut = cl_of("a" + "\u2265\u20ac" * 100)
+    assert cut == "a" + ("\u2265\u20ac" * 100)[:38] + "..."
+    assert len(cut.encode("utf-8")) == 118
+    for long in ("y" * 121, "\u20ac" * 41, "a" * 119 + "\u00e9" * 5, "\U0001f600" * 40, LONG_CL):
+        out = cl_of(long)
+        raw = out.encode("utf-8")
+        assert len(raw) <= 120 and out.endswith("...") and long.startswith(out[:-3])
+        assert len(raw) > 120 - 4 - 3 + 3  # at most one character short of the room
+        raw[:-3].decode("utf-8")  # whole characters only
