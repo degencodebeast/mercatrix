@@ -43,6 +43,13 @@ export function renderDiff({ venueText, refText, clause, clauseKind, match, inje
       h("div", {}, h("div", { class: "label" }, "Reference rule text"), h("pre", {}, ...(refText ? mark(refText, spans) : ["(no reference text: price model or not stored)"])))));
 }
 
+const VENUE_NAMES = { polymarket: "Polymarket", kalshi: "Kalshi", deribit: "Deribit", chainlink: "Chainlink", prism: "Prism" };
+// "polymarket:7489d66e7b9f" -> "Polymarket reference for <market title>". The hash part of the key stays out of sight.
+export function refHeading(ref, marketName) {
+  const v = String(ref).split(":")[0].replace(/_s$/, "");
+  return `${VENUE_NAMES[v] ?? (v ? v[0].toUpperCase() + v.slice(1) : "Reference")} reference for ${marketName}`;
+}
+
 export async function renderRules(ctx, market, fetchFn = fetch) {
   const root = h("div", {});
   root.append(h("div", { class: "sec-head" }, h("h2", {}, "Rule diff"), h("span", { class: "small" }, "both rule texts, the differing clause highlighted")));
@@ -59,7 +66,7 @@ export async function renderRules(ctx, market, fetchFn = fetch) {
   if (!res.ok) { root.append(h("p", { class: "banner" }, `GET /rules: HTTP ${res.status}`)); return root; }
   const rules = await res.json();
   for (const r of rules) {
-    root.append(h("div", { class: "box", style: "margin-top:14px" }, h("h3", {}, `Reference ${r.ref}`),
+    root.append(h("div", { class: "box", style: "margin-top:14px" }, h("h3", {}, refHeading(r.ref, row?.title ?? shortMarket(market))),
       renderDiff({ venueText: r.venue_text, refText: r.ref_text, clause: r.clause, clauseKind: r.clause_kind, match: r.match })));
   }
   return root;
