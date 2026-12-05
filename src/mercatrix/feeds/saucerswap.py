@@ -4,15 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import TypeGuard
 
 import httpx
 
-from mercatrix.feeds._http import request_json
+from mercatrix.feeds._http import parsing, request_json
 from mercatrix.feeds.hub import FeedError
 from mercatrix.feeds.spot import SpotRead
 
 BASE_URL = "https://api.saucerswap.finance"
 SAUCE_TOKEN_ID = "0.0.731861"
+
+
+def _is_num(x: object) -> TypeGuard[int | float]:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
 class SaucerSwapSpot:
@@ -35,8 +40,11 @@ class SaucerSwapSpot:
         rows = [r for r in body if isinstance(r, dict)] if isinstance(body, list) else []
         if not rows:
             raise FeedError("saucerswap: no candle")
-        row = max(rows, key=lambda r: r.get("timestampSeconds", 0))
-        price, ts = row.get("closeUsd"), row.get("timestampSeconds")
-        if not isinstance(price, (int, float)) or price <= 0 or not isinstance(ts, (int, float)) or ts <= 0:
+        if not all(_is_num(r.get("timestampSeconds")) for r in rows):
+            raise FeedError("saucerswap: candle with a non-numeric timestamp")  # a bad reply is stale
+        row = max(rows, key=lambda r: r["timestampSeconds"])
+        price, ts = row.get("closeUsd"), row["timestampSeconds"]
+        if not _is_num(price) or price <= 0 or ts <= 0:
             raise FeedError("saucerswap: unusable candle")
-        return SpotRead(float(price), self._clock(), datetime.fromtimestamp(ts, UTC), "venue")
+        with parsing("saucerswap"):
+            return SpotRead(float(price), self._clock(), datetime.fromtimestamp(ts, UTC), "venue")

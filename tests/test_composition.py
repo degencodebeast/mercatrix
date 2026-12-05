@@ -100,7 +100,7 @@ def test_factory_swap_changes_behavior(tmp_path: Path, monkeypatch: pytest.Monke
 
 
 def test_stub_path_gives_one_fair_price(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
-    # Real feeds, recorded transport: the Deribit fixture carries the walking instrument.
+    # Real feeds, hand-made fixture transport: the Deribit fixture carries the walking instrument.
     real_make = feeds_hub.make_feeds
     monkeypatch.setattr(
         feeds_hub, "make_feeds", lambda p, rt: real_make(p, rt, transport=httpx.MockTransport(feed_router))

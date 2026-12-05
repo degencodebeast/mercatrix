@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 
 from mercatrix.domain import Prob, RefKey, RefMarket, RefQuote, RefRequest, RefVenue, Usd
-from mercatrix.feeds._http import request_json
+from mercatrix.feeds._http import parsing, request_json
 from mercatrix.feeds.hub import FeedError
 from mercatrix.feeds.keys import base_market
 from mercatrix.feeds.model import YEAR_S, digital_prob
@@ -60,7 +60,9 @@ class DeribitFeed:
         )
         if not isinstance(body, dict) or not isinstance(body.get("result"), list):
             raise FeedError("deribit: unexpected reply shape")
-        rows = {r["instrument_name"]: r for r in body["result"] if isinstance(r, dict) and "instrument_name" in r}
+        with parsing("deribit"):
+            rows = {r["instrument_name"]: r for r in body["result"]
+                    if isinstance(r, dict) and isinstance(r.get("instrument_name"), str)}
         self._rows, self._read_at = rows, self._clock()
 
     def markets(self) -> Sequence[RefMarket]:
@@ -100,19 +102,20 @@ class DeribitFeed:
         iv, spot = row.get("mark_iv"), row.get("underlying_price")
         if not isinstance(iv, (int, float)) or not isinstance(spot, (int, float)) or iv <= 0 or spot <= 0:
             raise FeedError("deribit: no usable mark_iv or underlying_price")
-        strike = req.strike if req.strike is not None else float(req.key.strike_or_bucket or "nan")
-        if not strike > 0:
-            raise FeedError("deribit: no strike")
-        t_years = (req.target_time - self._read_at).total_seconds() / YEAR_S
-        ts_ms = row.get("creation_timestamp")
-        venue_ts = datetime.fromtimestamp(ts_ms / 1000.0, UTC) if isinstance(ts_ms, (int, float)) else None
-        oi = row.get("open_interest")
-        depth = float(oi) * float(spot) if isinstance(oi, (int, float)) else 0.0
-        return RefQuote(
-            key=req.key,
-            yes_prob=Prob(digital_prob(float(spot), strike, float(iv) / 100.0, t_years)),
-            depth_usd=Usd(depth),
-            read_at=self._read_at,
-            venue_ts=venue_ts,
-            ts_source="venue" if venue_ts is not None else "local",
-        )
+        with parsing("deribit"):
+            strike = req.strike if req.strike is not None else float(req.key.strike_or_bucket or "nan")
+            if not strike > 0:
+                raise FeedError("deribit: no strike")
+            t_years = (req.target_time - self._read_at).total_seconds() / YEAR_S
+            ts_ms = row.get("creation_timestamp")
+            venue_ts = datetime.fromtimestamp(ts_ms / 1000.0, UTC) if isinstance(ts_ms, (int, float)) else None
+            oi = row.get("open_interest")
+            depth = float(oi) * float(spot) if isinstance(oi, (int, float)) else 0.0
+            return RefQuote(
+                key=req.key,
+                yes_prob=Prob(digital_prob(float(spot), strike, float(iv) / 100.0, t_years)),
+                depth_usd=Usd(depth),
+                read_at=self._read_at,
+                venue_ts=venue_ts,
+                ts_source="venue" if venue_ts is not None else "local",
+            )

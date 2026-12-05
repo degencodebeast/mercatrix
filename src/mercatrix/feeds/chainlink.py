@@ -12,7 +12,7 @@ from itertools import count
 
 import httpx
 
-from mercatrix.feeds._http import request_json
+from mercatrix.feeds._http import parsing, request_json
 from mercatrix.feeds.hub import FeedError
 from mercatrix.feeds.spot import SpotRead
 
@@ -25,8 +25,9 @@ DECIMALS_SELECTOR = "0x313ce567"  # decimals()
 def _words(result: object, n: int) -> list[int]:
     if not isinstance(result, str) or not result.startswith("0x") or len(result) != 2 + 64 * n:
         raise FeedError("chainlink: unexpected eth_call result")
-    raw = bytes.fromhex(result[2:])
-    return [int.from_bytes(raw[i * 32:(i + 1) * 32], "big", signed=True) for i in range(n)]
+    with parsing("chainlink"):
+        raw = bytes.fromhex(result[2:])
+        return [int.from_bytes(raw[i * 32:(i + 1) * 32], "big", signed=True) for i in range(n)]
 
 
 class ChainlinkSpot:
@@ -62,9 +63,10 @@ class ChainlinkSpot:
         _round, answer, _started, updated_at, _answered = _words(self._call(LATEST_ROUND_SELECTOR), 5)
         if answer <= 0 or updated_at <= 0:
             raise FeedError("chainlink: invalid round")
-        return SpotRead(
-            price_usd=answer / 10**self._decimals,
-            read_at=self._clock(),
-            venue_ts=datetime.fromtimestamp(updated_at, UTC),
-            ts_source="venue",
-        )
+        with parsing("chainlink"):
+            return SpotRead(
+                price_usd=answer / 10**self._decimals,
+                read_at=self._clock(),
+                venue_ts=datetime.fromtimestamp(updated_at, UTC),
+                ts_source="venue",
+            )
