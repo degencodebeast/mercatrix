@@ -13,6 +13,10 @@ from datetime import UTC, datetime
 from mercatrix.domain import MarketId, RefKey
 
 TARGET_SEP = "@"
+# Polymarket reference markets (Gamma slugs) that code outside the feed names: the strategy finds the Fed market
+# by its reference (R135); scene 3 names the dip-to-60k Rejected reference (R60).
+DIP_60K_SLUG = "will-bitcoin-dip-to-60k-in-december-2026"
+FED_SLUG = "will-there-be-no-change-in-fed-interest-rates-after-the-december-2026-meeting-20260729232808635"
 RECORD_REF_HEX = 12  # record `ref`: venue + ":" + 12 hex <= 30 chars (R6 worst case allows 32)
 
 

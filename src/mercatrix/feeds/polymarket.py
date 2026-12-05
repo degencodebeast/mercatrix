@@ -19,11 +19,10 @@ import httpx
 from mercatrix.domain import Prob, RefKey, RefMarket, RefQuote, RefRequest, RefVenue, Usd
 from mercatrix.feeds._http import request_json
 from mercatrix.feeds.hub import FeedError
+from mercatrix.feeds.keys import DIP_60K_SLUG, FED_SLUG  # the pure shared keys (strategy reads them there)
 
 GAMMA_URL = "https://gamma-api.polymarket.com"
 CLOB_URL = "https://clob.polymarket.com"
-DIP_60K_SLUG = "will-bitcoin-dip-to-60k-in-december-2026"
-FED_SLUG = "will-there-be-no-change-in-fed-interest-rates-after-the-december-2026-meeting-20260729232808635"
 DEFAULT_SLUGS = (DIP_60K_SLUG, FED_SLUG)
 
 # What parsing an untrusted reply can raise. Anything else is a bug and must surface.

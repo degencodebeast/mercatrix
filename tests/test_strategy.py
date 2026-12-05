@@ -858,7 +858,7 @@ def test_f_with_empty_sources_holds() -> None:
 def test_fed_unproven_side_holds() -> None:
     """R135: which Prism Fed outcome is YES is not proven [H]: the Fed market (known by its Polymarket FED_SLUG
     reference) gets Hold fed_side_unproven and no quote; R134's exit step still cancels a live order on it."""
-    from mercatrix.feeds.polymarket import FED_SLUG
+    from mercatrix.feeds.keys import FED_SLUG
 
     fed = RefKey("polymarket", FED_SLUG, None)
     ids = (usable(fed, MatchClass.SAME),)

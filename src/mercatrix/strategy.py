@@ -43,7 +43,7 @@ from mercatrix.domain import (
     exposure_usd,
     yes_price_of,
 )
-from mercatrix.feeds.polymarket import FED_SLUG
+from mercatrix.feeds.keys import FED_SLUG
 from mercatrix.identity.check import refuse_code
 from mercatrix.identity.rules import classify
 from mercatrix.pricer import u_at_age
