@@ -1,8 +1,9 @@
 """BookTracker owns first-seen times of FOREIGN orders (Take's order age, R28, R108). Lane 1, ticket 3.
 
 Writer: the agent tick, one `observe` per book read. Nothing survives a restart (spec 7.1 state owners).
-An order that is already in the first book read of its market was placed before we started: its first-seen
-time is the tracker's start time, not the read time. `order_time` prefers the UUIDv7 time of the intent id
+An order in a book read during the FIRST tick (reads within `start_window` of the first observed read) may have
+been placed before we started: its first-seen time is the tracker's start time. A market first read later (a
+new or late market) gets the read time, like any order seen later (gate L3). `order_time` prefers the UUIDv7 time of the intent id
 (when it parses and is not in the future, R28), else first-seen. Owners arrive in 0.0.x form: PrismReadHttp
 maps them through the AccountNormalizer at read time (R99); the tracker maps again when given a normalizer, so
 a book from any reader is compared in one form.
@@ -11,7 +12,7 @@ a book from any reader is compared in one form.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from mercatrix.domain import Book, BookOrder, IntentId, MarketId
@@ -23,15 +24,20 @@ class BookTracker:
         self,
         start: datetime | None = None,
         owner_of: Callable[[str], str] = lambda o: o,
+        start_window: timedelta = timedelta(seconds=10),
     ) -> None:
         self.start = start or datetime.now(UTC)
+        self.start_window = start_window  # make_venue passes Policy.tick_s: the first tick's reads
+        self._first_read_at: datetime | None = None
         self._owner_of = owner_of
         self._first: dict[IntentId, datetime] = {}
         self._books: dict[MarketId, Book] = {}
 
     def observe(self, book: Book) -> None:
-        first_read = book.market not in self._books
-        seen_at = self.start if first_read else book.read_at
+        if self._first_read_at is None:
+            self._first_read_at = book.read_at
+        first_tick = book.read_at - self._first_read_at <= self.start_window
+        seen_at = self.start if first_tick and book.market not in self._books else book.read_at
         orders = tuple(
             o if self._owner_of(o.owner) == o.owner else BookOrder(
                 o.intent, self._owner_of(o.owner), o.side, o.price, o.size, o.filled, o.remaining, o.placed_at)

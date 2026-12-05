@@ -36,6 +36,8 @@ def make_venue(
     mirror_transport: httpx.BaseTransport | None = None,
     hedera_client_factory: Callable[[], HederaClient] | None = None,
 ) -> tuple[PrismRead, PrismOrders, Chain, AllowlistSigner, BookTracker]:
+    from datetime import timedelta
+
     import httpx
 
     from mercatrix.venue.accounts import AccountNormalizer
@@ -75,4 +77,5 @@ def make_venue(
     http = httpx.Client(base_url=PRISM_BASE_URL, timeout=p.net_timeout_s, transport=transport)
     read = MarketCache(PrismReadHttp(http, owner_of=normalizer.to_account_id), p.metadata_refresh)
     orders = PrismOrdersClient(http, wire, signer, account, rt.evm_address or "")
-    return read, orders, chain, signer, BookTracker(owner_of=normalizer.to_account_id)
+    tracker = BookTracker(owner_of=normalizer.to_account_id, start_window=timedelta(seconds=p.tick_s))
+    return read, orders, chain, signer, tracker
