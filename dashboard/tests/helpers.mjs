@@ -52,3 +52,13 @@ export function installFakeDom() {
   };
   return { FEl, FText };
 }
+
+export function textOf(node) {
+  if (node === null || node === undefined) return "";
+  if (typeof node.text === "string") return node.text;
+  return (node.children ?? []).map(textOf).join("");
+}
+export function walk(node, fn) {
+  fn(node);
+  for (const c of node.children ?? []) walk(c, fn);
+}
