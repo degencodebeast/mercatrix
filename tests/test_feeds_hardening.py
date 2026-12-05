@@ -1,0 +1,138 @@
+"""Ticket 07f: bad replies mean stale (R30, R52), total call deadline (R52), per-strike model key (R1)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+
+from mercatrix.domain import RefKey, RefRequest
+from mercatrix.feeds._http import request_json
+from mercatrix.feeds.chainlink import ChainlinkSpot
+from mercatrix.feeds.deribit import DeribitFeed
+from mercatrix.feeds.hub import FeedError, FeedHub
+from mercatrix.feeds.price_model import PriceModelFeed
+from mercatrix.feeds.saucerswap import SaucerSwapSpot
+from mercatrix.policy import Policy
+
+NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+TARGET = datetime(2026, 12, 16, 18, 0, tzinfo=UTC)
+P = Policy(mode="PAPER")
+
+
+def _client(handler) -> httpx.Client:  # type: ignore[no-untyped-def]
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def _hashio_bad(request: httpx.Request) -> httpx.Response:
+    body = json.loads(request.content)
+    return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": "0x" + "zz" * 32})
+
+
+def _sauce_string_ts(request: httpx.Request) -> httpx.Response:
+    rows = [{"closeUsd": 0.007, "timestampSeconds": 1796464740},
+            {"closeUsd": 0.007, "timestampSeconds": "1796464800"}]
+    return httpx.Response(200, json=rows)
+
+
+def _deribit_row(**over: object) -> dict:
+    row = {"instrument_name": "BTC-18DEC26-60000-C", "mark_iv": 50.0, "underlying_price": 90000.0,
+           "creation_timestamp": 1796464740000, "open_interest": 10.0}
+    row.update(over)
+    return row
+
+
+def _deribit_with(row: dict):  # type: ignore[no-untyped-def]
+    return lambda request: httpx.Response(200, json={"result": [row]})
+
+
+def _hub_hashio() -> tuple[FeedHub, RefRequest]:
+    feed = PriceModelFeed("HBAR", ChainlinkSpot(_client(_hashio_bad), 5.0, clock=lambda: NOW))
+    return FeedHub([feed]), RefRequest(RefKey("price_model:HBAR", "HBAR-USD", "0.05"), TARGET, 0.05)
+
+
+def _hub_sauce() -> tuple[FeedHub, RefRequest]:
+    feed = PriceModelFeed("SAUCE", SaucerSwapSpot(_client(_sauce_string_ts), 5.0, clock=lambda: NOW))
+    return FeedHub([feed]), RefRequest(RefKey("price_model:SAUCE", "SAUCE-USD", "0.009"), TARGET, 0.009)
+
+
+def _hub_deribit_strike() -> tuple[FeedHub, RefRequest]:
+    feed = DeribitFeed(_client(_deribit_with(_deribit_row())), 5.0, clock=lambda: NOW)
+    key = RefKey("deribit", "BTC-18DEC26-60000-C", "sixty-thousand")
+    return FeedHub([feed]), RefRequest(key, TARGET, None)
+
+
+def _hub_deribit_overflow() -> tuple[FeedHub, RefRequest]:
+    feed = DeribitFeed(_client(_deribit_with(_deribit_row(creation_timestamp=10**30))), 5.0, clock=lambda: NOW)
+    key = RefKey("deribit", "BTC-18DEC26-60000-C", "60000")
+    return FeedHub([feed]), RefRequest(key, TARGET, 60000.0)
+
+
+@pytest.mark.parametrize("build", [_hub_hashio, _hub_sauce, _hub_deribit_strike, _hub_deribit_overflow])
+def test_poll_turns_parse_errors_into_stale(build) -> None:  # type: ignore[no-untyped-def]
+    hub, req = build()
+    hub.poll([req])  # must not raise
+    assert hub.latest(req.key) is None
+    assert hub.is_stale(req.key, NOW, P)
+
+
+def test_parse_error_keeps_original_cause() -> None:
+    feed = ChainlinkSpot(_client(_hashio_bad), 5.0, clock=lambda: NOW)
+    with pytest.raises(FeedError) as info:
+        feed.read()
+    assert isinstance(info.value.__cause__, ValueError)
+
+
+class _Drip(httpx.SyncByteStream):
+    """Sends one byte per step; each step moves the fake clock forward."""
+
+    def __init__(self, clock: list[float], step_s: float, n: int) -> None:
+        self._clock, self._step_s, self._n = clock, step_s, n
+        self.sent = 0
+
+    def __iter__(self) -> Iterator[bytes]:
+        for _ in range(self._n):
+            self._clock[0] += self._step_s
+            self.sent += 1
+            yield b" "
+
+
+def test_total_deadline_slow_drip() -> None:
+    clock = [100.0]
+    drip = _Drip(clock, step_s=3.0, n=1000)
+    client = _client(lambda request: httpx.Response(200, stream=drip))
+    with pytest.raises(FeedError, match="deadline"):
+        request_json(client, "GET", "https://example.test/x", 8.0, clock=lambda: clock[0])
+    assert drip.sent <= 4  # stops soon after 8 s of fake time; does not read all 1000 bytes
+
+
+def test_fast_reply_within_deadline_still_parses() -> None:
+    client = _client(lambda request: httpx.Response(200, json={"ok": 1}))
+    assert request_json(client, "GET", "https://example.test/x", 8.0) == {"ok": 1}
+
+
+def test_price_model_key_per_strike() -> None:
+    clock = {"now": NOW}
+    rows = [{"closeUsd": 0.007, "timestampSeconds": int(NOW.timestamp())}]
+    feed = PriceModelFeed("SAUCE", SaucerSwapSpot(_client(lambda r: httpx.Response(200, json=rows)), 5.0,
+                                                  clock=lambda: clock["now"]))
+    hub = FeedHub([feed])
+    k_a = RefKey("price_model:SAUCE", "SAUCE-USD", "0.006")
+    k_b = RefKey("price_model:SAUCE", "SAUCE-USD", "0.009")
+    req_a, req_b = RefRequest(k_a, TARGET, 0.006), RefRequest(k_b, TARGET, 0.009)
+    hub.poll([req_a, req_b])
+    qa, qb = hub.latest(k_a), hub.latest(k_b)
+    assert qa is not None and qb is not None
+    assert qa.key == k_a and qb.key == k_b
+    assert qa.yes_prob != qb.yes_prob
+    # A request whose key has no strike, or a different strike than req.strike, is refused.
+    shared = RefKey("price_model:SAUCE", "SAUCE-USD", None)
+    with pytest.raises(FeedError):
+        feed.quote(RefRequest(shared, TARGET, 0.009))
+    with pytest.raises(FeedError):
+        feed.quote(RefRequest(k_a, TARGET, 0.009))
+    # Format of the strike text may differ; the value must match.
+    assert feed.quote(RefRequest(RefKey("price_model:SAUCE", "SAUCE-USD", "0.0090"), TARGET, 0.009))
