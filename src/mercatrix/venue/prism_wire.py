@@ -16,6 +16,7 @@ import os
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Protocol
 
 from mercatrix.domain import (
     MICROS_PER_UNIT,
@@ -523,3 +524,49 @@ def decode_std(payload: bytes) -> StdResponse:
 def grpc_body(payload: bytes, status: int = 0, message: str = "") -> bytes:
     """A whole unary gRPC-web reply body: one data frame then the trailer frame."""
     return frame(payload) + trailer_frame(status, message)
+
+
+# --- order request shapes (names from the research [E]; encodings [H], ticket 03w) ----------
+
+
+class OrderNotSent(Exception):
+    """Known: nothing left this host (the request was never built or never connected)."""
+
+
+class WireFactsMissing(OrderNotSent):
+    """The real place, cancel or login encoding is not built yet (ticket 03w). Names the missing facts."""
+
+
+@dataclass(frozen=True)
+class PlaceFields:
+    """CreatePredictionIntent inputs we know by name (research 01, 07). `limit_yes_price` is the YES price on
+    both sides; `qty_shares` is micro-shares (R129). Field numbers, deadline, collateral cap, verifying contract
+    and the signature are 03w facts."""
+
+    tx_id: str  # our client-made UUIDv7 (R16)
+    market_id: str
+    side: int  # 0 YES, 1 NO
+    action: int  # 0 BUY
+    limit_yes_price: int
+    qty_shares: int
+    account_id: str
+    evm_address: str  # 40 hex, no 0x
+    net: str
+
+
+@dataclass(frozen=True)
+class CancelFields:
+    """CancelOrderRequest {1 market_id, 2 tx_id, 3 net, 4 account_id, 5 sig, 6 public_key, 7 key_type} [E names];
+    sig, public_key and key_type are 03w facts."""
+
+    market_id: str
+    tx_id: str
+    net: str
+    account_id: str
+
+
+class OrderWire(Protocol):
+    def challenge_request(self, account_id: str, net: str) -> bytes: ...
+    def verify_request(self, challenge: str, signature: bytes, account_id: str, net: str) -> bytes: ...
+    def place_request(self, f: PlaceFields) -> bytes: ...
+    def cancel_request(self, f: CancelFields) -> bytes: ...

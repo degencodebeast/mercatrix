@@ -1,9 +1,21 @@
-"""The ONLY module that can place or cancel. Imported only by executor (and kit ops). Lane 1, ticket 3."""
+"""The ONLY module that can place or cancel. Imported only by executor, ops, kit and the venue package (R7).
+Lane 1, ticket 3.
+
+`PrismOrdersClient` is the real client shape: login (challenge, signature through the AllowlistSigner, JWT in
+memory only, R115, R123), place, cancel, over gRPC-web POSTs. The request encodings live behind `OrderWire`:
+- `PendingOrderWire` (the LIVE wire until ticket 03w) REFUSES every login, place and cancel before any request
+  is built, signed or sent, and its error names the missing facts.
+- `venue.fake.FakeOrderWire` (PAPER and tests) speaks to FakePrism only.
+Field names follow the research (CreatePredictionIntent, CancelOrderRequest, ChallengeRequest) [E names];
+their real encoding and signatures are [H] until the 03w fact sheet.
+"""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+import httpx
 
 from mercatrix.domain import (
     IntentId,
@@ -13,17 +25,39 @@ from mercatrix.domain import (
     Side,
     SubmitResult,
     TakeOrder,
+    yes_price_of,
 )
+from mercatrix.venue import prism_wire as w
+from mercatrix.venue.endpoints import PRISM_NET
+from mercatrix.venue.prism_wire import CancelFields, OrderWire, PlaceFields, WireFactsMissing
 
-STUB = True
+if TYPE_CHECKING:
+    from mercatrix.venue.signer import AllowlistSigner
+
+__all__ = [
+    "LoginFailed",
+    "OrderNotSent",
+    "PendingOrderWire",
+    "PrismOrders",
+    "PrismOrdersClient",
+    "StubPrismOrders",
+    "WireFactsMissing",
+]
 
 
 class PrismOrders(Protocol):
     def login(self) -> None: ...  # challenge sign; JWT in memory only
     def new_intent_id(self, now: datetime) -> IntentId: ...  # UUIDv7 made BEFORE send
     def place(self, intent: IntentId, market: MarketId, side: Side, price: Micros, size: Shares) -> SubmitResult: ...
-    def cancel(self, intent: IntentId) -> SubmitResult: ...
+    def cancel(self, intent: IntentId, market: MarketId | None = None) -> SubmitResult: ...
     def take(self, order: TakeOrder) -> SubmitResult: ...
+
+
+OrderNotSent = w.OrderNotSent
+
+
+class LoginFailed(OrderNotSent):
+    """The Prism login did not give a JWT. Holds the step and status only, never the JWT or the signature."""
 
 
 class StubPrismOrders:
@@ -38,8 +72,154 @@ class StubPrismOrders:
     def place(self, intent: IntentId, market: MarketId, side: Side, price: Micros, size: Shares) -> SubmitResult:
         return SubmitResult(intent=intent, tx=None, status="REJECTED")
 
-    def cancel(self, intent: IntentId) -> SubmitResult:
+    def cancel(self, intent: IntentId, market: MarketId | None = None) -> SubmitResult:
         return SubmitResult(intent=intent, tx=None, status="REJECTED")
 
     def take(self, order: TakeOrder) -> SubmitResult:
         return SubmitResult(intent=None, tx=None, status="REJECTED")
+
+
+MISSING_FACTS = (
+    "CreatePredictionIntent field numbers and types (fields 1-21) and the order signature (struct hash, prefix, "
+    "low-S rule, signing scheme 3); CancelPredictionIntent sig, public_key and key_type encoding; "
+    "VerifyChallenge payload and challenge signature format"
+)
+
+
+class PendingOrderWire:
+    """The LIVE wire until ticket 03w: refuses everything before a request is built, signed or sent."""
+
+    def _refuse(self, what: str) -> WireFactsMissing:
+        return WireFactsMissing(f"Prism {what} is not built (ticket 03w, fact sheet W0j); missing: {MISSING_FACTS}")
+
+    def challenge_request(self, account_id: str, net: str) -> bytes:
+        raise self._refuse("login")
+
+    def verify_request(self, challenge: str, signature: bytes, account_id: str, net: str) -> bytes:
+        raise self._refuse("login")
+
+    def place_request(self, f: PlaceFields) -> bytes:
+        raise self._refuse("place")
+
+    def cancel_request(self, f: CancelFields) -> bytes:
+        raise self._refuse("cancel")
+
+
+# grpc-status codes that mean "the server may have acted": the result is unknown, never a reject.
+_UNKNOWN_GRPC = frozenset({"2", "4", "13", "14"})  # UNKNOWN, DEADLINE_EXCEEDED, INTERNAL, UNAVAILABLE
+
+
+def classify(r: httpx.Response) -> tuple[str, w.StdResponse | None]:
+    """HTTP + gRPC-web reply -> ACCEPTED / REJECTED / UNKNOWN (and the StdResponse when there is one).
+    4xx is a known refusal; 5xx and the gRPC transient codes are unknown (the order may exist)."""
+    if r.status_code >= 500:
+        return "UNKNOWN", None
+    if r.status_code != 200:
+        return "REJECTED", None
+    try:
+        data, trailers = w.unframe(r.content)
+    except w.WireError:
+        return "UNKNOWN", None
+    status = trailers.get("grpc-status", r.headers.get("grpc-status", "0"))
+    if status != "0":
+        return ("UNKNOWN" if status in _UNKNOWN_GRPC else "REJECTED"), None
+    try:
+        std = w.decode_std(data[0] if data else b"")
+    except w.WireError:
+        return "UNKNOWN", None
+    return ("ACCEPTED" if std.error_code == 0 else "REJECTED"), std
+
+
+class PrismOrdersClient:
+    """The real order client. All I/O through `http` (base URL = PRISM_BASE_URL; MockTransport in tests)."""
+
+    def __init__(
+        self,
+        http: httpx.Client,
+        wire: OrderWire,
+        signer: AllowlistSigner | None,
+        account_id: str,
+        evm_address: str,
+        net: str = PRISM_NET,
+    ) -> None:
+        self._http = http
+        self.wire = wire
+        self._signer = signer
+        self.account_id = account_id
+        self.evm_address = evm_address
+        self.net = net
+        self._jwt: str | None = None  # memory only (R115); never logged, never in repr
+        self._markets: dict[IntentId, MarketId] = {}
+
+    def __repr__(self) -> str:
+        return f"PrismOrdersClient(account={self.account_id}, logged_in={self._jwt is not None})"
+
+    @property
+    def logged_in(self) -> bool:
+        return self._jwt is not None
+
+    def _post(self, path: str, body: bytes, auth: bool) -> httpx.Response:
+        headers = {"content-type": "application/grpc-web+proto", "x-grpc-web": "1"}
+        if auth and self._jwt is not None:
+            headers["authorization"] = self._jwt
+        return self._http.post(path, content=w.frame(body), headers=headers)
+
+    def login(self) -> None:
+        """Challenge -> signature through the signer -> JWT in memory. Raises LoginFailed (or
+        WireFactsMissing from the pending wire) before any order can go out."""
+        from mercatrix.venue.signer import SignRequest
+
+        req = self.wire.challenge_request(self.account_id, self.net)  # the pending wire refuses here
+        if self._signer is None:
+            raise LoginFailed("login needs the signer")
+        r = self._post(w.GET_CHALLENGE, req, auth=False)
+        result, std = classify(r)
+        if result != "ACCEPTED" or std is None or not std.message:
+            raise LoginFailed(f"GetChallenge: HTTP {r.status_code}, result {result}")
+        sig = self._signer.sign(SignRequest("prism_login_challenge", "prism", std.message.encode("ascii"), None))
+        r = self._post(w.VERIFY_CHALLENGE, self.wire.verify_request(std.message, sig, self.account_id, self.net),
+                       auth=False)
+        result, _ = classify(r)
+        token = r.headers.get("authorization")
+        if result != "ACCEPTED" or not token:
+            raise LoginFailed(f"VerifyChallenge: HTTP {r.status_code}, result {result}")
+        self._jwt = token
+
+    def new_intent_id(self, now: datetime) -> IntentId:
+        return w.new_uuid7(now)
+
+    def place(self, intent: IntentId, market: MarketId, side: Side, price: Micros, size: Shares) -> SubmitResult:
+        """`price` is the price paid for the side bought; the wire carries limit_yes_price on both sides (R129).
+        Raises OrderNotSent (WireFactsMissing) when nothing was sent; transport errors after the request may
+        have left are UNKNOWN."""
+        if size <= 0:
+            raise OrderNotSent("order size must be positive micro-shares")
+        fields = PlaceFields(
+            tx_id=intent, market_id=market, side=w.side_to_wire(side), action=w.WIRE_ACTION_BUY,
+            limit_yes_price=yes_price_of(side, price), qty_shares=size, account_id=self.account_id,
+            evm_address=self.evm_address.lower().removeprefix("0x"), net=self.net,
+        )
+        body = self.wire.place_request(fields)  # the pending wire refuses here
+        self._markets[intent] = market
+        return self._send(w.CREATE_INTENT, body, intent, auth=True)
+
+    def cancel(self, intent: IntentId, market: MarketId | None = None) -> SubmitResult:
+        m = market or self._markets.get(intent)
+        if m is None:
+            raise OrderNotSent(f"cancel {intent}: market unknown")
+        body = self.wire.cancel_request(CancelFields(market_id=m, tx_id=intent, net=self.net,
+                                                     account_id=self.account_id))
+        return self._send(w.CANCEL_INTENT, body, intent, auth=False)
+
+    def _send(self, path: str, body: bytes, intent: IntentId, auth: bool) -> SubmitResult:
+        try:
+            r = self._post(path, body, auth)
+        except httpx.ConnectError:
+            return SubmitResult(intent=intent, tx=None, status="REJECTED")  # never left this host
+        except httpx.HTTPError:
+            return SubmitResult(intent=intent, tx=None, status="UNKNOWN")
+        result, _ = classify(r)
+        return SubmitResult(intent=intent, tx=None, status=result)  # type: ignore[arg-type]
+
+    def take(self, order: TakeOrder) -> SubmitResult:
+        return SubmitResult(intent=None, tx=None, status="REJECTED")  # below the cut line
