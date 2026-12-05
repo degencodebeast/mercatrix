@@ -170,17 +170,32 @@ def test_rearm_older_than_stop_refused(paper: tuple[Any, FakePrism]) -> None:
     assert list(ag.store.events("rearm")) == []
 
 
-def test_requests_applied_in_store_seq(paper: tuple[Any, FakePrism]) -> None:
-    """R104 (Q-04a-1 B): across kinds requests apply in Store sequence, never by `at`. A stop with an earlier seq
-    but a later `at` than a rearm is applied first, so the rearm (later in the Store) is the one that counts."""
+@pytest.mark.parametrize("stop_at, rearm_at", [(50, 0), (0, 0), (0, 50)])
+def test_requests_applied_in_store_seq(paper: tuple[Any, FakePrism], stop_at: int, rearm_at: int) -> None:
+    """R104 (Q-04a-1 B): across kinds requests apply in Store sequence, never by `at`. The stop is written first:
+    with a later, the same or an earlier `at` than the rearm it is applied first, and the rearm after it counts."""
     ag, _ = paper
     ag.preflight = lambda: PASS
-    _stop_request(ag, "s-1", NOW + timedelta(seconds=50))  # seq n, late `at`
-    ag.store.append(StoreEvent("rearm_request", NOW, {"request_id": "r-1", "ack": "ok"}))  # seq n+1, early `at`
+    _stop_request(ag, "s-1", NOW + timedelta(seconds=stop_at))  # seq n
+    ag.store.append(StoreEvent("rearm_request", NOW + timedelta(seconds=rearm_at),
+                               {"request_id": "r-1", "ack": "ok"}))  # seq n+1
     ag.tick(NOW + timedelta(seconds=60))
     res = [(e.data["request_id"], e.data["result"]) for e in ag.store.events("request_applied")]
     assert res == [("s-1", "applied"), ("r-1", "applied")]
     assert ag.risk.state() == (TradingState.ACTIVE, "rearm")
+
+
+@pytest.mark.parametrize("rearm_at, stop_at", [(50, 0), (0, 0), (0, 50)])
+def test_rearm_written_before_stop_refused(paper: tuple[Any, FakePrism], rearm_at: int, stop_at: int) -> None:
+    """R104 by seq: a rearm written before a stop is refused whatever the two `at` values say; state stays HALTED."""
+    ag, _ = paper
+    ag.preflight = lambda: PASS
+    ag.store.append(StoreEvent("rearm_request", NOW + timedelta(seconds=rearm_at), {"request_id": "r-1"}))
+    _stop_request(ag, "s-1", NOW + timedelta(seconds=stop_at))
+    ag.tick(NOW + timedelta(seconds=60))
+    res = {e.data["request_id"]: e.data["result"] for e in ag.store.events("request_applied")}
+    assert res["s-1"] == "applied" and res["r-1"].startswith("refused: older than a stop")
+    assert ag.risk.state() == (TradingState.HALTED, "operator_stop")
 
 
 def test_rearm_after_stop_rearms(paper: tuple[Any, FakePrism], tmp_path: Path) -> None:
@@ -406,7 +421,7 @@ def test_frozen_venue_ts_pulls(paper: tuple[Any, FakePrism]) -> None:
     """The recorded Deribit quote never moves its venue time: past the Deribit window (120 s) the walking market is
     Pulled, the reason names the reference and its time source, and the state stays ACTIVE."""
     ag, fake = paper
-    t0 = datetime.now(UTC)
+    t0 = NOW  # the recorded feeds read at the fixed FEED_NOW (= NOW)
     ag.tick(t0)
     assert len(fake.resting()) == 2
     out = ag.tick(t0 + timedelta(seconds=130))
@@ -584,3 +599,31 @@ def test_flapping_fair_no_churn_with_orders(paper: tuple[Any, FakePrism], monkey
     codes = [_walking(ag.tick(NOW + timedelta(seconds=10 * i)))[-1].code for i in range(5, 9)]
     assert codes[:2] == ["resume_wait", "resume_wait"] and "quote" in codes[2:]
     assert len(fake.places) > places
+
+
+def test_cancel_not_working_counts_as_breaker_trip(paper: tuple[Any, FakePrism], tmp_path: Path,
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    """R106 -> R36: a HALT cancel_not_working is also a breaker trip, counted across a restart (2 earlier trips +
+    this one = 3)."""
+    ag, _ = paper
+    ag.risk.trip("stale_reference", "one", NOW)
+    ag.risk.trip("stale_reference", "two", NOW)
+    again = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))  # restart: the count comes back from the Store
+    assert again.risk.breaker_trips() == 2
+    monkeypatch.setattr(again.ledger, "reconcile", lambda *a, **k: [("cancel_not_working", "i-1: 3 resends")])
+    again.tick(NOW + timedelta(seconds=10))
+    assert again.risk.state() == (TradingState.HALTED, "cancel_not_working")
+    trips = list(again.store.events("breaker_trip"))
+    assert [t.data["cause"] for t in trips] == ["stale_reference", "stale_reference", "cancel_not_working"]
+    assert agent_mod.build(_rt(tmp_path), Secrets(role="agent")).risk.breaker_trips() == 3
+
+
+def test_cancel_not_working_third_trip_escalates_when_active(tmp_path: Path) -> None:
+    """The trip itself: with 2 trips and the gate still ACTIVE, a cancel_not_working trip is the 3rd -> HALTED."""
+    from mercatrix.risk import RiskGate
+
+    g = RiskGate(Policy(mode="PAPER"), SqliteStore(str(tmp_path / "s.db")))
+    g.trip("stale_reference", "1", NOW)
+    g.trip("stale_reference", "2", NOW)
+    c = g.trip("cancel_not_working", "3", NOW)
+    assert c is not None and c.cause == "breaker_escalation"

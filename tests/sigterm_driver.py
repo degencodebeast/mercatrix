@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -25,7 +26,7 @@ def main() -> int:
     from mercatrix import strategy as strategy_mod
 
     mp = pytest.MonkeyPatch()
-    use_recorded_feeds(mp)
+    use_recorded_feeds(mp, clock=lambda: datetime.now(UTC))  # a real-time run: ticks and feed reads share one clock
     made = paper_order_fakes(mp)  # PAPER (Q-06-2): walking-path reads, our orders on make_venue's FakePrism
     mp.setattr(strategy_mod, "make_strategy", lambda p: Quote4060())
     mp.setattr(review_mod, "make_reviewer", lambda p, llm, store: Proceed(p, llm, store))

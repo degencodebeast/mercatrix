@@ -12,6 +12,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from mercatrix.domain import (
+    RESUME_WAIT,
     Decision,
     DecisionKind,
     IntentId,
@@ -483,9 +484,12 @@ def _r134(m: MarketId) -> Decision:
                     None, None, None, IntentId("i-1"), "cancel")
 
 
-def _wait(m: MarketId, sides: str = "bid/ask") -> Decision:
-    return Decision(m, DecisionKind.HOLD, "resume_wait", f"{sides} resume wait: 3 quotable ticks after a cancel",
-                    None, None, Prob(0.5), Prob(0.05), Prob(0.02), None, None)
+def _wait(m: MarketId, why: str = "bid/ask resume wait: 3 quotable ticks after a cancel") -> Decision:
+    return Decision(m, DecisionKind.HOLD, RESUME_WAIT, why, None, None, Prob(0.5), Prob(0.05), Prob(0.02), None, None)
+
+
+def _not_quotable(m: MarketId, why: str = "no finite fair price") -> Decision:
+    return Decision(m, DecisionKind.REFUSE, "no_usable_reference", why, "c", None, None, None, None, None, None)
 
 
 def test_side_resume_counter(tmp_path: Path) -> None:
@@ -496,15 +500,34 @@ def test_side_resume_counter(tmp_path: Path) -> None:
     assert g.side_resume(BTC) == {"BUY_YES": 0}  # only the side with a cancellable order
     check(g, [_wait(BTC)])
     assert g.side_resume(BTC) == {"BUY_YES": 1}
-    check(g, [_wait(BTC, "ask")])  # the bid is not legal this tick: back to 0
+    check(g, [_not_quotable(BTC)])  # not quotable this tick: back to 0
     assert g.side_resume(BTC) == {"BUY_YES": 0}
     check(g, [_wait(BTC)])
-    check(g, [quote(BTC, bid=400_000, ask=None)])
+    check(g, [quote(BTC, bid=None, ask=600_000)])  # the market quotes: every counted side +1
     assert g.side_resume(BTC) == {"BUY_YES": 2}
-    check(g, [_wait(BTC, "bid")])
+    check(g, [_wait(BTC)])
     assert g.side_resume(BTC) == {}  # 3 quotable ticks: no recent cancel any more
     check(g, [_r134(HBAR)], led=live)
     assert g.side_resume(HBAR) == {} and g.side_resume(BTC) == {}  # no own order on HBAR: nothing cancelled
+
+
+def test_side_resume_reads_the_code_not_the_text(tmp_path: Path) -> None:
+    """Gate ruling 3: the counter reads the shared Hold code, never the why text. A resume-wait Hold with any why
+    counts; a Hold of another code whose why says "resume wait" does not."""
+    g = gate(tmp_path)
+    check(g, [_r134(BTC)], led=view(orders=[own("i-1", BTC), own("i-2", BTC, "BUY_NO")]))
+    check(g, [_wait(BTC, "texte changé")])
+    assert g.side_resume(BTC) == {"BUY_YES": 1, "BUY_NO": 1}
+    fake = Decision(BTC, DecisionKind.HOLD, "resting", "bid/ask resume wait", None, None, None, None, None, None,
+                    None)
+    check(g, [fake])
+    assert g.side_resume(BTC) == {"BUY_YES": 0, "BUY_NO": 0}
+
+
+def test_resume_wait_code_is_shared_with_strategy() -> None:
+    from mercatrix import strategy
+
+    assert strategy.RESUME_WAIT is RESUME_WAIT
 
 
 def test_side_resume_returns_a_copy(tmp_path: Path) -> None:

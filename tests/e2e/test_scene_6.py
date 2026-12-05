@@ -20,7 +20,7 @@ from conftest import PAPER_POLICY
 from identity_fakes import prism_market
 from test_feeds_make import router as feed_router
 from venue_fakes import paper_order_fakes
-from walking_feeds import use_recorded_rule_reads
+from walking_feeds import fix_feed_clocks, use_recorded_rule_reads
 
 from mercatrix import agent as agent_mod
 from mercatrix.domain import DecisionKind, MarketId, TradingState
@@ -46,7 +46,8 @@ def test_scene_6_deribit_stale_pulls_btc_only(tmp_path: Path, monkeypatch: pytes
         return feed_router(req)
 
     real_feeds = feeds_hub.make_feeds
-    monkeypatch.setattr(feeds_hub, "make_feeds", lambda p, rt: real_feeds(p, rt, transport=httpx.MockTransport(router)))
+    monkeypatch.setattr(feeds_hub, "make_feeds", lambda p, rt: fix_feed_clocks(
+        real_feeds(p, rt, transport=httpx.MockTransport(router)), lambda: T0))  # no wall clock
     use_recorded_rule_reads(monkeypatch)
     reads = FakePrism(upstream=StubPrismRead())  # PAPER reads (Q-06-2): the walking path plus an HBAR market
     reads.markets.append(prism_market("prism_hbar_dec16", HBAR, datetime(2026, 12, 16, 18, 0, tzinfo=UTC)))
