@@ -9,8 +9,8 @@ plus id (UAID short ref, R48), code, lat, sp, sxg, src1, tsl, rid, rph, and ri (
 of the run id; `config` also carries the full `run`); `state` adds fr to cz who. R130: `ref` holds the used
 references and `rj` the Rejected ones (record_ref form, 3 in total), `rn` their full count, and `rh` one flat
 list [venue, *ref, *rj] of 8-hex rule-text hash prefixes (pricer.record_extras builds them).
-None values are left out. why, cl and code are cut to a byte limit at a character boundary; a cut cl ends
-with "..." inside its limit (R130).
+None values are left out. why, cl and code are cut on their encoded form (json escapes count, control
+characters become spaces) at a character boundary; a cut cl ends with "..." inside its limit (R130, M2, L1).
 """
 
 from __future__ import annotations
@@ -189,7 +189,7 @@ def _decision_fields(d: Decision, uaid: str) -> dict[str, object]:
         "k": d.kind.value,
         "m": d.market,
         "id": uaid_ref(uaid),
-        "code": cut_bytes(d.code, CODE_MAX_BYTES),
+        "code": cut_encoded(d.code, CODE_MAX_BYTES),  # L1: on the encoded form, like cl and why
         "why": cut_encoded(d.reason, WHY_MAX_BYTES),
         "cl": cut_clause(d.clause),
         "mc": d.match.value if d.match is not None else None,
