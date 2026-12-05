@@ -457,7 +457,7 @@ def test_rearm_rules(tmp_path: Path) -> None:
         g.rearm("ack", PASS, ZERO, 0, now=NOW)  # not HALTED
     g.halt("operator_stop", "x", now=NOW)
     fail = PreflightReport((PreflightCheck("hbar", "FAIL", "low"),), False)
-    for args in ((fail, ZERO, 0), (PASS, ZERO, 1), (PASS, LossView(Usd(2.0), Usd(0.0), NOW), 0)):
+    for args in ((fail, ZERO, 0), (PASS, ZERO, 1), (PASS, LossView(Usd(0.0), Usd(3.0), NOW), 0)):  # F2: the daily stop blocks; the old session never does
         with pytest.raises(RearmRefused):
             g.rearm("ack", *args, now=NOW)  # type: ignore[arg-type]
     assert g.state()[0] == TradingState.HALTED

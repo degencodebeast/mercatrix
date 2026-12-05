@@ -80,18 +80,18 @@ def test_rearm_refused_on_preflight_fail(armed: Any) -> None:
 
 
 def test_rearm_rebuilds_loss(armed: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Loss is rebuilt from the Store in the rearm call: at the stop -> refused; after F recovers -> applied."""
+    """Loss is rebuilt from the Store in the rearm call: the daily stop reached -> refused; after F recovers -> applied."""
     ag = armed
     ag.store.append(StoreEvent("cash_adjust_request", NOW, {"request_id": "c", "usd": 10.0}))
-    ag.chain.usdc = Usd(4.4 + 10.0 - 4.8)  # the 8-share fill below cost USD 4.80
+    ag.chain.usdc = Usd(4.4 + 10.0 - 6.0)  # the 10-share fill below cost USD 6.00
     ag.store.append(StoreEvent("fill", NOW, {"fill_id": "f1", "intent": "i-1", "market": WALKING_MARKET,
-                                             "side": "BUY_YES", "shares": 8_000_000, "price": 600_000, "fee_usd": 0.0}))
+                                             "side": "BUY_YES", "shares": 10_000_000, "price": 600_000, "fee_usd": 0.0}))
     now = NOW + timedelta(seconds=3)
-    ag.prices.update(FairPrice(WALKING_MARKET, Prob(0.30), Prob(0.02), 0.001, (), now))
+    ag.prices.update(FairPrice(WALKING_MARKET, Prob(0.20), Prob(0.02), 0.001, (), now))
     ag.risk.halt("session_loss", "x", now=now)
     monkeypatch.setattr(pricer_mod, "fair_price", lambda m, ids, q, prev, n, p: (
-        FairPrice(m, Prob(0.30), Prob(0.02), 0.001, (), n) if m == WALKING_MARKET else None))
-    assert _rearm(ag, "r-1", 5) == "refused: loss at a stop"
+        FairPrice(m, Prob(0.20), Prob(0.02), 0.001, (), n) if m == WALKING_MARKET else None))
+    assert _rearm(ag, "r-1", 5) == "refused: daily loss at its stop"
     monkeypatch.setattr(pricer_mod, "fair_price", lambda m, ids, q, prev, n, p: (
         FairPrice(m, Prob(0.60), Prob(0.02), 0.001, (), n) if m == WALKING_MARKET else None))
     ag.tick(NOW + timedelta(seconds=15))  # a tick with the recovered F (the rearm reads the last tick's F)
