@@ -4,7 +4,7 @@
 FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 # uv pinned to the version that wrote uv.lock (uv docs: copy the binary from a pinned uv image).
-COPY --from=ghcr.io/astral-sh/uv:0.12.16 /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.12.16@sha256:adc68cd785ca65ea25c0611043b0a00b4ea3a22e1b54102fc084406d888082ee /uv /bin/uv
 
 ENV UV_PYTHON_DOWNLOADS=0 \
     UV_COMPILE_BYTECODE=1 \
