@@ -213,3 +213,16 @@ footer.site { margin: 40px 0 24px; padding-top: 10px; border-top: 1px solid var(
 /* a Hold held by a check is neutral (v3) */
 .board .flap.neutral .tile { color: var(--flap-sub); }
 .pipe { grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+
+/* home (v3) */
+.home h1 { display: flex; flex-direction: column; gap: 10px; font-size: 66px; line-height: 1.02; font-weight: 700; font-stretch: 75%; }
+.home .flap-row { display: flex; flex-wrap: wrap; gap: 14px; }
+.home .example { font-size: 15px; line-height: 1.45; max-width: 820px; color: var(--ink2); margin: 0 0 18px; }
+.home .one { margin: 14px 0 10px; }
+.home .pipe-mini div.stopped, .home .pipe-mini div.held, .home .pipe-mini div.tripped { background: var(--band); }
+.home-hdr .count { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 639px) {
+  .home h1 { font-size: 38px; }
+  .home .flap-row { gap: 8px; }
+  .home .flap-row .flap.l .tile { width: 15px; height: 22px; font-size: 15px; }
+}

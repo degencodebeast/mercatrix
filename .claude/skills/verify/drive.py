@@ -255,7 +255,7 @@ def main() -> int:
                 return shoot(base, route, name, out, size)
 
             home = go("/", "home", wide)
-            check(home, "home", [">PAPER<", "Enter the live board", "The market maker that reads the rules before it quotes.", "Judge path"], failures)
+            check(home, "home", [">PAPER<", "Enter the live board", "The market maker that reads the fine print before it quotes.", "Judge path", "Prism and Polymarket both list a Bitcoin 60k market"], failures)
             board = go(f"/board#receipt={hbar_seq}", "board", tall)
             check(board, "board", [">PAPER<", "EXPERIMENTAL \u00b7 NOT_PROVEN_EDGE", "reads the rules of each new market", "<tr><td>",
                                    "Decision ladder per market", "Decision receipt", "Pipeline", "Timeline: HBAR", 'aria-label="ACTIVE"', "Quoting inside the limits"], failures)
