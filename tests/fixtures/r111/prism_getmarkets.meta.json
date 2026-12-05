@@ -1,0 +1,10 @@
+{
+ "endpoint": "https://prism.market/api.ApiServicePublic/GetMarkets",
+ "request": "grpc-web+proto; field 1 limit 100, field 2 offset 0; no login",
+ "captured": "2026-12-05, one call",
+ "http_status": 200,
+ "grpc_status_trailer": "0",
+ "markets": 12,
+ "closes_at_wire_form": "field 12 is Go time text, e.g. '2026-12-16 18:00:00 +0000 UTC' (not ISO, not an integer)",
+ "body_file": "prism_getmarkets.grpcweb.b64 (base64 of the raw grpc-web body: one data frame of 32107 bytes, then one trailer frame)"
+}
