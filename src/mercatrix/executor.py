@@ -98,6 +98,7 @@ class Executor:
         self.clock: Callable[[], datetime] = clock or (lambda: datetime.now(UTC))
         self.sleep: Callable[[float], None] = sleep or time.sleep
         self._sent: list[tuple[Decision, Decision]] = []  # (as decided, as sent) for as_sent()
+        self._halts: list[tuple[CauseTag, str]] = []
 
     # --- decisions ----------------------------------------------------------------------------
 
@@ -206,9 +207,14 @@ class Executor:
                     break
                 placed.append((leg.side, intent))
                 in_flight = None
-        except BaseException:
-            # R13 (gate M1): any exception in a later step must not leave a placed leg resting alone.
-            self._cancel_best_effort([i for _, i in placed] + ([in_flight] if in_flight else []))
+        except Exception as e:  # noqa: BLE001
+            # R13 (gate M1, controller ruling): an error in any leg step cancels every placed leg, the record says
+            # Hold `leg_error`, and the tick goes on. A cancel that fails or is unknown HALTs (no blind retry).
+            self._cancel_or_halt([i for _, i in placed] + ([in_flight] if in_flight else []), type(e).__name__)
+            self._remember(d, _hold(d, "leg_error"))
+            return results
+        except BaseException:  # KeyboardInterrupt, SystemExit: cancel, then stop
+            self._cancel_or_halt([i for _, i in placed] + ([in_flight] if in_flight else []), "interrupted")
             raise
         if fail is not None and placed:
             self.cancel_intents([i for _, i in placed])  # R13: the first leg never rests alone after a failure
@@ -251,13 +257,26 @@ class Executor:
     def cancel_intents(self, intents: Sequence[IntentId]) -> None:
         self._cancel(intents, None)
 
-    def _cancel_best_effort(self, intents: Sequence[IntentId]) -> None:
-        """Cancel each id on an error path: one failed cancel does not stop the others or hide the first error."""
+    def _cancel_or_halt(self, intents: Sequence[IntentId], why: str) -> None:
+        """Error path: cancel each id once. A cancel that raises, is REJECTED or UNKNOWN queues a HALT
+        `reconcile_mismatch` (the agent applies it in the same tick); nothing is retried."""
         for i in intents:
             try:
-                self._cancel([i], None)
-            except Exception:  # noqa: BLE001, S112 - the original exception is re-raised by the caller
-                continue
+                o = self.ledger.order(i)
+                self.ledger.before_cancel(i, self.clock(), None)
+                r = self._cancel_send(i, o.market)
+                self.ledger.on_cancel_result(i, r, self.clock())
+                ok = r.status == "ACCEPTED"
+            except Exception:  # noqa: BLE001 - any failure here is a failed cancel
+                ok = False
+            if not ok:
+                self._halts.append(("reconcile_mismatch",
+                                    f"leg error ({why}): cancel of placed leg {i} failed or unknown"))
+
+    def take_halts(self) -> list[tuple[CauseTag, str]]:
+        """HALTs the executor asks for (drained once). The agent turns each into risk.halt and a `state` record."""
+        out, self._halts = self._halts, []
+        return out
 
     def resend_cancels(self, intents: Sequence[IntentId]) -> None:
         """R106: one resend per due PENDING_CANCEL order, recorded first; none past cancel_resend_max."""

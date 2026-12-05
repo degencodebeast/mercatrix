@@ -250,6 +250,8 @@ class Agent:
             raise
         for mk, rid in ready.items():
             self.ledger.reprice_finished(mk, rid, self._reprice_outcome(mk, decisions, final, sent), now)
+        for cause, detail in self.ex.take_halts():  # R13 (gate M1): a failed cancel after a leg error
+            changes.append(self.risk.halt(cause, detail))
 
         for c in changes:
             self._submit(c, {"ri": self.ri})

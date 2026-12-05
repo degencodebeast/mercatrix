@@ -167,6 +167,9 @@ class FakeEx:
     def as_sent(self, d: Decision) -> Decision:  # ticket 3 executor API: the Decision as it went out
         return d
 
+    def take_halts(self) -> list[tuple[str, str]]:  # ticket 3 executor API: HALTs asked by the executor
+        return []
+
 
 def test_ready_gate_drop_clears_same_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     ag = _agent(tmp_path, monkeypatch)
