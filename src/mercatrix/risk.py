@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Literal
 
 from mercatrix import cash as cash_mod
+from mercatrix import lossfold
 from mercatrix.domain import (
     RESUME_WAIT,
     CashLedger,
@@ -119,9 +120,9 @@ class RiskGate:
     # --- reads ----------------------------------------------------------------------------------
 
     def loss_view(self, prices: PriceBook, now: datetime) -> LossView:
-        """Session and daily loss, folded from the fills in the Store (R96, ticket 4b). The tick and
-        rearm both take the loss from here; no caller passes fills or PnL. Until 4b: zero loss."""
-        return LossView(session_usd=Usd(0.0), daily_usd=Usd(0.0), rebuilt_at=now)
+        """Session and daily loss, folded from the fills in the Store (R96, lossfold). The tick and rearm both take
+        the loss from here; no caller passes fills or PnL."""
+        return lossfold.loss_view(self.store, self.policy, prices, now)
 
     def state(self) -> tuple[TradingState, CauseTag | None]:
         return self._state, self._cause
