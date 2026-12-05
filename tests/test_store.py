@@ -112,3 +112,37 @@ def test_store_two_writers(tmp_path: Path) -> None:
     per_writer = n - n // 10 + (n // 10) * 3
     assert len(rows) == 2 * per_writer
     assert {r.data["who"] for r in rows} == {"agent", "web"}
+
+
+class _CommitFailsOnce:
+    """Wraps a sqlite3 connection; the first COMMIT raises (as a full disk or I/O error would)."""
+
+    def __init__(self, con: sqlite3.Connection) -> None:
+        self._con = con
+        self.failed = False
+
+    def cursor(self) -> object:
+        outer = self
+        real = self._con.cursor()
+
+        class Cur:
+            def execute(self, sql: str, *a: object) -> object:
+                if sql == "COMMIT" and not outer.failed:
+                    outer.failed = True
+                    raise sqlite3.OperationalError("disk I/O error (test)")
+                return real.execute(sql, *a)
+
+        return Cur()
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._con, name)
+
+
+def test_store_commit_failure_rolls_back(tmp_path: Path) -> None:
+    s = SqliteStore(str(tmp_path / "s.db"))
+    s.append(ev(0))
+    s._con = _CommitFailsOnce(s._con)  # type: ignore[assignment]
+    with pytest.raises(sqlite3.OperationalError):
+        s.append_many([ev(1), ev(2)])
+    s.append(ev(3))  # no "cannot start a transaction within a transaction"
+    assert [e.data["i"] for e in SqliteStore(str(tmp_path / "s.db")).events("status")] == [0, 3]
