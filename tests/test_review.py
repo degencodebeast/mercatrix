@@ -559,9 +559,12 @@ def test_veto_set_ready_for_b9(tmp_path: Path) -> None:
         run([resp("end_turn", answer())], budget=worst * 0.5)
 
 
-def _veto_script() -> Any:
+def _veto_script(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Loads scripts/veto_test.py without writing a .pyc into scripts/ (test_hooks scans every file there)."""
     import importlib.util
+    import sys
 
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
     spec = importlib.util.spec_from_file_location("veto_test", Path(__file__).parent.parent / "scripts" / "veto_test.py")
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
@@ -573,7 +576,7 @@ def test_veto_test_script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsy
                           no_network: None) -> None:
     """B9 runner: no key -> stops before any call; with a key (fake client here) it scores the set and charges the
     agent bucket of the given Store."""
-    script = _veto_script()
+    script = _veto_script(monkeypatch)
     db = str(tmp_path / "agent.db")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
 
