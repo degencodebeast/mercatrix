@@ -1,7 +1,7 @@
 // The /board main view: board rows, ladder grid, selected strip with the why sentence, receipt, timeline.
 import { h, flap, link, utc } from "./dom.mjs";
 import {
-  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, whySentence, plainReason, pipelineFor, clausePreview,
+  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, pipelineFor, clausePreview,
   shortMarket, timelinePoints, hashscanBase, rowAtRecord,
 } from "./model.mjs";
 import { ladderSvg, timelineSvg } from "./charts.mjs";
@@ -146,7 +146,7 @@ export function renderReceipt(ctx) {
     field("Rule text hashes", rec.rh?.length ? rec.rh.join(" ") : "none", "first 8 hex: venue, then each reference"));
   const right = h("dl", { class: "kv" },
     field("Fair price", rec.f !== undefined ? cents(rec.f) : "none", rec.u !== undefined ? `give or take ${cents(rec.u)}, half-spread ${cents(rec.d)}` : null),
-    field("Our order", rec.b !== undefined || rec.a !== undefined ? [rec.b !== undefined ? `bid ${cents(rec.b)}` : null, rec.a !== undefined ? `ask ${cents(rec.a)}` : null].filter(Boolean).join(", ") : "no order",
+    field("Our order", orderAction(rec).line,
       rec.s !== undefined ? `size ${rec.s}` : null),
     field("LLM review", rec.rv ? `${rec.rv.v === "hold" ? "held" : "proceed"}` : "not needed", rec.rv?.c ?? null),
     rec.tk ? field("Take target", String(rec.tk.id), `age ${rec.tk.age}s, fair then ${cents(rec.tk.ff)}, price ${cents(rec.tk.p)}`) : [],

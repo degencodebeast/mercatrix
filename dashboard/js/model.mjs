@@ -93,6 +93,22 @@ export function headline(rec) {
   return nice;
 }
 
+// What the record did at the venue: "cancel" (a cancel phase, any kind), "place" (a signed order), or "none".
+// `line` is the "Our order" text; `step` is pipeline step 6. Both come from here so they cannot disagree.
+export function orderAction(rec) {
+  const why = String(rec.why ?? "");
+  const named = /(?:^|\s)cancelled ([^;]*)/.exec(why);
+  if (rec.rph === "cancel" || why.startsWith("cancelled ")) {
+    const sides = ["bid", "ask"].filter((x) => named && new RegExp(`\\b${x}\\b`).test(named[1]));
+    const text = sides.join(" and ");
+    return { kind: "cancel", line: text ? `no new order (cancelled ${text})` : "no new order (cancelled)", step: text ? `cancel ${text}, off-chain` : "cancel, off-chain" };
+  }
+  const priced = rec.b !== undefined || rec.a !== undefined;
+  if ((rec.k === "quote" || rec.k === "reprice") && priced) return { kind: "place", line: sidesText(rec), step: "signed order, off-chain" };
+  if (rec.k === "take" && rec.tk) return { kind: "place", line: `take at ${cents(rec.tk.p)}`, step: "signed order, off-chain" };
+  return { kind: "none", line: "no order", step: "no order" };
+}
+
 function sidesText(rec) {
   const bid = rec.b !== undefined ? `bid ${cents(rec.b)}` : null;
   const ask = rec.a !== undefined ? `ask ${cents(rec.a)}` : null;
@@ -148,6 +164,7 @@ export function pipelineFor(rec, seq) {
   else if (rec.rv?.v === "hold" || code === "veto_hold") stop = [4, "held"];
   else if (rec.k === "hold") stop = [STOP_STEP[code] ?? 3, "held"];
   const reviewed = rec.rv !== undefined;
+  const act = orderAction(rec);
   const out = PIPELINE.map(([step, tag], i) => {
     const cell = { step, tag, status: "passed", result: "" };
     if (stop && i > stop[0] && i < 6) cell.status = "notreached";
@@ -165,7 +182,8 @@ export function pipelineFor(rec, seq) {
         else { cell.result = `not needed (${rec.k})`; if (cell.status === "passed") cell.status = "skipped"; }
         break;
       case 5:
-        if (acting && cell.status === "passed") cell.result = rec.tx ? "on-chain" : "signed order, off-chain";
+        if (act.kind === "cancel") { cell.result = act.step; cell.status = "passed"; }
+        else if (acting && act.kind === "place" && cell.status === "passed") cell.result = rec.tx ? "on-chain" : act.step;
         else { cell.result = "no order"; if (cell.status === "passed") cell.status = "skipped"; }
         break;
       case 6: cell.result = seq !== undefined ? `#${seq}` : "logged"; break;

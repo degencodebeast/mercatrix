@@ -76,7 +76,7 @@ test("pipelineFor: veto hold is held at LLM review; Reprice has review 'not need
   const v = pipelineFor({ k: "hold", code: "veto_hold", rv: { v: "hold", c: "x" }, f: 1.1, u: 3 }, 2);
   assert.equal(v[4].status, "held");
   assert.equal(v[4].result, "held");
-  const q = pipelineFor({ k: "reprice", f: 30, u: 3, mc: "SAME" }, 3);
+  const q = pipelineFor({ k: "reprice", rph: "place", b: 28, a: 34, f: 30, u: 3, mc: "SAME" }, 3);
   assert.equal(q[4].result, "not needed (reprice)");
   assert.equal(q[4].status, "skipped");
   assert.equal(q[5].result, "signed order, off-chain");
