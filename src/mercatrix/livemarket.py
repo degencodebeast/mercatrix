@@ -10,12 +10,14 @@ is recomputed here and nothing is made up.
 from __future__ import annotations
 
 import math
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 from mercatrix.domain import MarketId
 
+STATUS_CACHE_S = 1.0  # one shared parsed /status for all visitors: many /live calls make one Store read per second
 STALE_S = 30.0  # three ticks of the default 10 s tick: the dashboard's own /status stale limit [I]
 
 _REF_NAMES = {
@@ -67,15 +69,26 @@ class LiveMarket:
     def __init__(self, status: Callable[[], dict[str, object] | None], *,
                  clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
         self._status, self._clock = status, clock
+        self._held: tuple[datetime, dict[str, object]] | None = None
+        self._lock = threading.Lock()
+
+    def _newest(self, now: datetime) -> dict[str, object] | None:
+        """The newest /status, read from the Store at most once per STATUS_CACHE_S. A missing status is not kept."""
+        with self._lock:
+            if self._held is not None and 0 <= (now - self._held[0]).total_seconds() < STATUS_CACHE_S:
+                return self._held[1]
+            st = self._status()
+            self._held = (now, st) if isinstance(st, dict) else None
+            return st
 
     def snapshot(self, market: MarketId) -> dict[str, Any]:
-        st = self._status()
+        now = self._clock()
+        st = self._newest(now)
         rows = st.get("markets") if isinstance(st, dict) else None
         mine = next((m for m in rows if isinstance(m, dict) and m.get("market") == str(market)), None) \
             if isinstance(rows, list) else None
         if mine is None or st is None:
             raise UnknownLiveMarket(str(market))
-        now = self._clock()
 
         bids: list[list[float]] = []
         asks: list[list[float]] = []
