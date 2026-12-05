@@ -17,7 +17,7 @@ import os
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol, TypeVar
+from typing import Any, Protocol
 
 from mercatrix.domain import (
     MICROS_PER_UNIT,
@@ -56,10 +56,7 @@ class WireError(ValueError):
     """A reply that does not decode. Never holds request secrets."""
 
 
-_F = TypeVar("_F", bound=Callable[..., Any])
-
-
-def _only_wire_errors(fn: _F) -> _F:
+def _only_wire_errors[F: Callable[..., Any]](fn: F) -> F:
     """A decoder raises WireError only: a bad value (time out of range, bad text) is a bad reply, not a crash."""
 
     @functools.wraps(fn)
