@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from test_feeds_make import gamma_reply
 from test_feeds_make import router as feeds_router
 
 from mercatrix.domain import RefKey, RefRequest
@@ -23,9 +24,8 @@ NOW = datetime(2026, 12, 5, 8, 0, 5, tzinfo=UTC)
 def poly_router(request: httpx.Request, book: dict[str, object] | None = None) -> httpx.Response:
     if request.url.host == "gamma-api.polymarket.com":
         assert request.url.path == "/markets"
-        slug = request.url.params["slug"]
-        name = {DIP_60K_SLUG: "gamma_market_btc_dip_60k.json", FED_SLUG: "gamma_market_fed_no_change.json"}[slug]
-        return httpx.Response(200, json=json.loads((FX / name).read_text()))
+        assert request.url.params["slug"] in (DIP_60K_SLUG, FED_SLUG)
+        return gamma_reply(request)
     if request.url.host == "clob.polymarket.com":
         assert request.url.path == "/book"
         if request.url.params["token_id"] != FED_TOKEN:
@@ -110,10 +110,10 @@ def test_gamma_reread_after_metadata_refresh() -> None:
                           metadata_refresh=timedelta(minutes=30))
     feed.markets()
     feed.markets()
-    assert len(hits) == 2
+    assert len(hits) == 3  # Fed: 1 query; dip-to-60k (closed): open query, then closed=true
     clock[0] = NOW + timedelta(minutes=31)
     feed.markets()
-    assert len(hits) == 4
+    assert len(hits) == 6
     assert GAMMA_URL.startswith("https://") and CLOB_URL.startswith("https://")
 
 
@@ -164,3 +164,98 @@ def test_bad_book_shapes_are_feed_errors(bad: object) -> None:
     feed.refresh()
     with pytest.raises(FeedError):
         feed.quote(RefRequest(RefKey("polymarket", FED_SLUG, None), NOW, None))
+
+
+# --- gate 08, Sonnet half: closed markets, CLOB guard, parse edges -----------------------------------
+
+
+def test_gamma_closed_market_found() -> None:
+    """The dip-to-60k market is closed on Gamma (fixture closed: true). A slug query without `closed`
+    returns [] for it (the router models that); the feed still finds its rules."""
+    seen: list[dict[str, str]] = []
+
+    def route(r: httpx.Request) -> httpx.Response:
+        if r.url.host == "gamma-api.polymarket.com":
+            seen.append(dict(r.url.params))
+        return poly_router(r)
+
+    dip = json.loads((FX / "gamma_market_btc_dip_60k.json").read_text())[0]
+    assert dip["closed"] is True
+    ms = {m.key.market: m for m in _feed(route).markets()}
+    assert DIP_60K_SLUG in ms and FED_SLUG in ms
+    assert {"slug": DIP_60K_SLUG, "closed": "true"} in seen
+
+
+def _book(bid: tuple[str, str], ask: tuple[str, str]) -> dict[str, object]:
+    return {"timestamp": "1796457600000", "bids": [{"price": bid[0], "size": bid[1]}],
+            "asks": [{"price": ask[0], "size": ask[1]}]}
+
+
+def _fed_quote(book: dict[str, object], **kw: object):  # type: ignore[no-untyped-def]
+    feed = PolymarketFeed(httpx.Client(transport=httpx.MockTransport(lambda r: poly_router(r, book))), 5.0,
+                          clock=lambda: NOW, **kw)  # type: ignore[arg-type]
+    feed.refresh()
+    return feed.quote(RefRequest(RefKey("polymarket", FED_SLUG, None), NOW, None))
+
+
+def test_wide_clob_spread_unusable() -> None:
+    with pytest.raises(FeedError):
+        _fed_quote(_book(("0.01", "100"), ("0.99", "100")))
+    q = _fed_quote(_book(("0.48", "100"), ("0.52", "100")))
+    assert q.yes_prob == pytest.approx(0.50)
+    with pytest.raises(FeedError):  # the bound comes from the Policy value passed in
+        _fed_quote(_book(("0.48", "100"), ("0.52", "100")), max_ref_spread=0.03)
+
+
+def test_empty_side_unusable() -> None:
+    for book in (_book(("0.48", "0"), ("0.52", "100")), _book(("0.48", "100"), ("0.52", "0")),
+                 {"timestamp": "1796457600000", "bids": [], "asks": [{"price": "0.52", "size": "1"}]}):
+        with pytest.raises(FeedError):
+            _fed_quote(book)
+
+
+def test_usable_clob_u_at_least_half_spread() -> None:
+    q = _fed_quote(_book(("0.46", "100"), ("0.53", "100")))
+    assert q.model_u is not None and q.model_u >= (0.53 - 0.46) / 2 - 1e-12
+
+
+@pytest.mark.parametrize("px", [("0", "0.5"), ("0.5", "1"), ("-0.1", "0.5"), ("0.5", "1.2")])
+def test_book_prices_strictly_inside_0_1(px: tuple[str, str]) -> None:
+    with pytest.raises(FeedError):
+        _fed_quote(_book((px[0], "10"), (px[1], "10")))
+
+
+def test_row_slug_must_equal_requested_slug() -> None:
+    def route(r: httpx.Request) -> httpx.Response:
+        if r.url.host == "gamma-api.polymarket.com":  # the API ignores the filter and sends another market
+            return httpx.Response(200, json=[{"slug": "other-market", "question": "q", "description": "rules",
+                                              "endDate": "2026-12-31T12:00:00Z"}])
+        return poly_router(r)
+
+    assert _feed(route).markets() == []
+
+
+def test_quote_checks_request_venue() -> None:
+    feed = _feed()
+    feed.refresh()
+    with pytest.raises(FeedError):
+        feed.quote(RefRequest(RefKey("kalshi", FED_SLUG, None), NOW, None))
+
+
+def test_naive_end_date_rejected() -> None:
+    def route(r: httpx.Request) -> httpx.Response:
+        if r.url.host == "gamma-api.polymarket.com":
+            return httpx.Response(200, json=[{"slug": r.url.params["slug"], "question": "q", "description": "rules",
+                                              "endDate": "2026-12-31T12:00:00"}])
+        return poly_router(r)
+
+    assert all(m.close_time is None for m in _feed(route).markets())
+
+
+def test_read_at_is_refresh_time_not_quote_time() -> None:
+    clock = [NOW]
+    feed = PolymarketFeed(httpx.Client(transport=httpx.MockTransport(poly_router)), 5.0, clock=lambda: clock[0])
+    feed.refresh()
+    clock[0] = NOW + timedelta(minutes=5)
+    q = feed.quote(RefRequest(RefKey("polymarket", FED_SLUG, None), NOW, None))
+    assert q.read_at == NOW

@@ -21,6 +21,14 @@ def word(n: int) -> str:
     return n.to_bytes(32, "big").hex()
 
 
+def gamma_reply(request: httpx.Request) -> httpx.Response:
+    """Gamma `GET /markets?slug=`: like the live API, a closed market is listed only with closed=true."""
+    name = "gamma_market_btc_dip_60k.json" if "dip" in request.url.params["slug"] else "gamma_market_fed_no_change.json"
+    rows = json.loads((FX / name).read_text())
+    want_closed = request.url.params.get("closed") == "true"
+    return httpx.Response(200, json=[r for r in rows if bool(r.get("closed")) == want_closed])
+
+
 def router(request: httpx.Request) -> httpx.Response:
     host = request.url.host
     if host == "www.deribit.com":
@@ -36,8 +44,7 @@ def router(request: httpx.Request) -> httpx.Response:
     if host == "api.saucerswap.finance":
         return httpx.Response(200, json=json.loads((FX / "saucerswap_sauce_latest.json").read_text()))
     if host == "gamma-api.polymarket.com":
-        name = "gamma_market_btc_dip_60k.json" if "dip" in request.url.params["slug"] else "gamma_market_fed_no_change.json"
-        return httpx.Response(200, json=json.loads((FX / name).read_text()))
+        return gamma_reply(request)
     if host == "clob.polymarket.com":
         return httpx.Response(200, json=json.loads((FX / "clob_book_fed_yes.json").read_text()))
     raise AssertionError(f"unexpected host {host}")

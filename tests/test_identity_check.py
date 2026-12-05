@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 from identity_fakes import BTC_CLOSE, TEXTS, FakeRuleReader, prism_market, ref_market, walking_reader
+from test_feeds_make import gamma_reply
 
 from mercatrix.domain import MatchClass, RefKey, RefMarket, RefQuote, RefRequest, Usd
 from mercatrix.feeds.polymarket import PolymarketFeed
@@ -73,9 +74,7 @@ def test_rejected_reference_not_refuse(tmp_path: Path) -> None:
 
 def _gamma_router(request: httpx.Request) -> httpx.Response:
     if request.url.host == "gamma-api.polymarket.com":
-        slug = request.url.params["slug"]
-        name = "gamma_market_btc_dip_60k.json" if "dip" in slug else "gamma_market_fed_no_change.json"
-        return httpx.Response(200, json=json.loads((FEEDS_FX / name).read_text()))
+        return gamma_reply(request)
     if request.url.host == "clob.polymarket.com":
         return httpx.Response(200, json=json.loads((FEEDS_FX / "clob_book_fed_yes.json").read_text()))
     raise AssertionError(request.url.host)

@@ -107,5 +107,6 @@ def make_feeds(p: Policy, rt: RuntimeConfig, transport: httpx.BaseTransport | No
         DeribitFeed(client, p.net_timeout_s),
         PriceModelFeed("HBAR", ChainlinkSpot(client, p.net_timeout_s)),
         PriceModelFeed("SAUCE", SaucerSwapSpot(client, p.net_timeout_s)),
-        PolymarketFeed(client, p.net_timeout_s, metadata_refresh=p.metadata_refresh),
+        PolymarketFeed(client, p.net_timeout_s, metadata_refresh=p.metadata_refresh,
+                       max_ref_spread=p.max_ref_spread),
     ])

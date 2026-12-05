@@ -53,6 +53,7 @@ class _Book:
     depth_usd: float
     venue_ts: datetime | None
     error: str | None
+    half_spread: float | None = None
 
 
 def _parse_time(s: object) -> datetime | None:
@@ -102,6 +103,7 @@ class PolymarketFeed:
         clob_url: str = CLOB_URL,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         metadata_refresh: timedelta = timedelta(minutes=30),
+        max_ref_spread: float = 0.10,
     ) -> None:
         self._client = client
         self._timeout_s = timeout_s
@@ -110,6 +112,7 @@ class PolymarketFeed:
         self._clob_url = clob_url
         self._clock = clock
         self._metadata_refresh = metadata_refresh
+        self._max_ref_spread = max_ref_spread
         self._markets: dict[str, _GammaMarket] | None = None
         self._markets_at: datetime | None = None
         self._books: dict[str, _Book] = {}
@@ -118,15 +121,19 @@ class PolymarketFeed:
     def _read_gamma(self) -> dict[str, _GammaMarket]:
         out: dict[str, _GammaMarket] = {}
         for slug in self._slugs:
-            body = request_json(self._client, "GET", self._gamma_url + "/markets", self._timeout_s,
-                                params={"slug": slug})
-            rows = body if isinstance(body, list) else []
-            row = next((r for r in rows if isinstance(r, dict) and r.get("slug") == slug), None)
+            # A closed market (e.g. dip-to-60k) is listed only with closed=true; its rules are still needed.
+            row = self._gamma_row(slug, {}) or self._gamma_row(slug, {"closed": "true"})
             if row is None or not isinstance(row.get("description"), str):
                 continue  # market gone or no rules: not a reference
             with parsing("Gamma market"):
                 out[slug] = self._gamma_market(slug, row)
         return out
+
+    def _gamma_row(self, slug: str, extra: dict[str, str]) -> dict[str, Any] | None:
+        body = request_json(self._client, "GET", self._gamma_url + "/markets", self._timeout_s,
+                            params={"slug": slug, **extra})
+        rows = body if isinstance(body, list) else []
+        return next((r for r in rows if isinstance(r, dict) and r.get("slug") == slug), None)
 
     @staticmethod
     def _gamma_market(slug: str, row: dict[str, Any]) -> _GammaMarket:
@@ -174,13 +181,13 @@ class PolymarketFeed:
                 continue
             try:
                 with parsing("CLOB book"):
-                    books[slug] = self._parse_book(body)
+                    books[slug] = self._parse_book(body, self._max_ref_spread)
             except FeedError as exc:
                 books[slug] = _Book(None, 0.0, None, str(exc))
         self._books, self._read_at = books, self._clock()
 
     @staticmethod
-    def _parse_book(body: object) -> _Book:
+    def _parse_book(body: object, max_spread: float) -> _Book:
         if not isinstance(body, dict):
             return _Book(None, 0.0, None, "unexpected book shape")
         ts = body.get("timestamp")
@@ -194,7 +201,10 @@ class PolymarketFeed:
             return _Book(None, 0.0, venue_ts, "one-sided or empty book")
         if bid[0] >= ask[0]:
             return _Book(None, 0.0, venue_ts, "crossed book")
-        return _Book((bid[0] + ask[0]) / 2, bid[0] * bid[1] + ask[0] * ask[1], venue_ts, None)
+        spread = ask[0] - bid[0]
+        if spread > max_spread + 1e-12:
+            return _Book(None, 0.0, venue_ts, f"spread {spread:.3f} > max_ref_spread {max_spread:g}")
+        return _Book((bid[0] + ask[0]) / 2, bid[0] * bid[1] + ask[0] * ask[1], venue_ts, None, spread / 2)
 
     def quote(self, req: RefRequest) -> RefQuote:
         if req.key.venue != self.venue:
@@ -213,4 +223,5 @@ class PolymarketFeed:
             read_at=self._read_at,
             venue_ts=book.venue_ts,
             ts_source="venue" if book.venue_ts is not None else "local",
+            model_u=Prob(book.half_spread) if book.half_spread is not None else None,  # u >= half the spread (R87)
         )
