@@ -156,20 +156,44 @@ def test_every_module_has_stub_flag_or_is_contract() -> None:
         assert getattr(mod, "STUB", None) is True, name
 
 
+def _imports_orders(source: str) -> bool:
+    """True if the source imports the Prism order client in any form (module, package-relative or from-list)."""
+    for node in ast.walk(ast.parse(source)):
+        names: list[str] = []
+        if isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            names = [mod] + [f"{mod}.{a.name}" for a in node.names]
+        elif isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        if any(n == "prism_orders" or n.endswith(".prism_orders") or ".prism_orders." in n for n in names):
+            return True
+    return False
+
+
+ORDER_IMPORTERS = {"executor.py", "ops.py", "kit.py", "venue/__init__.py", "venue/prism_orders.py"}
+
+
 def test_only_executor_imports_orders() -> None:
+    """R7: only executor, ops, kit and the venue package (make_venue) import prism_orders."""
     src = REPO_ROOT / "src" / "mercatrix"
-    allowed = {"executor.py", "kit.py", "ops.py", "venue/__init__.py", "venue/prism_orders.py"}
-    for path in src.rglob("*.py"):
-        rel = path.relative_to(src).as_posix()
-        tree = ast.parse(path.read_text())
-        for node in ast.walk(tree):
-            names = []
-            if isinstance(node, ast.ImportFrom) and node.module:
-                names = [node.module]
-            elif isinstance(node, ast.Import):
-                names = [a.name for a in node.names]
-            if any("prism_orders" in n for n in names):
-                assert rel in allowed, rel
+    found = {p.relative_to(src).as_posix() for p in src.rglob("*.py") if _imports_orders(p.read_text())}
+    assert found <= ORDER_IMPORTERS, sorted(found - ORDER_IMPORTERS)
+    assert {"executor.py", "ops.py", "venue/__init__.py"} <= found  # the scan sees the real importers
+
+
+@pytest.mark.parametrize("source", [
+    "from mercatrix.venue import prism_orders",
+    "from mercatrix.venue.prism_orders import PrismOrdersClient",
+    "import mercatrix.venue.prism_orders",
+    "from .prism_orders import PrismOrders",
+    "from . import prism_orders",
+])
+def test_order_import_scan_catches_every_form(source: str) -> None:
+    assert _imports_orders(source)
+
+
+def test_order_import_scan_ignores_other_modules() -> None:
+    assert not _imports_orders("from mercatrix.venue import prism_read\nimport mercatrix.venue.prism_wire")
 
 
 @pytest.mark.parametrize("name", ["mercatrix.store", "mercatrix.secrets", "mercatrix.runtime"])

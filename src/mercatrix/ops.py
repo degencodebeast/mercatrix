@@ -1,28 +1,143 @@
-"""Operator commands for builder steps B4 and B6 (R115). Each needs --yes. Lane 1, ticket 3."""
+"""Operator commands for builder steps B4 and B6 (R115). Each needs --yes. Lane 1, ticket 3.
+
+`python -m mercatrix.ops approve --usd 4 --yes`: the USDC allowance to the Prism contract through
+Chain.approve_usdc and the AllowlistSigner; refuses more than the capital cap (the signer also refuses any
+amount other than the cap).
+`python -m mercatrix.ops canary --market <id> --yes`: Prism login, one USD 1 BUY_YES maker bid at least 2 ticks
+below the best bid after the would_cross check, then its cancel. Until ticket 03w the LIVE order wire refuses
+the login, so the canary stops there and sends nothing.
+Both print ids and links only: never a key, a JWT or a signature. No PRISM_JWT secret exists (R83, R115).
+"""
 
 from __future__ import annotations
 
+import argparse
+import sys
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from mercatrix.domain import IntentId, MarketId, TxId, TxResult, Usd
+from mercatrix.domain import (
+    MICROS_PER_UNIT,
+    IntentId,
+    MarketId,
+    Micros,
+    TxId,
+    TxResult,
+    Usd,
+    to_micro_shares,
+    usd_micros,
+    yes_price_of,
+)
+from mercatrix.executor import would_cross
+from mercatrix.venue.endpoints import hashscan_tx_link, prism_market_link
 
 if TYPE_CHECKING:
     from mercatrix.policy import Policy
     from mercatrix.runtime import RuntimeConfig
     from mercatrix.secrets import Secrets
+    from mercatrix.venue.chain import Chain
+    from mercatrix.venue.prism_orders import PrismOrders
+    from mercatrix.venue.prism_read import PrismRead
 
-STUB = True
+CANARY_USD = Usd(1.0)
+CANARY_TICKS_BELOW = 2
 
-_REFUSED = TxResult(tx=TxId(""), status="FAILED")
+
+class OpsRefused(Exception):
+    """The command did nothing. Names the rule, never a secret."""
 
 
-def ops_approve(rt: RuntimeConfig, p: Policy, secrets: Secrets, usd: Usd, yes: bool) -> TxResult:
-    """Stub: refuses (no transaction)."""
-    return _REFUSED
+def ops_approve(
+    rt: RuntimeConfig, p: Policy, secrets: Secrets, usd: Usd, yes: bool, chain: Chain | None = None,
+    out: Callable[[str], None] = print,
+) -> TxResult:
+    """B4: one USDC approve to the Prism contract. Refused without --yes, above the cap, or at zero."""
+    if not yes:
+        raise OpsRefused("ops approve needs --yes")
+    if usd_micros(usd) <= 0:
+        raise OpsRefused("ops approve: the amount must be positive")
+    if usd_micros(usd) > usd_micros(p.capital_cap_usd):
+        raise OpsRefused(f"ops approve: USD {usd:g} is more than the capital cap USD {p.capital_cap_usd:g}")
+    if chain is None:
+        from mercatrix.venue import make_venue
+
+        _, _, chain, _, _ = make_venue(p, rt, secrets)
+    r = chain.approve_usdc(usd)
+    out(f"approve {r.status} tx {r.tx or '-'}")
+    if r.tx:
+        out(hashscan_tx_link(rt.hedera_network, r.tx))
+    return r
 
 
 def ops_canary(
-    rt: RuntimeConfig, p: Policy, secrets: Secrets, market: MarketId, yes: bool
+    rt: RuntimeConfig, p: Policy, secrets: Secrets, market: MarketId, yes: bool,
+    read: PrismRead | None = None, orders: PrismOrders | None = None, out: Callable[[str], None] = print,
+    now: datetime | None = None,
 ) -> tuple[IntentId, TxResult]:
-    """Stub: refuses (no order)."""
-    return IntentId(""), _REFUSED
+    """B6: login, one USD 1 maker bid >= 2 ticks below the best bid (would_cross checked), then cancel it."""
+    if not yes:
+        raise OpsRefused("ops canary needs --yes")
+    if read is None or orders is None:
+        from mercatrix.venue import make_venue
+
+        read, orders, _, _, _ = make_venue(p, rt, secrets)
+    orders.login()  # LIVE: refused (WireFactsMissing) until ticket 03w, before any request
+    tick = next((m.tick for m in read.get_markets() if m.market == market), None)
+    if tick is None:
+        raise OpsRefused(f"ops canary: market {market} is not listed")
+    book = read.get_book(market)
+    bids = [yes_price_of(o.side, o.price) for o in book.orders if o.side == "BUY_YES"]
+    if not bids:
+        raise OpsRefused("ops canary: the book has no bid to stay below")
+    price = Micros((max(bids) // tick - CANARY_TICKS_BELOW) * tick)
+    if not tick <= price <= MICROS_PER_UNIT - tick:
+        raise OpsRefused("ops canary: no price 2 ticks below the best bid inside the tick band")
+    if would_cross("BUY_YES", price, book):
+        raise OpsRefused("ops canary: the bid would cross; nothing sent")
+    shares = to_micro_shares(CANARY_USD, "BUY_YES", price)
+    intent = orders.new_intent_id(now or datetime.now(UTC))
+    placed = orders.place(intent, market, "BUY_YES", price, shares)
+    out(f"place {placed.status} intent {intent}")
+    if placed.status != "ACCEPTED":
+        out(prism_market_link(market))
+        return intent, TxResult(tx=TxId(""), status="FAILED" if placed.status == "REJECTED" else "UNKNOWN")
+    cancelled = orders.cancel(intent, market)
+    out(f"cancel {cancelled.status} intent {intent}")
+    out(prism_market_link(market))
+    status = "SUCCESS" if cancelled.status == "ACCEPTED" else "UNKNOWN"  # an unconfirmed cancel is never success
+    return intent, TxResult(tx=TxId(""), status=status)  # type: ignore[arg-type]
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """`python -m mercatrix.ops approve --usd 4 --yes` | `canary --market <id> --yes`."""
+    from mercatrix.policy import load_policy
+    from mercatrix.runtime import ConfigMissing, load_runtime
+    from mercatrix.secrets import SecretsMissing, load_secrets
+    from mercatrix.venue.prism_wire import OrderNotSent
+
+    ap = argparse.ArgumentParser(prog="python -m mercatrix.ops", description="Builder steps B4 and B6 (R115).")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("approve", help="USDC allowance to the Prism contract (B4)")
+    a.add_argument("--usd", type=float, required=True)
+    a.add_argument("--yes", action="store_true")
+    c = sub.add_parser("canary", help="one USD 1 maker bid below the best bid, then cancel (B6)")
+    c.add_argument("--market", required=True)
+    c.add_argument("--yes", action="store_true")
+    args = ap.parse_args(argv)
+    try:
+        rt = load_runtime("kit")
+        p, _ = load_policy(rt.policy_path)
+        secrets = load_secrets("kit", rt.mode)
+        if args.cmd == "approve":
+            r = ops_approve(rt, p, secrets, Usd(args.usd), args.yes)
+            return 0 if r.status == "SUCCESS" else 1
+        _, tr = ops_canary(rt, p, secrets, MarketId(args.market), args.yes)
+        return 0 if tr.status == "SUCCESS" else 1
+    except (OpsRefused, ConfigMissing, SecretsMissing, OrderNotSent, ValueError) as e:
+        print(f"mercatrix ops: refused: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
