@@ -1,0 +1,138 @@
+"""R90: stub-in-place skeleton and the one composition root."""
+
+from __future__ import annotations
+
+import ast
+import importlib
+import pkgutil
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from conftest import PAPER_POLICY, REPO_ROOT
+
+import mercatrix
+from mercatrix import agent as agent_mod
+from mercatrix.domain import Decision, DecisionKind, MarketView
+from mercatrix.identity.check import identity_check, ref_requests
+from mercatrix.pricer import fair_price
+from mercatrix.runtime import RuntimeConfig
+from mercatrix.secrets import Secrets
+from mercatrix.walking_path import WALKING_MARKET, WALKING_REF_KEY, WALKING_YES_PROB
+
+FACTORIES = {
+    "mercatrix.store": "make_store",
+    "mercatrix.venue": "make_venue",
+    "mercatrix.feeds.hub": "make_feeds",
+    "mercatrix.identity.rules": "make_rule_book",
+    "mercatrix.llm": "make_veto_llm",
+    "mercatrix.review": "make_reviewer",
+    "mercatrix.pricer": "make_pricer",
+    "mercatrix.strategy": "make_strategy",
+    "mercatrix.ledger": "make_ledger",
+    "mercatrix.risk": "make_risk",
+    "mercatrix.executor": "make_executor",
+    "mercatrix.hcslog": "make_record_log",
+}
+
+
+def _rt(tmp_path: Path) -> RuntimeConfig:
+    return RuntimeConfig(
+        role="agent", mode="PAPER", policy_path=str(PAPER_POLICY), store_path=str(tmp_path / "s.db"),
+        jsonl_path=str(tmp_path / "r.jsonl"), hedera_network="testnet", account_id="0.0.1",
+        evm_address="0x" + "0" * 40, hcs_topic_id=None, mirror_base_url="https://mirror.invalid",
+        cors_origin=None,
+    )
+
+
+def test_composition_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    calls: dict[str, object] = {}
+    for mod_name, fn_name in FACTORIES.items():
+        mod = importlib.import_module(mod_name)
+        real = getattr(mod, fn_name)
+
+        def spy(*a: object, _real: object = real, _name: str = fn_name, **k: object) -> object:
+            out = _real(*a, **k)  # type: ignore[operator]
+            calls[_name] = out
+            return out
+
+        monkeypatch.setattr(mod, fn_name, spy)
+    ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
+    assert set(calls) == set(FACTORIES.values())
+    read, orders, chain, signer, tracker = calls["make_venue"]  # type: ignore[misc]
+    parts = {
+        "store": calls["make_store"], "feeds": calls["make_feeds"], "rules": calls["make_rule_book"],
+        "reviewer": calls["make_reviewer"], "prices": calls["make_pricer"], "strategy": calls["make_strategy"],
+        "ledger": calls["make_ledger"], "risk": calls["make_risk"], "ex": calls["make_executor"],
+        "log": calls["make_record_log"], "read": read, "chain": chain, "signer": signer, "tracker": tracker,
+    }
+    for attr, obj in parts.items():
+        assert getattr(ag, attr) is obj, attr
+    assert ag.ex.orders is orders  # type: ignore[attr-defined]
+    assert ag.reviewer.llm is calls["make_veto_llm"]  # type: ignore[attr-defined]
+
+
+def test_factory_swap_changes_behavior(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    agent_src = Path(agent_mod.__file__).read_bytes()
+
+    class QuoteEverything:
+        def decide(self, v: MarketView, p: object) -> list[Decision]:
+            return [Decision(v.market.market, DecisionKind.REFUSE, "fake", "fake", None, None, None, None, None,
+                             None, None)]
+
+    rt = _rt(tmp_path)
+    before = agent_mod.build(rt, Secrets(role="agent"))
+    monkeypatch.setattr("mercatrix.strategy.make_strategy", lambda p: QuoteEverything())
+    after = agent_mod.build(rt, Secrets(role="agent"))
+    view = MarketView(before.read.get_markets()[0], (), None, "none", None, (), 0.0, (), frozenset(), None,  # type: ignore[arg-type]
+                      datetime.now(UTC))
+    assert before.strategy.decide(view, before.policy)[0].kind == DecisionKind.HOLD
+    assert after.strategy.decide(view, after.policy)[0].code == "fake"
+    assert Path(agent_mod.__file__).read_bytes() == agent_src
+
+
+def test_stub_path_gives_one_fair_price(tmp_path: Path, no_network: None) -> None:
+    ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
+    now = datetime(2026, 12, 5, 7, 0, tzinfo=UTC)
+    markets = ag.read.get_markets()
+    fairs = []
+    for m in markets:
+        ids = identity_check(m, ag.feeds.markets(), ag.rules, ag.store)
+        reqs = ref_requests(ids)
+        ag.feeds.poll(reqs)
+        quotes = [q for r in reqs if (q := ag.feeds.latest(r.key)) is not None]
+        f = fair_price(m.market, ids, quotes, None, now)
+        if f is not None:
+            fairs.append(f)
+    assert len(fairs) == 1
+    assert fairs[0].market == WALKING_MARKET
+    assert fairs[0].fair == WALKING_YES_PROB
+    assert fairs[0].sources == (WALKING_REF_KEY,)
+
+
+def test_every_module_has_stub_flag_or_is_contract() -> None:
+    """Each stub module says STUB = True; contract modules (real) have no STUB."""
+    real = {"mercatrix", "mercatrix.domain", "mercatrix.policy", "mercatrix.records", "mercatrix.walking_path",
+            "mercatrix.feeds", "mercatrix.identity", "mercatrix.secrets", "mercatrix.runtime"}
+    names = [m.name for m in pkgutil.walk_packages(mercatrix.__path__, "mercatrix.")] + ["mercatrix"]
+    for name in names:
+        mod = importlib.import_module(name)
+        if name in real:
+            continue
+        assert getattr(mod, "STUB", None) is True, name
+
+
+def test_only_executor_imports_orders() -> None:
+    src = REPO_ROOT / "src" / "mercatrix"
+    allowed = {"executor.py", "kit.py", "ops.py", "venue/__init__.py", "venue/prism_orders.py"}
+    for path in src.rglob("*.py"):
+        rel = path.relative_to(src).as_posix()
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.ImportFrom) and node.module:
+                names = [node.module]
+            elif isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            if any("prism_orders" in n for n in names):
+                assert rel in allowed, rel

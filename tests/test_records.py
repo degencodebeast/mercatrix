@@ -7,8 +7,8 @@ import typing
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from conftest import PAPER_POLICY
+
 from mercatrix.domain import (
     Decision,
     DecisionKind,

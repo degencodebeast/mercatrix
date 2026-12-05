@@ -9,8 +9,8 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-
 from conftest import LIVE_POLICY, PAPER_POLICY
+
 from mercatrix.policy import Policy, load_policy, policy_file_writable, policy_hash
 
 

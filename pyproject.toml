@@ -31,3 +31,6 @@ testpaths = ["tests"]
 [tool.mypy]
 mypy_path = "src"
 packages = ["mercatrix"]
+
+[tool.ruff]
+line-length = 120
