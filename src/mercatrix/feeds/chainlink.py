@@ -15,8 +15,9 @@ import httpx
 from mercatrix.feeds._http import parsing, request_json
 from mercatrix.feeds.hub import FeedError
 from mercatrix.feeds.spot import SpotRead
+from mercatrix.venue.endpoints import HASHIO_URLS
 
-HASHIO_URL = "https://mainnet.hashio.io/api"
+HASHIO_URL = HASHIO_URLS["mainnet"]
 HBAR_USD_PROXY = "0xAF685FB45C12b92b5054ccb9313e135525F9b5d5"
 LATEST_ROUND_SELECTOR = "0xfeaf968c"  # latestRoundData()
 DECIMALS_SELECTOR = "0x313ce567"  # decimals()

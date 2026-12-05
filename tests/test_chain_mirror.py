@@ -151,9 +151,8 @@ def test_policy_hash_file_only(no_network: None, monkeypatch: pytest.MonkeyPatch
 
 
 def test_endpoints_in_one_place() -> None:
-    """The Prism, mirror-node, Hashio and HashScan hosts appear only in venue/endpoints.py (lane 1). The lane 2
-    Chainlink feed keeps its own Hashio line (feeds/chainlink.py, ticket 7 owns it)."""
+    """The Prism, mirror-node, Hashio and HashScan hosts appear only in venue/endpoints.py (lane 1)."""
     hosts = re.compile(r"prism\.market|mirrornode\.hedera\.com|hashio\.io|hashscan\.io")
     src = REPO_ROOT / "src" / "mercatrix"
     found = sorted(p.relative_to(src).as_posix() for p in src.rglob("*.py") if hosts.search(p.read_text()))
-    assert found == ["feeds/chainlink.py", "venue/endpoints.py"]
+    assert found == ["venue/endpoints.py"]
