@@ -27,6 +27,7 @@ class RuntimeConfig:
     hcs_topic_id: str | None  # HCS_TOPIC_ID; required in LIVE, None in PAPER
     mirror_base_url: str  # MIRROR_BASE_URL
     cors_origin: str | None  # CORS_ORIGIN; web only
+    ens_name: str | None = None  # ENS_NAME (R136): optional; named in the `config` record; agent and kit only
 
 
 _COMMON = ("POLICY_PATH", "STORE_PATH", "JSONL_PATH", "HEDERA_NETWORK", "MIRROR_BASE_URL")
@@ -49,6 +50,7 @@ def load_runtime(role: Role) -> RuntimeConfig:
     PAPER needs no HCS_TOPIC_ID (it is None in PAPER); web needs CORS_ORIGIN and no account ids.
     """
     from mercatrix.policy import load_policy
+    from mercatrix.records import check_ens_name
 
     missing = [n for n in _COMMON + _ROLE_REQUIRES[role] if _env(n) is None]
     policy_path = _env("POLICY_PATH")
@@ -78,4 +80,5 @@ def load_runtime(role: Role) -> RuntimeConfig:
         hcs_topic_id=_env("HCS_TOPIC_ID") if mode == "LIVE" else None,
         mirror_base_url=cast(str, _env("MIRROR_BASE_URL")),
         cors_origin=_env("CORS_ORIGIN") if role == "web" else None,
+        ens_name=check_ens_name(ens) if chain_role and (ens := _env("ENS_NAME")) else None,
     )

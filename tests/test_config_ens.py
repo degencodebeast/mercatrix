@@ -61,3 +61,23 @@ def test_worst_config_with_a_40_byte_name_stays_under_1024() -> None:
     n = len(encode(ConfigRecord(h, RUN, config_summary(p), ens=NAME40), h, UAID, {}))
     print(f"R6 config record with a 40 B ens name: {n} B")
     assert n < MAX_RECORD_BYTES
+
+
+def _agent_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    for k, v in {"POLICY_PATH": str(PAPER_POLICY), "STORE_PATH": str(tmp_path / "s.db"), "JSONL_PATH": str(tmp_path / "j"),
+                 "HEDERA_NETWORK": "testnet", "MIRROR_BASE_URL": "https://m.invalid", "HEDERA_ACCOUNT_ID": "0.0.4242",
+                 "EVM_ADDRESS": "ab" * 20}.items():
+        monkeypatch.setenv(k, v)
+
+
+def test_runtime_reads_ens_name(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from mercatrix.runtime import load_runtime
+
+    _agent_env(monkeypatch, tmp_path)
+    monkeypatch.delenv("ENS_NAME", raising=False)
+    assert load_runtime("agent").ens_name is None
+    monkeypatch.setenv("ENS_NAME", "mercatrix.eth")
+    assert load_runtime("agent").ens_name == "mercatrix.eth"
+    monkeypatch.setenv("ENS_NAME", "a" * 41)
+    with pytest.raises(ValueError, match="ens"):  # fails closed at start, never cut
+        load_runtime("agent")

@@ -755,7 +755,7 @@ def build(rt: RuntimeConfig, secrets: Secrets, commit_policy: bool = False) -> A
     run_id = new_run_id(datetime.now(UTC))
     uaid = compute_uaid(rt.account_id or "", rt.hedera_network) if p.mode == "LIVE" else paper_uaid(run_id)
     log = hcslog_mod.make_record_log(
-        p, chain if p.mode == "LIVE" else None, rt.hcs_topic_id, rt.jsonl_path, uaid
+        p, chain if p.mode == "LIVE" else None, rt.hcs_topic_id, rt.jsonl_path, uaid, ens=rt.ens_name
     )
     return Agent(
         p, h, read, feed_hub, rules, prices, tracker, ledger, strat, risk, reviewer, ex, log, store, chain,

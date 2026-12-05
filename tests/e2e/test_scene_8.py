@@ -44,7 +44,7 @@ def test_scene_8_record_count_from_mirror_node(tmp_path: Path, monkeypatch: pyte
     chain = FakeChain()
     monkeypatch.setattr(
         hcslog_mod, "make_record_log",
-        lambda p, _chain, _topic, _path, uaid: HcsLog(TOPIC, chain, uaid, hold_every=p.hold_log_every),
+        lambda p, _chain, _topic, _path, uaid, **_kw: HcsLog(TOPIC, chain, uaid, hold_every=p.hold_log_every),
     )
     rt = RuntimeConfig(
         role="agent", mode="PAPER", policy_path=str(PAPER_POLICY), store_path=str(tmp_path / "s.db"),

@@ -252,7 +252,7 @@ def test_failed_config_skips_identity_cancel_all_runs_then_halts(
     use_recorded_feeds(monkeypatch)
     chain = FakeChain(fail_writes=True)
     monkeypatch.setattr(hcslog_mod, "make_record_log",
-                        lambda p, _c, _t, _path, uaid: HcsLog(TOPIC, chain, uaid))
+                        lambda p, _c, _t, _path, uaid, **_kw: HcsLog(TOPIC, chain, uaid))
     order: list[str] = []
     monkeypatch.setattr(executor_mod, "cancel_all_and_wait", lambda *a, **k: _push(order, "cancel_all", 0))
     rt = RuntimeConfig(
@@ -290,7 +290,7 @@ def _startup_on(chain: FakeChain, left: int, tmp_path: Path, monkeypatch: pytest
     from mercatrix.secrets import Secrets
 
     use_recorded_feeds(monkeypatch)
-    monkeypatch.setattr(hcslog_mod, "make_record_log", lambda p, _c, _t, _path, uaid: HcsLog(TOPIC, chain, uaid))
+    monkeypatch.setattr(hcslog_mod, "make_record_log", lambda p, _c, _t, _path, uaid, **_kw: HcsLog(TOPIC, chain, uaid))
     order: list[str] = []
     monkeypatch.setattr(executor_mod, "cancel_all_and_wait", lambda *a, **k: _push(order, "cancel_all", left))
     rt = RuntimeConfig(
