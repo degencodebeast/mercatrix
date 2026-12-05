@@ -30,16 +30,16 @@ Claimed: 4 lines.
 
 | Line | Status | Proof | Video |
 |---|---|---|---|
-| Live data | Claimed; code built | Feeds: Deribit options, Polymarket, Kalshi, Chainlink HBAR/USD, SaucerSwap ([src/mercatrix/feeds/](../src/mercatrix/feeds/)). Each Decision record holds F, u and source times. <!-- TODO(13): one live Reprice record and its on-chain cancel --> Live record: pending the live run | <!-- TODO(13): scene 1 --> |
+| Live data | Claimed; code built | Feeds: Deribit options, Polymarket, Kalshi, Chainlink HBAR/USD, SaucerSwap ([src/mercatrix/feeds/](../src/mercatrix/feeds/)). Each Decision record holds the fair price `f`, its uncertainty `u`, and the references it used (`ref`) with their rule-text hash prefixes (`rh`). <!-- TODO(13): one live Reprice record and its on-chain cancel --> Live record: pending the live run | <!-- TODO(13): scene 1 --> |
 | Guardrails | Claimed; code built | On chain: USD 4 USDC allowance to the Prism contract <!-- TODO(13): HashScan link of the approve -->. Code: USD 1 inventory per market, session loss stop USD 2 with REDUCING at 50%, daily loss stop USD 3, 3 breaker trips to HALTED ([policy/policy.live.toml](../policy/policy.live.toml)). The LLM has stop authority, never trade authority ([ADR 0006](adr/0006-llm-stop-authority-only.md)). Signer allowlist ([signer.py](../src/mercatrix/venue/signer.py)), stop-only endpoint, fail-closed preflight, gated re-arm. <!-- TODO(13): a live Hold record with its reason code --> Live Hold record: pending the live run | <!-- TODO(13): scenes 4 and 6 --> |
 | HCS audit trail | Claimed; code built | One public topic; the `config` record (Policy hash) comes first; the dashboard shows that hash against `/status` with a match or changed badge ([hcslog.py](../src/mercatrix/hcslog.py)). <!-- TODO(13): mainnet topic id, HashScan link of the config record --> Topic: pending the live run | <!-- TODO(13): scene 8 --> |
-| On-chain identity (HCS-14) | Claimed; code built | `uaid:aid:` computed in Python ([hcslog.py](../src/mercatrix/hcslog.py)), posted once as the `identity` record; each record's `id` is a short ref to the `identity` record, not the full UAID; recompute with [scripts/recompute_uaid.py](../scripts/recompute_uaid.py). <!-- TODO(13): HashScan link of the identity record and https://hol.org/registry/api/v1/uaids/validate/<uaid> --> UAID: pending the live run | <!-- TODO(13): scene 8 --> |
+| On-chain identity (HCS-14) | Claimed; code built | `uaid:aid:` computed in Python ([hcslog.py](../src/mercatrix/hcslog.py)), posted at each start, right after the `config` record, as the `identity` record; each record's `id` is a short ref to the `identity` record, not the full UAID; recompute with [scripts/recompute_uaid.py](../scripts/recompute_uaid.py). <!-- TODO(13): HashScan link of the identity record and https://hol.org/registry/api/v1/uaids/validate/<uaid> --> UAID: pending the live run | <!-- TODO(13): scene 8 --> |
 
 ## Not claimed
 
 | Line | Status | Reason |
 |---|---|---|
-| ERC-8004 | Not claimed | Its registry is on Hedera testnet only; a testnet ID for a mainnet agent proves little. HCS-14 covers the identity line. |
+| ERC-8004 | Not claimed | Its official registry was on Hedera testnet only (research notes, 2026-12-05, not re-checked); a testnet ID for a mainnet agent proves little. HCS-14 covers the identity line. |
 | Multiple agents | Not claimed | One agent with one-way LLM roles; a split would be decoration. |
-| x402 paid data | Not claimed | The only live Hedera seller we found was one day old and likely another contest entry; a seller we built ourselves would be paying ourselves. |
+| x402 paid data | Not claimed | The only live Hedera x402 data seller we found was one day old and likely another contest entry (research notes, 2026-12-05, not re-checked); a seller we built ourselves would be paying ourselves. |
 | News reader | Not claimed | Not built in this release. |

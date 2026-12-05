@@ -137,7 +137,7 @@ The Policy is a read-only file. Its hash is the first HCS record (`config`), so 
 - **Signer allowlist.** One module holds the key. It signs only seven fixed kinds, each with a fixed target, and refuses a transfer or an account update (`src/mercatrix/venue/signer.py`).
 - **No chase.** Reduce-only uses passive quotes. The agent never crosses the spread to flatten a position (`test_reduce_only_never_crosses`).
 - **Stop endpoint.** `POST /stop` can only stop. It has no re-arm or Policy route, so a leaked stop secret can only stop the agent. A human must approve a restart after a halt (`kit rearm`).
-- **Leaked key.** The web process holds no signing key. Both processes use one Anthropic key, so a leak from `web` exposes the agent's LLM key too. The standard is one key per service; we accept the risk at hackathon scale, and the code spend buckets still cap the judge-try at USD 1.
+- **Leaked key.** The web process holds no signing key. Both processes use one Anthropic key, so a leak from `web` exposes the agent's LLM key too. The standard is one key per service; we accept the risk at hackathon scale, and the code spend buckets still cap the judge-try at USD 1 and cap `/ask` at USD 2 per UTC day. The builder set a USD 10 spend limit on the Anthropic account.
 - **CORS.** The web API sends CORS headers only to `CORS_ORIGIN` (`test_cors_only_origin`). CORS is not an abuse guard; `/try` and `/ask` have their own rate and spend limits.
 - **Shared host.** The agent runs on an existing shared host, not a dedicated host for a signing key. The standard is a dedicated host. We accept this because the allowance caps the on-chain loss at USD 4 ([ADR 0007](docs/adr/0007-shared-host-deviation.md)).
 
@@ -150,7 +150,7 @@ Trading state cause tags (`CauseTag` in `src/mercatrix/domain.py`): `operator_st
 
 ## Ask the agent
 
-`POST /ask` answers a question about this agent's own public records. It is read-only: no order path and no tools. The model sees only public data (recent records, `/status`, the Policy and its hash) as data, never as instructions. Every record number it cites must be one it was given; any other answer, and every failure, becomes a fixed "cannot answer" text. It has its own spend bucket: USD 2 and 200 calls per UTC day, apart from the judge-try budget (`src/mercatrix/ask.py`).
+`POST /ask` answers a question about this agent's own public records. It is read-only: no order path and no tools. The model sees only public data (recent records, `/status`, the Policy and its hash) as data, never as instructions. Every record number it cites must be one it was given. An answer that cites a record it was not given, and every model failure, becomes a fixed "cannot answer" text. An answer with no record behind it shows "No record shows this." A visitor may ask 5 questions per window. It has its own spend bucket: USD 2 and 200 calls per UTC day, apart from the judge-try budget (`src/mercatrix/ask.py`).
 
 ## ENS identity
 
@@ -178,7 +178,7 @@ Builder steps (nothing here sends a transaction):
 
 ## The bug worth admitting
 
-The first design put the full UAID in every Decision record. The full UAID is 120 to 175 bytes, and with it the worst-case records went over the 1024-byte HCS message limit. Records now carry `id`, an 8-hex short ref to the `identity` record, and the full UAID sits in that one record.
+The first design put the full UAID in every Decision record. The full UAID is 120 to 175 bytes (`test_uaid_recompute`), and with it the worst-case records went over the 1024-byte HCS message limit. Records now carry `id`, an 8-hex short ref to the `identity` record, and the full UAID sits in that one record.
 
 ## Prior work
 
@@ -213,6 +213,8 @@ Venues pay makers to quote today (research notes, 2026-12-04, not re-checked). E
 - Free text paste in the judge-try panel.
 
 Roadmap: other venues: not built.
+
+Next: a news reader for event markets. Latency bots can take a stale quote seconds after a headline. Mercatrix's next step is the defence: a fast news reader that only pulls or widens quotes on event markets.
 
 ## AI use
 
