@@ -1,0 +1,247 @@
+// Pure view logic: records and /status in, plain facts out. No DOM, no network. Every string a venue or an LLM wrote
+// stays data here; the views set it with textContent only.
+
+export const DECISION_KINDS = new Set(["quote", "reprice", "hold", "refuse", "pull", "take"]);
+export const ACCENT_KINDS = new Set(["hold", "refuse", "pull"]);
+export const STARTING_WARN_MS = 5 * 60 * 1000; // F-06-3 [I]: five minutes of "starting" is a warning
+
+export const ROLE_SENTENCE =
+  "Mercatrix reads the rules of each new market the first time it sees them. It reviews every Take, and the first Quote on each market, before it acts. The LLM can stop an order; it can never start or enlarge one.";
+
+export const cents = (x) => (x === null || x === undefined ? "none" : `${+Number(x).toFixed(1)}c`);
+export const microsToCents = (m) => (m === null || m === undefined ? null : Math.round(m / 100) / 100);
+export const probToCents = (p) => (p === null || p === undefined ? null : Math.round(p * 1000) / 10);
+export const shortMarket = (id) => String(id).slice(-8);
+
+// --- records ---------------------------------------------------------------------------------------------
+
+// rows: [{seq, rec, consensus?}] in log order. The run is the latest `config` record; rows join on `ri` only (R112).
+export function splitRun(rows) {
+  const configs = rows.filter((r) => r.rec.k === "config");
+  const config = configs.length ? configs[configs.length - 1] : null;
+  const identity = [...rows].reverse().find((r) => r.rec.k === "identity") ?? null;
+  const inRun = config ? rows.filter((r) => r.rec.ri === config.rec.ri) : [];
+  return {
+    config,
+    identity,
+    decisions: inRun.filter((r) => DECISION_KINDS.has(r.rec.k)),
+    states: inRun.filter((r) => r.rec.k === "state"),
+    total: rows.length,
+  };
+}
+
+export function policyBadge(config, status) {
+  const full = config?.rec?.ph;
+  const live = status?.policy_hash;
+  if (!full || !live) return { state: "unknown", text: "policy hash: no data to compare" };
+  if (full === live) return { state: "match", text: "policy hash matches", config: full, status: live };
+  return { state: "changed", text: "policy hash CHANGED since the config record", config: full, status: live };
+}
+
+// R48: the short `id` on a record = first 8 hex of sha256(UAID text). The UAID comes from the `identity` record.
+export async function shortId(uaid, subtle = globalThis.crypto?.subtle) {
+  if (!subtle) return null;
+  const buf = await subtle.digest("SHA-256", new TextEncoder().encode(uaid));
+  return [...new Uint8Array(buf)].slice(0, 4).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// A cut preview ends with "..." (R130, Q-09-4): never shown as the whole rule.
+export function clausePreview(cl) {
+  if (typeof cl !== "string" || cl === "") return null;
+  return cl.endsWith("...") ? { text: cl.slice(0, -3), cut: true } : { text: cl, cut: false };
+}
+
+// --- plain words -----------------------------------------------------------------------------------------
+
+const KIND_WORD = { quote: "QUOTE", reprice: "REPRICE", hold: "HOLD", refuse: "REFUSE", pull: "PULL", take: "TAKE" };
+export const kindWord = (k) => KIND_WORD[k] ?? String(k).toUpperCase();
+
+// Hold and Refuse codes in plain words (1.4 #11). `rec` adds the numbers the record carries.
+export function plainReason(rec) {
+  const code = rec.code ?? "";
+  const gap = rec.sxg !== undefined ? ` Size times gap: USD ${rec.sxg}.` : "";
+  const table = {
+    venue_seed: `A resting order from the venue's own seed account sits far from our fair price. We never take a seed order.${gap}`,
+    would_cross: "Our price would cross an order that already rests on the venue. We hold it back and send no order.",
+    outside_tick_band: "Fair price is outside the 5c to 95c band the venue allows, so that side gets no order.",
+    no_fair_price: "No usable reference gives a fair price right now, so we send no quote.",
+    no_usable_reference: "No reference market settles on the same event, so we cannot price this market.",
+    take_path_off: `A stale order exists, but the Take path is switched off in this build.${gap}`,
+    check_mapping: `The rules of the venue market and its reference may have changed. We re-check them before we act.${gap}`,
+    bad_tick: "The price is not on the venue's price grid, so we do not send it.",
+    resume_wait: "A side was cancelled lately. We wait three clean ticks before we quote it again.",
+    fed_side_unproven: "The side of the Fed market is not proven yet, so we do not trade it.",
+    resting: "Our quote still rests at the right price. Nothing to change.",
+    repricing: "A reprice is in progress. We wait for it to end.",
+    cancel_pending: "A cancel is in progress. We wait for it to end.",
+    live_order_cancel: "A live order had no legal price any more, so we cancelled it.",
+    veto_hold: "The AI review stopped this order. The review can stop an order; it never starts one.",
+    first_seen: "We saw this order for the first time. We cannot prove it is stale yet.",
+    not_proven: "We could not prove the order is stale, so we do not take it.",
+  };
+  return table[code] ?? null;
+}
+
+// One headline per decision. R134: a Refuse or Hold that carries cancels is ONE line ("Refuse, cancelled bid 28c").
+export function headline(rec) {
+  const word = kindWord(rec.k);
+  const why = String(rec.why ?? "");
+  const cancelled = rec.rph === "cancel" || why.startsWith("cancelled ");
+  if (cancelled && why.startsWith("cancelled ")) {
+    const first = why.split(";")[0];
+    return `${word[0]}${word.slice(1).toLowerCase()}, ${first}`;
+  }
+  if (rec.k === "reprice") return `Reprice (${rec.rph === "cancel" ? "cancel step" : "place step"})`;
+  return `${word[0]}${word.slice(1).toLowerCase()}`;
+}
+
+function sidesText(rec) {
+  const bid = rec.b !== undefined ? `bid ${cents(rec.b)}` : null;
+  const ask = rec.a !== undefined ? `ask ${cents(rec.a)}` : null;
+  return [bid, ask].filter(Boolean).join(", ") || "no order";
+}
+
+// The plain "why" sentence, built by code from the record fields (1.4 #4). The record's own `why` follows as detail.
+export function whySentence(rec, title) {
+  const name = title ?? `market ${shortMarket(rec.m ?? "")}`;
+  const fair = rec.f !== undefined ? `fair ${cents(rec.f)} give or take ${cents(rec.u)}` : "no fair price";
+  switch (rec.k) {
+    case "quote":
+      return `We quoted ${name}: ${sidesText(rec)}. ${fair[0].toUpperCase()}${fair.slice(1)}.`;
+    case "reprice":
+      return `We moved our quote on ${name}: ${sidesText(rec)}. ${fair[0].toUpperCase()}${fair.slice(1)}.`;
+    case "take":
+      return `We took a stale order on ${name} at ${cents(rec.tk?.p)}. Fair was ${cents(rec.f)}.`;
+    case "pull":
+      return `We pulled our orders on ${name}. ${plainReason(rec) ?? String(rec.why ?? "")}`.trim();
+    case "refuse":
+      return `We refused to quote ${name}: its rules do not settle on the same event (${rec.mc ?? "no class"}).`;
+    default:
+      return `We held on ${name}. ${plainReason(rec) ?? String(rec.why ?? "")}`.trim();
+  }
+}
+
+// --- pipeline (1.4 #3) -----------------------------------------------------------------------------------
+
+export const PIPELINE = [
+  ["Rule read", "LLM"],
+  ["Match class", "code"],
+  ["Fair price", "code"],
+  ["Risk gate", "code"],
+  ["LLM review", "LLM"],
+  ["Order", "code"],
+  ["HCS", "code"],
+];
+const STOP_STEP = {
+  check_mapping: 1, no_usable_reference: 1,
+  no_fair_price: 2, venue_seed: 2, take_path_off: 2, not_proven: 2, first_seen: 2, fed_side_unproven: 2,
+  would_cross: 3, outside_tick_band: 3, bad_tick: 3, resume_wait: 3, live_order_cancel: 3,
+  veto_hold: 4,
+};
+const NO_READ = new Set(["no_llm_key", "llm_cap", "llm_fail"]);
+
+// status: passed | skipped | held | tripped | stopped | notreached
+export function pipelineFor(rec, seq) {
+  const code = rec.code ?? "";
+  const acting = rec.k === "quote" || rec.k === "reprice" || rec.k === "take";
+  let stop = null; // [index, status]
+  if (rec.k === "refuse") stop = [1, "stopped"];
+  else if (rec.k === "pull") stop = [3, "tripped"];
+  else if (rec.rv?.v === "hold" || code === "veto_hold") stop = [4, "held"];
+  else if (rec.k === "hold") stop = [STOP_STEP[code] ?? 3, "held"];
+  const reviewed = rec.rv !== undefined;
+  const out = PIPELINE.map(([step, tag], i) => {
+    const cell = { step, tag, status: "passed", result: "" };
+    if (stop && i > stop[0] && i < 6) cell.status = "notreached";
+    if (stop && i === stop[0]) cell.status = stop[1];
+    switch (i) {
+      case 0:
+        cell.result = NO_READ.has(rec.rv?.c) ? "not read" : "read";
+        if (NO_READ.has(rec.rv?.c)) cell.status = "skipped";
+        break;
+      case 1: cell.result = rec.mc ?? "none"; break;
+      case 2: cell.result = rec.f !== undefined ? `${cents(rec.f)} ± ${cents(rec.u)}` : "none"; break;
+      case 3: cell.result = cell.status === "passed" ? "passed" : cell.status === "tripped" ? "tripped" : cell.status === "held" ? "held" : "-"; break;
+      case 4:
+        if (reviewed) cell.result = rec.rv.v === "hold" ? "held" : "proceed";
+        else { cell.result = `not needed (${rec.k})`; if (cell.status === "passed") cell.status = "skipped"; }
+        break;
+      case 5:
+        if (acting && cell.status === "passed") cell.result = rec.tx ? "on-chain" : "signed order, off-chain";
+        else { cell.result = "no order"; if (cell.status === "passed") cell.status = "skipped"; }
+        break;
+      case 6: cell.result = seq !== undefined ? `#${seq}` : "logged"; break;
+      default: break;
+    }
+    if (i === 6) cell.status = "passed";
+    return cell;
+  });
+  return out;
+}
+
+// --- markets and /status ---------------------------------------------------------------------------------
+
+export function isStarting(status) {
+  return status !== null && typeof status === "object" && status.state === "starting" && status.market === undefined;
+}
+
+// What the header says about the agent's pulse. `startedAt` is the config record time, else when this page first
+// saw "starting". After STARTING_WARN_MS without a first tick: a warning, so an agent that never ticks is visible.
+export function pulse(status, startedAtMs, nowMs, statusStaleMs = STARTING_WARN_MS) {
+  if (status === null) return { kind: "nodata", text: "no status from the agent yet" };
+  if (isStarting(status)) {
+    const since = new Date(startedAtMs).toISOString().slice(11, 16);
+    const late = nowMs - startedAtMs >= STARTING_WARN_MS;
+    return late
+      ? { kind: "warn", text: `agent not ticking: starting since ${since} UTC and no first tick`, since }
+      : { kind: "starting", text: `starting since ${since} UTC`, since };
+  }
+  const age = nowMs - Date.parse(status.at);
+  if (Number.isFinite(age) && age >= statusStaleMs) {
+    return { kind: "warn", text: `agent not ticking: last status ${Math.round(age / 60000)} min ago` };
+  }
+  return { kind: "ok", text: "agent ticking" };
+}
+
+// One row per market: /status gives the live book facts, the latest decision record of the run gives the choice.
+export function boardRows(status, decisions) {
+  const live = status && !isStarting(status) && Array.isArray(status.markets) ? status.markets : [];
+  const lastBy = new Map();
+  for (const d of decisions) lastBy.set(d.rec.m, d);
+  const ids = [...new Set([...live.map((m) => m.market), ...lastBy.keys()])];
+  return ids.map((id) => {
+    const m = live.find((x) => x.market === id) ?? null;
+    const last = lastBy.get(id) ?? null;
+    const foreign = m?.foreign ?? [];
+    const seedAtBest = m?.best_bid != null && foreign.some(([p, , seed]) => seed && p === m.best_bid);
+    return {
+      market: id,
+      title: m?.title ?? null,
+      pulled: m?.pulled ?? last?.rec.k === "pull",
+      venueBid: microsToCents(m?.best_bid ?? null),
+      venueAsk: microsToCents(m?.best_ask ?? null),
+      seed: seedAtBest,
+      fair: m?.fair != null ? probToCents(m.fair) : last?.rec.f ?? null,
+      u: m?.u != null ? probToCents(m.u) : last?.rec.u ?? null,
+      ourBid: microsToCents(m?.our_bid ?? null),
+      ourAsk: microsToCents(m?.our_ask ?? null),
+      foreign: foreign.map(([p, usd, seed]) => ({ price: microsToCents(p), usd, seed })),
+      last,
+      hasStatus: m !== null,
+    };
+  });
+}
+
+// --- timeline (1.4 #2) -----------------------------------------------------------------------------------
+
+// Points are spaced by record, not by clock time (the design says so on the axis).
+export function timelinePoints(decisions, states, market) {
+  const mine = decisions.filter((d) => d.rec.m === market);
+  const marks = [
+    ...mine.map((d) => ({ seq: d.seq, t: d.rec.t, kind: d.rec.k, code: d.rec.code, f: d.rec.f, u: d.rec.u, b: d.rec.b, a: d.rec.a })),
+    ...states.map((s) => ({ seq: s.seq, t: s.rec.t, kind: "state", code: s.rec.cz, to: s.rec.to })),
+  ].sort((x, y) => x.seq - y.seq);
+  return marks;
+}
+
+export const hashscanBase = (mirrorBase) => `https://hashscan.io/${/testnet/.test(mirrorBase ?? "") ? "testnet" : "mainnet"}`;
