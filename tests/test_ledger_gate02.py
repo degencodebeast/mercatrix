@@ -186,3 +186,34 @@ def test_r23_check_restarts_after_cancel_rejected(tmp_path: Path) -> None:
     p = reconcile(led, at(11), {M: shown_b}, positions={}) + reconcile(led, at(21), {M: shown_b}, positions={})
     assert p == []
     assert state_of(led, "a") == OrderState.CANCELED
+
+
+def test_growth_not_given_while_another_order_on_the_key_is_missing(tmp_path: Path) -> None:
+    """A's cancel lands with no fill; B (same key) fills in full and leaves one read later. When A goes, B is
+    missing and its fill is not seen yet: A must not take that growth (HALT, no fill); B then takes it."""
+    led, _ = new_ledger(tmp_path)
+    reconcile(led, at(0), {M: ()}, positions={})
+    place(led, "a", size=1.0, now=at(1))
+    place(led, "b", size=1.0, price=440_000, now=at(1))
+    _cancel(led, "a", 2)
+    b = bo("b", price=440_000)
+    assert reconcile(led, at(11), {M: (b,)}, positions={}) == []  # A missed 1, B shown
+    p = reconcile(led, at(21), {M: ()}, positions={yes(): 1.0})  # A gone, B missed 1, B's fill not seen
+    assert [c for c, _ in p] == ["reconcile_mismatch"] and "a" in p[0][1]
+    o = led.order(IntentId("a"))
+    assert (o.state, o.filled) == (OrderState.CANCELED, 0)
+    assert reconcile(led, at(31), {M: ()}, positions={yes(): 1.0}) == []  # B gone: takes its own growth
+    assert state_of(led, "b") == OrderState.FILLED
+    assert led.position(M) == sh(1.0)
+
+
+def test_pending_cancel_gone_no_growth_with_missing_peer_no_halt(tmp_path: Path) -> None:
+    """Nothing to split: with no growth a gone PENDING_CANCEL order is CANCELED even if a peer is missing."""
+    led, _ = new_ledger(tmp_path)
+    reconcile(led, at(0), {M: ()}, positions={})
+    place(led, "a", size=1.0, now=at(1))
+    place(led, "b", size=1.0, price=440_000, now=at(1))
+    _cancel(led, "a", 2)
+    reconcile(led, at(11), {M: (bo("b", price=440_000),)}, positions={})
+    assert reconcile(led, at(21), {M: ()}, positions={}) == []
+    assert state_of(led, "a") == OrderState.CANCELED

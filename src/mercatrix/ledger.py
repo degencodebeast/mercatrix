@@ -484,8 +484,9 @@ class OrderLedger:
         the key's unattributed growth: our position on the side the order buys beyond every counted fill.
         - Unknown baseline (placed before the first good read, never shown, F2) or a broken R23: HALT, no fill.
         - Two or more gone on one key in one window: HALT, no fill, unless all were PENDING_CANCEL with no growth.
-        - Growth over the remainder: fill the remainder, HALT. The excess stays for another missing order on the
-          key (its fill may not be seen yet); with none, the HALT absorbs it.
+        - Growth while another order on the key is missing (its fill may be unseen): HALT, no fill; the growth
+          stays for that order.
+        - Growth over the remainder: fill the remainder, HALT (the excess is absorbed).
         - Growth = remainder (within rounding): inferred fill at the limit price, FILLED.
         - Less growth: inferred fill for the growth (if any), then CANCELED. For an order with no cancel sent that
           is a HALT; for a PENDING_CANCEL order it is the normal fill-then-cancel case.
@@ -510,11 +511,16 @@ class OrderLedger:
             problem = f"{o.intent} gone with an unknown baseline (no good portfolio read before it went missing)"
         elif cancel_sent and self._placed_during_cancel(o):
             problem = f"{o.intent} gone; an order of {o.market} was placed during its cancel (R23)"
+        elif growth > SHARE_TOL and any(x.intent != o.intent and x.state in LIVE_STATES and x.missed_reads > 0
+                                        and position_key(x.market, x.side) == key for x in self._orders.values()):
+            # another order on the key is missing: its fill may be in the growth, unseen. No attribution; the
+            # growth stays for that order to claim when it goes.
+            problem = f"{o.intent} gone while another order on {key.market} {key.outcome} is missing; growth " \
+                      f"{growth} cannot be attributed"
+            absorb = False
         elif growth > rest + SHARE_TOL:
             self._infer_fill(o, rest, now)
             problem = f"{o.intent} gone; {key.outcome} position grew {growth}, over its {rest} micro-shares open"
-            absorb = not any(x.intent != o.intent and x.state in LIVE_STATES and x.missed_reads > 0
-                             and position_key(x.market, x.side) == key for x in self._orders.values())
         elif growth >= rest - SHARE_TOL:
             self._infer_fill(o, rest, now)
             return
