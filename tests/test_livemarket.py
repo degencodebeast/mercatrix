@@ -165,3 +165,44 @@ def test_web_with_the_live_layer_loads_no_signer_executor_or_order_module() -> N
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120, cwd=REPO_ROOT,
                          env={"PYTHONPATH": str(REPO_ROOT / "src"), "PATH": ""}, check=True)
     assert out.stdout.strip() == ""
+
+
+# --- one shared parsed status for 1 s (many visitors, one Store read) ---------------------------------------------
+
+def test_two_calls_inside_one_second_read_the_store_once_and_a_later_call_reads_again() -> None:
+    clock, reads = Clock(), []
+
+    def st() -> dict[str, Any]:
+        reads.append(1)
+        return status()
+
+    lm = make(st, clock)
+    lm.snapshot(MarketId(M))
+    clock.tick(0.9)
+    lm.snapshot(MarketId(M))
+    assert len(reads) == 1
+    clock.tick(0.2)  # 1.1 s after the read
+    lm.snapshot(MarketId(M))
+    assert len(reads) == 2
+
+
+def test_the_cached_status_still_ages_with_our_clock_and_an_unknown_market_is_not_cached_as_known() -> None:
+    clock = Clock()
+    lm = make(status(book_age=4), clock)
+    clock.tick(0.5)
+    assert lm.snapshot(MarketId(M))["book"]["source"]["read_age_s"] == 4.5
+    with pytest.raises(UnknownLiveMarket):
+        lm.snapshot(MarketId("other"))
+
+
+def test_a_failed_status_read_is_not_cached() -> None:
+    clock, n = Clock(), []
+
+    def st() -> dict[str, Any] | None:
+        n.append(1)
+        return None if len(n) == 1 else status()
+
+    lm = make(st, clock)
+    with pytest.raises(UnknownLiveMarket):
+        lm.snapshot(MarketId(M))
+    assert lm.snapshot(MarketId(M))["market"] == M  # the next call reads again at once
