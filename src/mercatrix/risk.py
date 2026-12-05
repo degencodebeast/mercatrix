@@ -16,12 +16,12 @@ capital cap. A side that only shrinks |inventory| is exempt from both caps.
 from __future__ import annotations
 
 import dataclasses
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Literal
 
 from mercatrix.domain import (
+    RESUME_WAIT,
     CashLedger,
     CauseTag,
     Decision,
@@ -56,9 +56,6 @@ STALE_RESUME = "stale_resume_wait"
 STALE_PULL = "stale_reference"
 HOUR = timedelta(hours=1)
 CANCELABLE = frozenset({OrderState.PENDING_CREATE, OrderState.UNKNOWN_SUBMIT, OrderState.OPEN, OrderState.PARTIAL})
-# R134(a): the strategy names a side it holds back for the resume wait ("bid resume wait", "bid/ask resume wait").
-_RESUME_WAIT = re.compile(r"\b((?:bid|ask)(?:/(?:bid|ask))?) resume wait\b")
-_SIDE_OF = {"bid": "BUY_YES", "ask": "BUY_NO"}
 
 
 class RearmRefused(Exception):
@@ -380,9 +377,13 @@ class RiskGate:
                                    ), used
 
     def _count_resume(self, approved: Sequence[Decision], ledger: LedgerView) -> None:
-        """R134(a): an R134 cancel sets each side with a cancellable own order to 0; a side the market quotes, or
-        holds back only for the resume wait, counts +1; any other tick sets it back to 0. A side that reaches
-        stale_resume_ticks leaves the map (no recent cancel)."""
+        """R134(a), by Decision kind and code only (never the why text): an R134 cancel sets each side with a
+        cancellable own order to 0. A quotable tick counts +1 for every counted side of the market: the market
+        quotes a side (Quote or Reprice place), or Holds with the shared RESUME_WAIT code (the strategy writes it only
+        when every legal side is held back for the wait). Any other tick sets the counts back to 0. A side that
+        reaches stale_resume_ticks leaves the map (no recent cancel). [I] A quoting tick also counts a side that is
+        illegal this tick (crossed, out of band); that side still needs a legal price to quote, and a new R134 cancel
+        resets it."""
         by_market: dict[MarketId, list[Decision]] = {}
         for d in approved:
             by_market.setdefault(d.market, []).append(d)
@@ -397,17 +398,13 @@ class RiskGate:
                 continue
             if not counts:
                 continue
-            legal: set[Side] = set()
-            for d in ds:
-                if d.quote is not None and is_new_order(d):
-                    if d.quote.bid is not None:
-                        legal.add("BUY_YES")
-                    if d.quote.ask is not None:
-                        legal.add("BUY_NO")
-                for match in _RESUME_WAIT.finditer(d.reason):
-                    legal.update(_SIDE_OF[s] for s in match.group(1).split("/"))  # type: ignore[misc]
+            quotable = any(
+                (d.kind == DecisionKind.HOLD and d.code == RESUME_WAIT)
+                or (is_new_order(d) and d.quote is not None)
+                for d in ds
+            )
             for side in list(counts):
-                counts[side] = counts[side] + 1 if side in legal else 0
+                counts[side] = counts[side] + 1 if quotable else 0
                 if counts[side] >= self.policy.stale_resume_ticks:
                     del counts[side]
             if counts:

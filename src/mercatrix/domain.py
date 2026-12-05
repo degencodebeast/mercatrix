@@ -29,6 +29,10 @@ Prob = NewType("Prob", float)  # 0..1, YES probability (F, u, delta live here; o
 
 MICROS_PER_UNIT = 1_000_000
 
+# R134(a): the Hold code of a market whose legal sides wait out the resume count after an R134 cancel. Shared by
+# strategy (writes it) and risk (counts it); the gate reads this code, never the why text (gate ruling, 4a).
+RESUME_WAIT = "resume_wait"
+
 Side = Literal["BUY_YES", "BUY_NO"]  # Prism short YES = BUY_NO
 
 

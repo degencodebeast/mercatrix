@@ -268,6 +268,9 @@ class Agent:
             problems = self.ledger.reconcile(books, portfolio, now)
             if problems:  # R18 (Q-02-1): one halt, cause by rank, every problem in the detail
                 changes += _some(self.risk.halt(ledger_mod.halt_cause(problems), ledger_mod.halt_detail(problems)))
+                for why, what in problems:  # R106: a cancel that does not work is also a breaker trip (R36)
+                    if why == "cancel_not_working":
+                        changes += _some(self.risk.trip(why, what, now))
         else:
             self.ledger.on_read_failed()
         due = self.ledger.due_resends(now)
