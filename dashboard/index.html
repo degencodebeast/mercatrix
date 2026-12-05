@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mercatrix: PAPER records</title>
+<!-- Walking path (ticket 1b): one row per Decision record of the latest run, from GET /records (PAPER).
+     Ticket 12 replaces this page with the real dashboard (config.js, mirror-node reader, views). -->
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 1.5rem; }
+  table { border-collapse: collapse; }
+  th, td { border: 1px solid #999; padding: 0.25rem 0.5rem; text-align: left; }
+  #mode { font-weight: bold; }
+</style>
+</head>
+<body>
+<p><span id="mode">PAPER</span> &middot; run <code id="run">-</code> &middot; policy <code id="ph">-</code></p>
+<table>
+  <thead><tr><th>seq</th><th>time (UTC)</th><th>kind</th><th>market</th><th>code</th><th>F (c)</th><th>why</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<p id="note"></p>
+<script>
+  // API base: ?api=https://host (default: same origin). No secret is read or sent.
+  const api = new URLSearchParams(location.search).get("api") || "";
+  const DECISIONS = new Set(["quote", "reprice", "hold", "refuse", "pull", "take"]);
+
+  function cell(tr, value) {
+    const td = document.createElement("td");
+    td.textContent = value === undefined || value === null ? "" : String(value);  // never innerHTML: records hold venue text
+    tr.appendChild(td);
+  }
+
+  async function load() {
+    const note = document.getElementById("note");
+    const res = await fetch(api + "/records");
+    if (!res.ok) { note.textContent = "GET /records: HTTP " + res.status; return; }
+    const lines = await res.json();
+    const configs = lines.filter((l) => l.rec.k === "config");
+    if (configs.length === 0) { note.textContent = "no config record yet"; return; }
+    const cfg = configs[configs.length - 1].rec;
+    // R112: join on ri only, as written in the records; never derived from the run id here.
+    document.getElementById("run").textContent = cfg.ri;
+    document.getElementById("ph").textContent = String(cfg.ph).slice(0, 8);
+    const body = document.getElementById("rows");
+    body.replaceChildren();
+    for (const l of lines) {
+      const r = l.rec;
+      if (r.ri !== cfg.ri || !DECISIONS.has(r.k)) continue;
+      const tr = document.createElement("tr");
+      [l.seq, r.t, r.k, r.m, r.code, r.f, r.why].forEach((v) => cell(tr, v));
+      body.appendChild(tr);
+    }
+    note.textContent = body.children.length + " decision record(s) in this run";
+  }
+
+  load().catch((e) => { document.getElementById("note").textContent = "load failed: " + e; });
+</script>
+</body>
+</html>
