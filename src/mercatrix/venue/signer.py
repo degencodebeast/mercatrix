@@ -108,6 +108,13 @@ class AllowlistSigner:
             body = transaction_pb2.TransactionBody.FromString(req.body)
         except DecodeError:
             raise SignRefused(f"{req.kind}: body is not a Hedera transaction body") from None
+        # L1: the node must read exactly what we checked. A field this proto does not know (a newer transaction
+        # type) or a non-canonical encoding (a repeated scalar: the last one wins) would differ: refuse both.
+        canonical = transaction_pb2.TransactionBody()
+        canonical.CopyFrom(body)
+        canonical.DiscardUnknownFields()
+        if canonical.SerializeToString() != req.body:
+            raise SignRefused(f"{req.kind}: body has unknown fields or a non-canonical encoding")
         data = body.WhichOneof("data")
         if req.kind == "token_approve_usdc":
             self._check_approve(req, body, data, target)

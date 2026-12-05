@@ -256,7 +256,7 @@ class Executor:
         for i in intents:
             try:
                 self._cancel([i], None)
-            except Exception:  # noqa: BLE001 - the original exception is re-raised by the caller
+            except Exception:  # noqa: BLE001, S112 - the original exception is re-raised by the caller
                 continue
 
     def resend_cancels(self, intents: Sequence[IntentId]) -> None:
