@@ -271,3 +271,6 @@ table.t .flap { vertical-align: middle; }
 .depth-bid { fill: var(--ink2); stroke: var(--ink2); stroke-width: 1; }
 .depth-ask { fill: none; stroke: var(--ink2); stroke-width: 1; }
 .depth-cap { font-size: 10px; }
+.d3 { margin: 4px 0; }
+.d3-lead { font-size: 20px; font-weight: 600; margin: 6px 0; }
+.d3-planted { font-size: 18px; font-weight: 600; margin: 10px 0 4px; }
