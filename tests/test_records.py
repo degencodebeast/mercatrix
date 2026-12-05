@@ -31,6 +31,7 @@ from mercatrix.domain import (
 from mercatrix.policy import load_policy
 from mercatrix.records import (
     CL_MAX_BYTES,
+    CODE_MAX_BYTES,
     MAX_RECORD_BYTES,
     RECORD_KINDS,
     WHY_MAX_BYTES,
@@ -309,3 +310,16 @@ def test_worst_hold_escape_heavy_under_1024(text: str) -> None:
     n = len(encode(d, HASH, UAID, dict(EXTRAS[DecisionKind.HOLD])))
     print(f"escape-heavy worst HOLD {text[:6]!r}: {n} B")
     assert n < MAX_RECORD_BYTES
+
+
+def test_code_cap_counts_json_escapes() -> None:
+    """L1: `code` is capped on the encoded form like cl and why; the worst HOLD with escape-heavy code, why AND cl
+    stays < 1024 B."""
+    esc = '"\\\n\x01' * 100
+    d = dataclasses.replace(_worst_decision(DecisionKind.HOLD), code=esc, reason=esc, clause=esc)
+    raw = encode(d, HASH, UAID, dict(EXTRAS[DecisionKind.HOLD]))
+    rec = json.loads(raw)
+    assert _field_bytes(rec["code"]) <= CODE_MAX_BYTES
+    assert not any(ord(ch) < 0x20 for ch in rec["code"])
+    print(f"escape-heavy code+why+cl worst HOLD: {len(raw)} B")
+    assert len(raw) < MAX_RECORD_BYTES

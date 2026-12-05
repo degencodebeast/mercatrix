@@ -393,3 +393,28 @@ def test_pricer_uses_policy_constants() -> None:
     assert not any(hasattr(pricer, n) for n in ("SIGMA_F_FLOOR", "SIGMA_F_HALF_LIFE_S", "ADJUSTABLE_BASIS_U",
                                                  "ONE_SOURCE_U", "U_WEIGHT_FLOOR"))
     assert pricer.HISTORY_MAX == 20_000
+
+
+@pytest.mark.parametrize("wf", [1e-200, 1e-160, 1e-155])
+def test_tiny_weight_floor_two_sources(wf: float) -> None:
+    """M3a: a weight floor so small that 1/u^2 overflows gives no F (None), never an exception and never a NaN
+    clipped into a bound (F 1.0)."""
+    p = dataclasses.replace(P, u_weight_floor=wf, u_age_rate_min=1e-300, sigma_f_floor=1e-300)
+    ids = [ident(DERIBIT, MatchClass.SAME), ident(POLY, MatchClass.SAME)]
+    f = fair_price(M, ids, [quote(DERIBIT, 0.30), quote(POLY, 0.32)], None, T0, p)
+    assert f is None
+
+
+def test_fair_price_never_clips_nan(monkeypatch: pytest.MonkeyPatch) -> None:
+    """M3a: any non-finite intermediate (weights, their sum, F, u, sigma_F) gives None, never a clipped bound."""
+    ids = [ident(DERIBIT, MatchClass.SAME), ident(POLY, MatchClass.SAME)]
+    qs = [quote(DERIBIT, 0.30), quote(POLY, 0.32)]
+    assert fair_price(M, ids, qs, None, T0, P) is not None
+    nan_rate = dataclasses.replace(P, u_age_rate_min=math.inf)
+    assert fair_price(M, ids, [quote(DERIBIT, 0.30, age_s=60.0), quote(POLY, 0.32, age_s=60.0)], None, T0,
+                      nan_rate) is None  # an infinite age term is a non-finite intermediate: no F
+    jump = FairPrice(M, Prob(0.3), Prob(0.02), 1e200, (DERIBIT,), T0 - timedelta(seconds=1))
+    out = fair_price(M, ids[:1], [quote(DERIBIT, 0.30)], jump, T0, P)  # sigma_F^2 overflows
+    assert out is None or all(map(math.isfinite, (out.fair, out.u, out.sigma_f)))
+    monkeypatch.setattr(pricer, "_sigma_f", lambda *a: math.nan)
+    assert fair_price(M, ids, qs, None, T0, P) is None
