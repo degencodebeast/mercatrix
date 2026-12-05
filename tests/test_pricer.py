@@ -425,3 +425,38 @@ def test_tiny_weight_floor_single_source_no_f() -> None:
     p = dataclasses.replace(P, u_weight_floor=1e-160, u_age_rate_min=1e-300, sigma_f_floor=1e-300)
     assert fair_price(M, [ident(DERIBIT, MatchClass.SAME)], [quote(DERIBIT, 0.30)], None, T0, p) is None
     assert fair_price(M, [ident(DERIBIT, MatchClass.SAME)], [quote(DERIBIT, 0.30)], None, T0, P) is not None
+
+
+R133_RANGES = {  # spec 7.10, inside each rule
+    "sigma_f_floor": st.floats(1e-6, 0.999999), "u_age_rate_min": st.floats(0.0, 0.999999),
+    "sigma_f_half_life_s": st.floats(1.0, 86400.0), "adjustable_basis_u": st.floats(0.0, 0.499999),
+    "one_source_u": st.floats(0.0, 0.499999), "u_weight_floor": st.floats(1e-6, 0.5),
+}
+
+
+@given(
+    pol=st.fixed_dictionaries(R133_RANGES),
+    rows=st.lists(st.tuples(st.floats(0.0, 1.0), st.floats(0.0, 1e6), st.one_of(st.none(), st.floats(0.0, 0.5))),
+                  min_size=1, max_size=3),
+    prev_sigma=st.one_of(st.none(), st.floats(0.0, 1.0)), dt=st.floats(0.0, 86400.0),
+)
+def test_pricer_finite_over_policy_range(
+    pol: dict[str, float], rows: list[tuple[float, float, float | None]], prev_sigma: float | None, dt: float
+) -> None:
+    """M3: over every R133 field inside its rule, fair_price gives a finite F (F, u, sigma_F in range) or None,
+    never an exception; u_at_age stays in [0, 1]."""
+    from mercatrix.policy import POLICY_RULES
+
+    for k, v in pol.items():
+        assert POLICY_RULES[k].holds(v), (k, v)
+    p = dataclasses.replace(P, **pol)
+    keys = [RefKey("polymarket", f"m{i}", None) for i in range(len(rows))]
+    ids = [ident(k, MatchClass.ADJUSTABLE) for k in keys]
+    qs = [quote(k, prob, 0.0, age, mu) for k, (prob, age, mu) in zip(keys, rows, strict=True)]
+    prev = None if prev_sigma is None else FairPrice(M, Prob(0.5), Prob(0.02), prev_sigma, tuple(keys),
+                                                     T0 - timedelta(seconds=dt))
+    f = fair_price(M, ids, qs, prev, T0, p)
+    if f is not None:
+        assert 0.0 <= f.fair <= 1.0 and 0.0 <= f.u <= 1.0
+        assert math.isfinite(f.sigma_f) and f.sigma_f >= 0.0
+        assert 0.0 <= u_at_age(f, dt, p) <= 1.0

@@ -225,13 +225,17 @@ def test_every_numeric_field_has_a_rule() -> None:
     assert set(POLICY_RULES) == set(NUMERIC)
 
 
+# 0 is valid for these (spec 7.10): psi (no skew); R133 adjustable_basis_u, one_source_u, u_age_rate_min (no term)
+ZERO_OK = {"psi", "adjustable_basis_u", "one_source_u", "u_age_rate_min"}
+
+
 @pytest.mark.parametrize("name", NUMERIC)
 @pytest.mark.parametrize("bad", ["0", "-1", "inf", "nan"])
 def test_policy_rejects_bad_numbers(tmp_path: Path, name: str, bad: str) -> None:
     assert name in POLICY_RULES, f"numeric Policy field {name} has no rule in POLICY_RULES"
     f = _with(tmp_path, {name: bad})
-    if name == "psi" and bad == "0":
-        assert load_policy(str(f))[0].psi == 0.0  # 0 is psi's valid default (no inventory skew)
+    if bad == "0" and name in ZERO_OK:
+        assert getattr(load_policy(str(f))[0], name) == 0.0  # 0 is a written valid choice (spec 7.10)
         return
     with pytest.raises(ValueError, match=name):
         load_policy(str(f))
@@ -241,6 +245,23 @@ def test_policy_rejects_bad_numbers(tmp_path: Path, name: str, bad: str) -> None
     ("changes", "ok"),
     [
         ({"ewma_floor": "0.8"}, False),  # above sigma0 0.7
+        # R133 pricer fields (spec 7.10, gate-09 M3)
+        ({"sigma_f_floor": "0.000001"}, True),
+        ({"sigma_f_floor": "0.0000009"}, False),
+        ({"sigma_f_floor": "1.0"}, False),
+        ({"sigma_f_half_life_s": "1.0"}, True),
+        ({"sigma_f_half_life_s": "0.9"}, False),
+        ({"sigma_f_half_life_s": "86400.0"}, True),
+        ({"sigma_f_half_life_s": "86401.0"}, False),
+        ({"adjustable_basis_u": "0.4999"}, True),
+        ({"adjustable_basis_u": "0.5"}, False),
+        ({"one_source_u": "0.5"}, False),
+        ({"u_age_rate_min": "0.9999"}, True),
+        ({"u_age_rate_min": "1.0"}, False),
+        ({"u_weight_floor": "0.000001"}, True),
+        ({"u_weight_floor": "1e-160"}, False),
+        ({"u_weight_floor": "0.5"}, True),
+        ({"u_weight_floor": "0.51"}, False),
         ({"ewma_floor": "0.7"}, True),  # equal is allowed
         ({"stale_chainlink_s": "1201.0"}, False),
         ({"stale_chainlink_s": "1200.0"}, True),
