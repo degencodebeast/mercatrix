@@ -89,6 +89,7 @@ def test_policy_defaults() -> None:
     assert p.mode == "PAPER"
     # R4 values, written out here (not read from the dataclass defaults)
     assert p.capital_cap_usd == 4.0
+    assert p.cash_check_every_s == 600.0  # R131
     assert p.unit_usd == 1.0
     assert p.max_inventory_usd_per_market == 1.0
     assert p.session_loss_stop_usd == 2.0
@@ -328,3 +329,9 @@ def test_policy_hash_covers_pricer_fields() -> None:
             assert name in POLICY_RULES, name
     summary = config_summary(load_policy(str(PAPER_POLICY))[0])
     assert summary["pr"] == {"sf": 0.02, "ar": 0.02, "hl": 3600.0, "ab": 0.01, "s1": 0.02, "wf": 0.005}
+
+
+def test_cash_check_every_s_default() -> None:
+    """R4, R131 (gate 04b F7): the periodic cash check runs every 600 s."""
+    assert load_policy(str(PAPER_POLICY))[0].cash_check_every_s == 600.0
+    assert load_policy(str(LIVE_POLICY))[0].cash_check_every_s == 600.0

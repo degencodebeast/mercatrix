@@ -197,3 +197,67 @@ def test_mirror_fee_per_message() -> None:
                    transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"transactions": [],
                                                                                     "links": {}}))
                    ).fee_per_message_hbar("0.0.77", 100)  # no messages: unknown fee is an error, not zero
+
+
+# --- gate 04b fix round: F3, F7, F4, F8 ------------------------------------------------------------------------
+
+
+def _boom() -> Usd:
+    raise httpx.ConnectError("mirror down")
+
+
+def test_blind_reads_after_a_rearm_turn_reduce_only_on_again(ag: Any) -> None:
+    """F3: three failed reads turn reduce-only on; a rearm clears it; further failed reads turn it on again."""
+    due = _tick_to_check(ag)
+    ag.chain.usdc_balance = _boom
+    for i in range(3):
+        ag.tick(due + timedelta(seconds=EVERY * i))
+    assert ag.risk.reduce_only(MKT, ag.ledger.view())
+    ag.risk.halt("operator_stop", "x", now=due + timedelta(seconds=EVERY * 3))
+    ag.store.append(StoreEvent("rearm_request", due + timedelta(seconds=EVERY * 3 + 1), {"request_id": "r", "ack": "ok"}))
+    ag.tick(due + timedelta(seconds=EVERY * 3 + 2))
+    assert ag.risk.state() == (TradingState.ACTIVE, "rearm")
+    assert not ag.risk.reduce_only(MKT, ag.ledger.view())  # F7: a rearm clears the cash reduce-only
+    ag.tick(due + timedelta(seconds=EVERY * 4 + 5))  # the next failed read: still blind, so reduce-only again
+    assert ag.risk.reduce_only(MKT, ag.ledger.view())
+
+
+def test_warning_is_logged_at_warning_level(ag: Any, caplog: pytest.LogCaptureFixture) -> None:
+    """F4 (R46 "warns the Operator"): every `warning` event is also one WARNING log line, once."""
+    ag.chain.message_fee_hbar = 0.05
+    ag.fee_watch.count = lambda: 0
+    ag.tick(_t(10))
+    ag.fee_watch.count = lambda: 100
+    with caplog.at_level("WARNING"):
+        ag.tick(_t(3610))
+        ag.tick(_t(3620))
+    lines = [r for r in caplog.records if r.levelname == "WARNING" and "hcs_fee" in r.getMessage()]
+    assert len(lines) == 1 and "0.05" in lines[0].getMessage()
+
+
+def test_failed_fee_read_warns_once(ag: Any, caplog: pytest.LogCaptureFixture) -> None:
+    """F8: the first failed fee read is one `hcs_fee_unknown` warning (event and log line); quiet until a read
+    succeeds, then the next failure warns again."""
+    real = ag.chain.fee_per_message_hbar
+
+    def down(topic: str, n: int) -> float:
+        raise RuntimeError("mirror down")
+
+    ag.chain.fee_per_message_hbar = down
+    ag.fee_watch.count = lambda: 0
+    ag.tick(_t(10))
+    with caplog.at_level("WARNING"):
+        ag.fee_watch.count = lambda: 100
+        ag.tick(_t(20))
+        ag.fee_watch.count = lambda: 200
+        ag.tick(_t(30))
+    unknown = [e for e in _kinds(ag, "warning") if e.data["code"] == "hcs_fee_unknown"]
+    assert len(unknown) == 1
+    assert len([r for r in caplog.records if "hcs_fee_unknown" in r.getMessage()]) == 1
+    ag.chain.fee_per_message_hbar = real
+    ag.fee_watch.count = lambda: 300
+    ag.tick(_t(40))  # a good read (fee 0.0: no hcs_fee warning) re-arms the unknown warning
+    ag.chain.fee_per_message_hbar = down
+    ag.fee_watch.count = lambda: 400
+    ag.tick(_t(50))
+    assert len([e for e in _kinds(ag, "warning") if e.data["code"] == "hcs_fee_unknown"]) == 2
