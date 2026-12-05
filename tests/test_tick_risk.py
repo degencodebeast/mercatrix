@@ -627,3 +627,57 @@ def test_cancel_not_working_third_trip_escalates_when_active(tmp_path: Path) -> 
     g.trip("stale_reference", "2", NOW)
     c = g.trip("cancel_not_working", "3", NOW)
     assert c is not None and c.cause == "breaker_escalation"
+
+
+# --- gate 4a round 1 -----------------------------------------------------------------------------------------------
+
+
+def test_stop_during_rearm_not_lost(paper: tuple[Any, FakePrism]) -> None:
+    """Gate 4a H1 (R104, R40): a /stop written while a rearm is applied (here: during preflight) is never lost. The
+    rearm event records the seq of its rearm_request; the later stop counts, is applied right after the rearm, and
+    the state ends HALTED with the stop check on."""
+    ag, _ = paper
+    _stop_request(ag, "s-1", NOW)
+    ag.tick(NOW)
+    ag.store.append(StoreEvent("rearm_request", NOW, {"request_id": "r-1", "ack": "ok"}))
+
+    def preflight_then_stop() -> PreflightReport:
+        _stop_request(ag, "s-2", NOW + timedelta(seconds=11), source="web")  # another process writes the stop
+        return PASS
+
+    ag.preflight = preflight_then_stop
+    ag.tick(NOW + timedelta(seconds=10))
+    assert ag.risk.state() == (TradingState.HALTED, "stop_endpoint")
+    assert ag.ex.stop_requested()
+    ag.tick(NOW + timedelta(seconds=20))
+    res = {e.data["request_id"]: e.data["result"] for e in ag.store.events("request_applied")}
+    assert res == {"s-1": "applied", "r-1": "applied", "s-2": "applied"}
+    assert ag.risk.state()[0] == TradingState.HALTED and ag.ex.stop_requested()
+    (rearm,) = ag.store.events("rearm")
+    (r1,) = ag.store.events("rearm_request")
+    assert rearm.data["req_seq"] == r1.seq
+
+
+def test_restart_after_leave_orders_halted_with_cause(paper: tuple[Any, FakePrism], tmp_path: Path) -> None:
+    """Q-04a-3 B: a shutdown that leaves own orders restarts HALTED with cause orders_left_at_exit (never None);
+    only a rearm with zero own resting leaves it."""
+    ag, fake = paper
+    ag.tick(NOW)
+    fake.never_remove.add(str(fake.resting()[0].intent))
+    ag.shutdown(True, "shutdown")
+    again = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
+    assert again.risk.state() == (TradingState.HALTED, "orders_left_at_exit")
+    from mercatrix.risk import RearmRefused
+
+    with pytest.raises(RearmRefused):
+        again.risk.rearm("ack", PASS, again.risk.loss_view(again.prices, NOW), 1, NOW)
+    again.risk.rearm("ack", PASS, again.risk.loss_view(again.prices, NOW), 0, NOW)
+    assert again.risk.state() == (TradingState.ACTIVE, "rearm")
+
+
+def test_restart_after_leave_without_sweep_halted_with_cause(paper: tuple[Any, FakePrism], tmp_path: Path) -> None:
+    ag, _ = paper
+    ag.tick(NOW)
+    ag.shutdown(False, "operator chose leave")
+    assert agent_mod.build(_rt(tmp_path), Secrets(role="agent")).risk.state() == (
+        TradingState.HALTED, "orders_left_at_exit")

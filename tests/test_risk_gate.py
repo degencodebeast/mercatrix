@@ -550,3 +550,24 @@ def test_stop_pending_store_fold(tmp_path: Path) -> None:
     assert stop_pending(s) is True
     s.append(StoreEvent("rearm", NOW, {"epoch": 2}))  # later in the Store, earlier `at`: seq wins
     assert stop_pending(s) is False
+
+
+def test_resume_wait_pulls_again_when_an_order_is_open(tmp_path: Path) -> None:
+    """Gate 4a M2: fresh again but the Pull's cancel came back REJECTED (order OPEN): the resume tick Pulls again,
+    so no cancel waits up to 2 ticks; the market resumes only after the order is gone."""
+    g = gate(tmp_path)
+    refs = {BTC: [DERIBIT]}
+    check(g, [], feeds=FakeFeeds([DERIBIT]), refs=refs)
+    led = view(orders=[own("i-1", BTC)])
+    out = check(g, cancels(BTC)[:3], led=led, feeds=FakeFeeds(), refs=refs, now=NOW + timedelta(seconds=10))
+    assert [d.kind for d in out] == [DecisionKind.PULL]
+    assert BTC in g.stale_markets()
+
+
+def test_one_of_two_refs_stale_is_stale(tmp_path: Path) -> None:
+    """Gate 4a L4 (any-ref ruling): a market priced by two references is Pulled when only one of them is stale."""
+    g = gate(tmp_path)
+    out = check(g, [quote(BTC)], feeds=FakeFeeds([DERIBIT]), refs={BTC: [CHAINLINK, DERIBIT]})
+    assert [(d.kind, d.code) for d in out] == [(DecisionKind.PULL, "stale_reference")]
+    out = check(g, [quote(HBAR)], feeds=FakeFeeds([CHAINLINK]), refs={HBAR: [CHAINLINK, DERIBIT]})
+    assert [d.kind for d in out] == [DecisionKind.PULL]
