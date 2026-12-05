@@ -42,7 +42,7 @@ test("ladder: a fair label near 0c stays inside the viewBox", async () => {
 });
 
 test("tables: code cells never break mid-word", () => {
-  assert.match(/table\.t td\.mono\s*\{([^}]*)\}/.exec(css)?.[1] ?? "", /white-space:\s*nowrap/);
+  assert.match(/table\.t td\.mono, table\.t td\.nw\s*\{([^}]*)\}/.exec(css)?.[1] ?? "", /white-space:\s*nowrap/);
 });
 
 test("390: tables keep a readable width and scroll sideways inside .scroll; time and why cells are set for it", () => {

@@ -1,5 +1,5 @@
 // /board: header on every view, then the view the hash names. Polls the agent every 10 s (the default tick).
-import { h, link, keepOpen } from "./dom.mjs";
+import { h, link, keepOpen, redrawKeeping } from "./dom.mjs";
 import { renderHeader } from "./header.mjs";
 import { createController } from "./controller.mjs";
 import { splitRun, boardRows, staleness, parseHash, redrawKey, needsRedraw } from "./model.mjs";
@@ -7,6 +7,7 @@ import { renderBoard, renderLadders, renderReceiptsList } from "./views_board.mj
 import { renderVerify } from "./views_verify.mjs";
 import { renderAsk } from "./views_ask.mjs";
 import { renderTry, renderRules, renderAudit, renderProof, renderPolicy, renderProves } from "./views_panels.mjs";
+import { topicCount } from "./data.mjs";
 
 const cfg = window.MX_CONFIG;
 const POLL_MS = 10_000;
@@ -50,6 +51,7 @@ const isStale = () => Boolean(data.status && staleness(data.status, Date.now()).
 const startedFor = () => (data.starting || !splitRun(data.rows).config ? firstSeenStarting() : Date.parse(splitRun(data.rows).config.rec.t));
 const headerEl = (ctx) => renderHeader(ctx, view, startedFor(), Date.now());
 
+let drawnView = null;
 async function render() {
   const ctx = context();
   const app = document.getElementById("app");
@@ -69,7 +71,9 @@ async function render() {
     h("span", {}, "No edge is proven. This page shows decisions, not profit.")));
   const hdr = h("div", { class: "wrap" }, headerEl(ctx));
   lastKey = redrawKey(view, data, ctx.stale.stale);
-  await keepOpen(app, async () => app.replaceChildren(hdr, body));
+  const sameView = drawnView === view;
+  drawnView = view;
+  await redrawKeeping(app, async () => app.replaceChildren(hdr, body), sameView);
 }
 
 const startedAt = (d) => {
@@ -80,6 +84,9 @@ const ctl = createController({
   cfg, fetchFn: (url, init) => fetch(url, init), startedAt,
   render: async (d) => {
     data = d;
+    if (view === "audit" && cfg.MODE === "LIVE") {
+      try { data.topicCount = await topicCount(cfg); data.topicError = null; } catch (e) { data.topicCount = null; data.topicError = String(e.message ?? e); }
+    }
     if (needsRedraw({ drawn, view, lastKey, data, stale: isStale() })) { drawn = true; await render(); }
     else await keepOpen(document.getElementById("app"), async () => document.querySelector("#app .hdr")?.replaceWith(headerEl(context()))); // same data: the page stays, the header stays true
     document.documentElement.setAttribute("data-ready", "1");

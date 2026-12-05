@@ -175,8 +175,8 @@ export function renderFeed(ctx) {
     h("div", { class: "sec-head" }, h("h2", {}, "Decisions of this market"), h("span", { class: "small" }, `${mine.length} shown, newest first`)),
     h("div", { class: "scroll" }, h("table", { class: "t" },
       h("thead", {}, h("tr", {}, ["Record", "Time UTC", "Decision", "Code", "Why"].map((c) => h("th", {}, c)))),
-      h("tbody", {}, mine.map((x) => h("tr", {}, h("td", {}, h("a", { href: `#receipt=${x.seq}` }, `#${x.seq}`)), h("td", {}, fmtTime(x.rec.t)),
-        h("td", { class: ACCENT_KINDS.has(x.rec.k) ? "accent" : "" }, headline(x.rec)), h("td", { class: "mono" }, x.rec.code ?? ""), h("td", {}, x.rec.why ?? "")))))));
+      h("tbody", {}, mine.map((x) => h("tr", {}, h("td", {}, h("a", { href: `#receipt=${x.seq}` }, `#${x.seq}`)), h("td", { class: "nw" }, fmtTime(x.rec.t)),
+        h("td", { class: ACCENT_KINDS.has(x.rec.k) ? "accent" : "" }, headline(x.rec)), h("td", { class: "mono" }, x.rec.code ?? ""), h("td", { class: "whycell" }, x.rec.why ?? "")))))));
 }
 
 export function renderLadders(ctx) {
@@ -196,9 +196,9 @@ export function renderReceiptsList(ctx) {
     h("div", { class: "sec-head" }, h("h2", {}, "Receipts"), h("span", { class: "small" }, `${all.length} newest decisions of this run`)),
     h("div", { class: "scroll" }, h("table", { class: "t" },
       h("thead", {}, h("tr", {}, ["Record", "Time UTC", "Market", "Decision", "Code", "Why"].map((c) => h("th", {}, c)))),
-      h("tbody", {}, all.map((x) => h("tr", {}, h("td", {}, h("a", { href: `#receipt=${x.seq}` }, `#${x.seq}`)), h("td", {}, fmtTime(x.rec.t)),
+      h("tbody", {}, all.map((x) => h("tr", {}, h("td", {}, h("a", { href: `#receipt=${x.seq}` }, `#${x.seq}`)), h("td", { class: "nw" }, fmtTime(x.rec.t)),
         h("td", {}, ticker(ctx.rows.find((r) => r.market === x.rec.m)?.title, x.rec.m)),
-        h("td", { class: ACCENT_KINDS.has(x.rec.k) ? "accent" : "" }, headline(x.rec)), h("td", { class: "mono" }, x.rec.code ?? ""), h("td", {}, x.rec.why ?? "")))))));
+        h("td", { class: ACCENT_KINDS.has(x.rec.k) ? "accent" : "" }, headline(x.rec)), h("td", { class: "mono" }, x.rec.code ?? ""), h("td", { class: "whycell" }, x.rec.why ?? "")))))));
 }
 
 const PMARK = { passed: "\u2713", skipped: "\u25cb", held: "\u258c", tripped: "\u2715", stopped: "\u2715", notreached: "\u00b7" };

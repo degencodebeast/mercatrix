@@ -133,7 +133,10 @@ export async function renderAudit(ctx) {
   const hs = hashscanBase(ctx.cfg.MIRROR_BASE_URL);
   let count = ctx.run.total;
   let countNote = live ? "from the mirror node" : "lines in the local PAPER log";
-  if (live) {
+  if (live && ctx.data.topicCount !== undefined) {
+    if (ctx.data.topicCount !== null) { count = ctx.data.topicCount; countNote = "topic sequence number on the mirror node"; }
+    else if (ctx.data.topicError) countNote = `mirror node count failed (${ctx.data.topicError}); showing records read`;
+  } else if (live) {
     try { const n = await topicCount(ctx.cfg); if (n !== null) { count = n; countNote = "topic sequence number on the mirror node"; } } catch (e) { countNote = `mirror node count failed (${e.message}); showing records read`; }
   }
   const badge = policyBadge(ctx.run.config, ctx.data.status);
@@ -163,7 +166,7 @@ export async function renderAudit(ctx) {
   const recent = ctx.run.decisions.slice(-20).reverse();
   root.append(h("div", { class: "sec" }, h("div", { class: "sec-head" }, h("h2", {}, "Latest records"), h("span", { class: "small" }, `${recent.length} shown`)),
     h("div", { class: "scroll" }, h("table", { class: "t" }, h("thead", {}, h("tr", {}, ["Record", "Time UTC", "Decision", "Market", "id", "HashScan"].map((c) => h("th", {}, c)))),
-      h("tbody", {}, recent.map((d) => { const u = hashscanTopicMessage(ctx, d.seq); return h("tr", {}, h("td", {}, `#${d.seq}`), h("td", {}, (d.rec.t ?? "").slice(11, 19)), h("td", {}, kindWord(d.rec.k)),
+      h("tbody", {}, recent.map((d) => { const u = hashscanTopicMessage(ctx, d.seq); return h("tr", {}, h("td", {}, `#${d.seq}`), h("td", { class: "nw" }, (d.rec.t ?? "").slice(11, 19)), h("td", {}, kindWord(d.rec.k)),
         h("td", {}, ticker(ctx.rows.find((r) => r.market === d.rec.m)?.title, d.rec.m)), h("td", { class: "mono" }, d.rec.id ?? ""), h("td", {}, u ? link(u, "open") : "PAPER log")); }))))));
   return root;
 }

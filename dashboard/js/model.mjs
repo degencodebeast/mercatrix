@@ -255,7 +255,7 @@ export const redrawsOnPoll = (view) => ["board", "audit", "receipts", "markets",
 export function redrawKey(_view, d, stale = false) {
   const { at: _at, ...status } = d.status ?? {};
   const rows = d.rows ?? [];
-  return JSON.stringify([rows.length ? rows[rows.length - 1].seq : null, rows.length, d.starting, stale, status]);
+  return JSON.stringify([rows.length ? rows[rows.length - 1].seq : null, rows.length, d.starting, stale, status, d.topicCount ?? null, d.topicError ?? null]);
 }
 export const needsRedraw = ({ drawn, view, lastKey, data, stale = false }) => !drawn || (redrawsOnPoll(view) && redrawKey(view, data, stale) !== lastKey);
 

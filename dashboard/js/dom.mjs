@@ -93,3 +93,9 @@ export async function keepOpen(root, redraw) {
     if (key !== null ? openKeys.has(key) : was[i]?.key === null && was[i].open) d.setAttribute("open", "");
   });
 }
+
+// Keep open details only across a poll redraw of the same view; a view change starts with them closed.
+export async function redrawKeeping(root, redraw, sameView) {
+  if (sameView) await keepOpen(root, redraw);
+  else await redraw();
+}
