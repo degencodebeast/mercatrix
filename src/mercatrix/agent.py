@@ -1,18 +1,29 @@
 """Agent: one tick, single writer. `build()` is the one composition root (R90, R109). Lane 1.
 
-build() reaches every part through a `make_*` factory, looked up on its module at call time.
-Replacing a stub (or swapping a factory in a test) changes the agent with no edit to this file.
-Ticket 1b writes the tick order (R109) and the run loop (R124); ticket 4a/4b the rest.
+build() reaches every part through a `make_*` factory, looked up on its module at call time, and the
+tick calls the lane 2 functions (identity_check, ref_requests, fair_price, recheck) through their
+modules too. Replacing a stub (or swapping a factory in a test) changes the agent with no edit here.
+Ticket 1b wrote the tick order (R109, spec 7.1) and the basic run loop (R124). Ticket 4a adds the
+signals, requests and the sweep; ticket 4b preflight, the loss fold and the policy commit rule.
+
+Entry point (R125, ADR 0008): `python -m mercatrix.agent`.
 """
 
 from __future__ import annotations
 
+import argparse
+import dataclasses
+import enum
 import os
-from datetime import UTC, datetime
+import sys
+import threading
+from collections.abc import Callable, Iterable, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import mercatrix.feeds.hub
-import mercatrix.identity.rules  # noqa: F401
+import mercatrix.identity.check
+import mercatrix.identity.rules  # noqa: F401 (loads the submodule for identity.rules)
 from mercatrix import executor as executor_mod
 from mercatrix import feeds, identity
 from mercatrix import hcslog as hcslog_mod
@@ -25,7 +36,28 @@ from mercatrix import risk as risk_mod
 from mercatrix import store as store_mod
 from mercatrix import strategy as strategy_mod
 from mercatrix import venue as venue_mod
-from mercatrix.domain import Decision, StateChange, Strategy
+from mercatrix.domain import (
+    LIVE_STATES,
+    MICROS_PER_UNIT,
+    Book,
+    Decision,
+    DecisionKind,
+    IdentityResult,
+    IntentId,
+    LedgerView,
+    LossView,
+    MarketId,
+    MarketStatus,
+    MarketView,
+    Micros,
+    PrismMarket,
+    RefQuote,
+    RepriceState,
+    StateChange,
+    Status,
+    Strategy,
+    Usd,
+)
 from mercatrix.executor import Executor
 from mercatrix.feeds.hub import FeedHub
 from mercatrix.hcslog import RecordLog
@@ -33,17 +65,21 @@ from mercatrix.identity.rules import RuleBook
 from mercatrix.ledger import OrderLedger
 from mercatrix.policy import Policy
 from mercatrix.pricer import PriceBook
+from mercatrix.records import RecordFields, encode, iso_utc, run_ref
 from mercatrix.review import Reviewer
 from mercatrix.risk import RiskGate
 from mercatrix.runtime import RuntimeConfig
 from mercatrix.secrets import Secrets
-from mercatrix.store import Store
+from mercatrix.store import Store, StoreEvent
 from mercatrix.venue.book import BookTracker
 from mercatrix.venue.chain import Chain
 from mercatrix.venue.prism_read import PrismRead
 from mercatrix.venue.signer import AllowlistSigner
 
-STUB = True
+# The veto sees only these (R68: Take and first Quote; R71: never a Pull, a Reprice cancel or a stop).
+REVIEWED_KINDS = frozenset({DecisionKind.QUOTE, DecisionKind.TAKE})
+# Decisions the executor acts on; Hold and Refuse send nothing.
+ACTING_KINDS = frozenset({DecisionKind.QUOTE, DecisionKind.REPRICE, DecisionKind.PULL, DecisionKind.TAKE})
 
 
 class Agent:
@@ -88,23 +124,249 @@ class Agent:
         self.rt = rt
         self.uaid = uaid
         self.run_id = run_id
+        self.ri = run_ref(run_id)  # R112: the one run join key, on every record
+        self._ids: dict[MarketId, tuple[PrismMarket, list[IdentityResult], datetime]] = {}
+        self._last: dict[MarketId, Decision] = {}
+        self._stop = threading.Event()
+        self.clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+        self.wait: Callable[[float], bool] = self._stop.wait  # returns True once a stop is asked
+
+    # --- lifecycle ----------------------------------------------------------------------------
 
     def startup(self, commit_policy: bool = False) -> None:
-        return None
+        """Writes the `config` record (R112) before the first tick. Ticket 4b adds preflight, the
+        process lock and the --commit-policy rule (R97); ticket 4a the cancel-all at start."""
 
     def apply_requests(self, now: datetime) -> list[StateChange]:
-        return []
-
-    def tick(self, now: datetime) -> list[Decision]:
-        """Ticket 1b writes the full 7.1 order here (R109). Stub: no Decision."""
+        """Ticket 4a: stop, rearm and cash-adjust requests (R104). None applied yet."""
         return []
 
     def shutdown(self, sweep: bool, reason: str) -> None:
-        return None
+        """Ticket 4a: block, sweep, `state` record (R114)."""
+
+    def stop_loop(self) -> None:
+        """Ends run() at the next wait. Ticket 4a calls it from the SIGTERM handler."""
+        self._stop.set()
 
     def run(self) -> None:
-        """Ticket 1b: tick every Policy.tick_s until stopped (R124)."""
-        return
+        """R124: tick every Policy.tick_s until stop_loop(). Fixed rate: a late tick does not cause
+        a burst of catch-up ticks; the schedule restarts from the late tick."""
+        period = timedelta(seconds=self.policy.tick_s)
+        next_at = self.clock()
+        while not self._stop.is_set():
+            self.tick(self.clock())
+            next_at += period
+            now = self.clock()
+            next_at = max(next_at, now)
+            if self.wait((next_at - now).total_seconds()):
+                return
+
+    # --- the tick (spec 7.1) ------------------------------------------------------------------
+
+    def tick(self, now: datetime) -> list[Decision]:
+        """One tick in the spec 7.1 order (R109). Later tickets replace parts, never this order."""
+        changes = self.apply_requests(now)
+        markets = list(self.read.get_markets())
+        ids = self._identity(markets, now)
+        requests = identity.check.ref_requests([r for m in markets for r in ids[m.market]])
+        self.feeds.poll(requests)
+
+        books: dict[MarketId, Book] = {}
+        for m in markets:
+            book = self.read.get_book(m.market)
+            self.tracker.observe(book)
+            books[m.market] = book
+        portfolio = self.read.get_portfolio(self.rt.evm_address or "")
+        if portfolio.read_ok:
+            problems = self.ledger.reconcile(books, portfolio, now)
+            if problems:
+                changes.append(self.risk.halt("reconcile_mismatch", "; ".join(problems)))
+        else:
+            self.ledger.on_read_failed()
+        due = self.ledger.due_resends(now)
+        if due:
+            self.ex.resend_cancels(due)
+
+        for m in markets:
+            quotes = self._quotes(ids[m.market])
+            f = pricer_mod.fair_price(m.market, ids[m.market], quotes, self.prices.latest(m.market), now)
+            if f is not None:
+                self.prices.update(f)
+
+        view = self.ledger.view()
+        decisions: list[Decision] = []
+        for m in markets:
+            decisions += self.strategy.decide(self._market_view(m, ids[m.market], view, now), self.policy)
+        loss = LossView(session_usd=Usd(0.0), daily_usd=Usd(0.0), rebuilt_at=now)  # ticket 4b: the fill fold
+        verdict = self.risk.check(decisions, view, self.feeds, loss, now)
+
+        final: list[tuple[Decision, dict[str, str] | None]] = []
+        for d in verdict.approved:
+            rv: dict[str, str] | None = None
+            if d.kind in REVIEWED_KINDS and self.reviewer.needs_review(d, now):
+                state, cause = self.risk.state()
+                ctx: dict[str, object] = {"fired": list(verdict.fired), "state": state.value, "cause": cause}
+                res = self.reviewer.review(d, ctx, now)
+                rv = {"v": res.verdict, "c": res.code}
+                if res.verdict == "proceed":
+                    d = review_mod.recheck(d, self.read, self.feeds, ids.get(d.market, []), self.prices,
+                                           self.policy, now)
+                else:
+                    d = _veto_hold(d, res.code)
+            final.append((d, rv))
+
+        for d, _ in final:
+            if d.kind in ACTING_KINDS:
+                self.ex.apply(d)
+
+        for c in changes:
+            self._submit(c, {"ri": self.ri})
+        for d, rv in final:
+            self._submit(d, {"t": now, "ri": self.ri, "rv": rv})
+            self._last[d.market] = d
+
+        status = self._status(now, markets, books, self.ledger.view())
+        self.store.append(StoreEvent(kind="status", at=now, data=status_data(status)))
+        return [d for d, _ in final]
+
+    # --- tick helpers -------------------------------------------------------------------------
+
+    def _identity(self, markets: Sequence[PrismMarket], now: datetime) -> dict[MarketId, list[IdentityResult]]:
+        """Identity check for new or refreshed markets only (changed text, or older than metadata_refresh)."""
+        out: dict[MarketId, list[IdentityResult]] = {}
+        refs = None
+        for m in markets:
+            cached = self._ids.get(m.market)
+            if cached is None or cached[0] != m or now - cached[2] >= self.policy.metadata_refresh:
+                if refs is None:
+                    refs = list(self.feeds.markets())
+                results = identity.check.identity_check(m, refs, self.rules, self.store)
+                self._ids[m.market] = (m, results, now)
+            out[m.market] = self._ids[m.market][1]
+        return out
+
+    def _quotes(self, results: Sequence[IdentityResult]) -> list[RefQuote]:
+        out: list[RefQuote] = []
+        for r in results:
+            if r.ref is not None and (q := self.feeds.latest(r.ref)) is not None and q not in out:
+                out.append(q)
+        return out
+
+    def _market_view(
+        self, m: PrismMarket, ids: Sequence[IdentityResult], view: LedgerView, now: datetime
+    ) -> MarketView:
+        own = tuple(o for o in view.orders if o.market == m.market)
+        live = frozenset(o.intent for o in own if o.state in LIVE_STATES)
+        repricing: RepriceState = "none"
+        reprice_id: IntentId | None = None
+        if m.market in view.repricing:
+            repricing, reprice_id = view.repricing[m.market]
+        return MarketView(
+            market=m,
+            identity=tuple(ids),
+            fair=self.prices.latest(m.market),
+            repricing=repricing,
+            reprice_id=reprice_id,
+            own=own,
+            inventory=view.inventory.get(m.market, Usd(0.0)),
+            foreign=self.tracker.snapshot(m.market, live),
+            seed_accounts=frozenset(self.policy.seed_accounts),
+            fair_history=self.prices,
+            now=now,
+        )
+
+    def _submit(self, r: RecordFields, extras: dict[str, object]) -> None:
+        self.log.submit(encode(r, self.policy_hash_hex, self.uaid, extras), self.policy.net_timeout_s)
+
+    def _status(
+        self, now: datetime, markets: Sequence[PrismMarket], books: dict[MarketId, Book], view: LedgerView
+    ) -> Status:
+        state, cause = self.risk.state()
+        pulled = self.risk.stale_markets()
+        live = [o for o in view.orders if o.state in LIVE_STATES]
+        rows = []
+        for m in markets:
+            mine = [o for o in live if o.market == m.market]
+            own_ids = {o.intent for o in mine}
+            book = books[m.market]
+            last = self._last.get(m.market)
+            f = self.prices.latest(m.market)
+            rows.append(
+                MarketStatus(
+                    market=m.market,
+                    title=m.title,
+                    last_kind=last.kind if last else None,
+                    last_code=last.code if last else None,
+                    fair=f.fair if f else None,
+                    u=f.u if f else None,
+                    our_bid=_best(o.price for o in mine if o.side == "BUY_YES"),
+                    our_ask=_best((_yes(o.price) for o in mine if o.side == "BUY_NO"), low=True),
+                    best_bid=_best(o.price for o in book.orders if o.side == "BUY_YES"),
+                    best_ask=_best((_yes(o.price) for o in book.orders if o.side == "BUY_NO"), low=True),
+                    foreign=tuple(
+                        (o.price if o.side == "BUY_YES" else _yes(o.price), o.remaining,
+                         o.owner in self.policy.seed_accounts)
+                        for o in book.orders
+                        if o.intent not in own_ids
+                    ),
+                    pulled=m.market in pulled,
+                )
+            )
+        return Status(
+            run_id=self.run_id,
+            uaid=self.uaid,
+            at=now,
+            markets=tuple(rows),
+            policy_hash=self.policy_hash_hex,
+            mode=self.policy.mode,
+            trading_state=state,
+            cause=cause,
+            breaker_trips=0,  # ticket 4a: the RiskGate breaker count
+            capital_used_usd=view.exposure(),
+            capital_cap_usd=self.policy.capital_cap_usd,
+            open_orders=len(live),
+            last_hcs_sequence=self.log.last_sequence(),
+            llm_spent_usd=self.rules.spend.spent(),
+        )
+
+
+def _yes(no_price: Micros) -> Micros:
+    """A BUY_NO at p offers YES at 1 - p (Prism short YES = BUY_NO)."""
+    return Micros(MICROS_PER_UNIT - no_price)
+
+
+def _best(prices: Iterable[Micros], low: bool = False) -> Micros | None:
+    vals = list(prices)
+    if not vals:
+        return None
+    return min(vals) if low else max(vals)
+
+
+def _veto_hold(d: Decision, code: str) -> Decision:
+    """R69: the veto only turns an action into a Hold (no order fields)."""
+    return dataclasses.replace(
+        d, kind=DecisionKind.HOLD, code="veto_hold", reason=f"veto review held: {code}", quote=None, take=None,
+        reprice_id=None, reprice_phase=None,
+    )
+
+
+def _jsonable(v: object) -> object:
+    if isinstance(v, datetime):
+        return iso_utc(v)
+    if isinstance(v, enum.Enum):
+        return v.value
+    if isinstance(v, dict):
+        return {str(k): _jsonable(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_jsonable(x) for x in v]
+    return v
+
+
+def status_data(s: Status) -> dict[str, object]:
+    """The `status` Store event data (R113): Status as JSON values (times ISO UTC, enums as values)."""
+    out = _jsonable(dataclasses.asdict(s))
+    assert isinstance(out, dict)
+    return out
 
 
 def new_run_id(now: datetime) -> str:
@@ -143,3 +405,25 @@ def build(rt: RuntimeConfig, secrets: Secrets, commit_policy: bool = False) -> A
         signer, rt, uaid, run_id,
     )
 
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """`python -m mercatrix.agent`: env config (R110) and secrets (R83), build, startup, run."""
+    from mercatrix.runtime import load_runtime
+    from mercatrix.secrets import load_secrets
+
+    ap = argparse.ArgumentParser(
+        prog="python -m mercatrix.agent",
+        description="Run the Mercatrix agent: one tick every Policy.tick_s. Config comes from env vars "
+        "(POLICY_PATH, STORE_PATH, JSONL_PATH, HEDERA_NETWORK, ...); the mode comes from the Policy file.",
+    )
+    ap.add_argument("--commit-policy", action="store_true", help="write a new config record for an edited Policy")
+    args = ap.parse_args(argv)
+    rt = load_runtime("agent")
+    ag = build(rt, load_secrets("agent", rt.mode), args.commit_policy)
+    ag.startup(args.commit_policy)
+    ag.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
