@@ -62,7 +62,12 @@ def test_filled_order_never_blocks_place_after_restart(tmp_path: Path) -> None:
     """The startup cancel-all must not see the filled order, so no PENDING_CANCEL can wedge the market (R23)."""
     store = _crash_after_full_fill(tmp_path)
     led = _restart(store)
+    assert led.order(IntentId("a")).state == OrderState.FILLED
     assert led.cancel_all_ids() == []
+    for i in led.cancel_all_ids():  # the startup cancel-all (R27) sends one cancel per live id: none here
+        led.before_cancel(i, at(100))
+    assert led.order(IntentId("a")).state == OrderState.FILLED  # never PENDING_CANCEL
+    assert not led.view().cancel_pending(M)
     for k in range(3):
         reconcile(led, at(110 + 10 * k), {M: ()}, positions={yes(): 1.0})
     place(led, "c", size=1.0, now=at(300))  # no PlaceRefused
