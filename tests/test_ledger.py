@@ -590,6 +590,7 @@ def test_cancel_not_working_halts(tmp_path: Path) -> None:
 def test_cancel_not_working_needs_the_book(tmp_path: Path) -> None:
     """A 4th due resend with the order no longer in the book is not cancel_not_working: the cancel worked."""
     led, _ = new_ledger(tmp_path)
+    reconcile(led, at(-1), {M: ()})  # the tick reads before it places: the R128 baseline is known
     place(led, "i-1")
     _cancel_ok(led, "i-1", T0)
     for s in (60, 120, 180):

@@ -59,8 +59,12 @@ def yes_price_of(side: Side, price: Micros) -> Micros:
 
 def to_micro_shares(usd: Usd, side: Side, yes_price: Micros) -> Shares:
     """R129: the one USD -> Shares conversion, at send. Integer and floored, so exposure <= the USD size:
-    QTY = COLLATERAL * 1_000_000 // PRICE with PRICE the micro-USD paid per share."""
-    return Shares(usd_micros(usd) * MICROS_PER_UNIT // paid_micros(side, yes_price))
+    QTY = COLLATERAL * 1_000_000 // PRICE with PRICE the micro-USD paid per share. Raises ValueError for a size
+    below one micro-USD or a yes price outside (0, 1)."""
+    u = usd_micros(usd)
+    if u <= 0:
+        raise ValueError("order size must be at least one micro-USD")
+    return Shares(u * MICROS_PER_UNIT // paid_micros(side, yes_price))
 
 
 def exposure_usd(shares: Shares, side: Side, yes_price: Micros) -> Usd:

@@ -183,7 +183,10 @@ class OrderLedger:
         self._pos: dict[PrismKey, int] = {}  # R128: positions (micro-shares) from the last good portfolio read
         self._counted: dict[PrismKey, int] = {}  # R128: fill micro-shares counted per position key, all time
         self._counted_at_read: dict[PrismKey, int] = {}  # R128: _counted as it was at the last good read
-        self._base: dict[IntentId, tuple[int, int]] = {}  # R128: (position, counted) when last seen
+        self._base: dict[IntentId, tuple[int, int] | None] = {}  # R128: (position, counted) at the last good
+        # read that showed the order (or the last read before its place); None = unknown (F2)
+        self._pos_known = False  # R128 F2: no baseline before the first good portfolio read of this run
+        self._cancel_first: dict[IntentId, datetime] = {}  # R128 F3: first cancel send, for the R23 assertion
         self._reported: set[tuple[CauseTag, IntentId]] = set()  # each problem is reported once
         for e in store.events("fill"):
             self._fold(_fill_from(e.data))
@@ -266,7 +269,7 @@ class OrderLedger:
             gone_at=None, fair_at_quote=fair, reprice_tag=None, cancel_sends=0,
         )
         key = position_key(market, side)  # position and counted fills from the same moment: the last read
-        self._base[intent] = (self._pos.get(key, 0), self._counted_at_read.get(key, 0))
+        self._base[intent] = (self._pos.get(key, 0), self._counted_at_read.get(key, 0)) if self._pos_known else None
         if reprice_id is not None:
             self._drop_tags(market, reprice_id)
 
@@ -299,6 +302,7 @@ class OrderLedger:
         }))
         self._set(o, state=OrderState.PENDING_CANCEL, cancel_sent_at=now, cancel_sends=0, missed_reads=0,
                   reprice_tag=reprice_tag)
+        self._cancel_first.setdefault(intent, now)
 
     def on_cancel_result(self, intent: IntentId, r: SubmitResult, now: datetime) -> MarketId | None:
         """A cancel ack is not final (R23): ACCEPTED or UNKNOWN keeps PENDING_CANCEL. Only an explicit API
@@ -363,7 +367,8 @@ class OrderLedger:
         """Apply one good read. Snapshot first: every own order the books show is updated before any miss is
         counted. A book whose read time is not newer than the last applied one for its market is the same
         snapshot again and changes nothing (R18). A market absent from `books` was not read: no miss (R22).
-        An open intent of the portfolio counts as shown (its fills come from shares_filled, R128).
+        An open intent of the portfolio counts as shown (its fills come from shares_filled, R128); when the book
+        and the portfolio both show an order, its filled amount is the max of the two (F1).
         Returns (cause, detail) problems; the agent HALTs once on any, cause by HALT_RANK (never a market Pull).
         A problem about one order is reported once."""
         fresh = {m: b for m, b in books.items() if m not in self._book_at or b.read_at > self._book_at[m]}
@@ -373,13 +378,17 @@ class OrderLedger:
                 shown[x.intent] = (m, x)
         listed = {x.intent: x for x in portfolio.open_intents}
         self._pos = dict(portfolio.positions)
+        self._pos_known = True
         problems: list[Problem] = []
         missing: list[OwnOrder] = []
         seen: list[IntentId] = []
         for o in list(self._orders.values()):
             hit = shown.get(o.intent)
-            if hit is None and o.intent in listed:
-                hit = (o.market, listed[o.intent])
+            p = listed.get(o.intent)
+            if hit is None and p is not None:
+                hit = (o.market, p)
+            elif hit is not None and p is not None and p.filled > hit[1].filled:  # F1: a lagging book loses
+                hit = (hit[0], dataclasses.replace(hit[1], filled=p.filled))
             if hit is not None and (hit[0] in fresh or o.market in fresh):
                 m, x = hit
                 if m != o.market or x.side != o.side or x.price != o.price or x.size != o.size:
@@ -442,8 +451,8 @@ class OrderLedger:
                          f"{o.intent} still in the book after {o.cancel_sends} cancel resends")
 
     def _missed(self, o: OwnOrder, now: datetime, problems: list[Problem]) -> bool:
-        """Counts one missed read. Returns True when an OPEN or PARTIAL order with no cancel sent is now gone
-        (R128 decides what that means)."""
+        """Counts one missed read. Returns True when an OPEN, PARTIAL or PENDING_CANCEL order is now gone (missed
+        gone_after_missed_reads good reads); R128 then decides what it means."""
         n = o.missed_reads + 1
         if o.state in (OrderState.PENDING_CREATE, OrderState.UNKNOWN_SUBMIT):
             if (now - o.created_at).total_seconds() < self.policy.pending_lookup_after_s:
@@ -453,44 +462,76 @@ class OrderLedger:
                 self._report(problems, "unknown_submit", o.intent,
                              f"{o.intent} ({o.state}) not seen in {n} good reads")
             return False
-        if o.state == OrderState.PENDING_CANCEL:
-            if n >= self.policy.gone_after_missed_reads:
-                self._set(o, state=OrderState.CANCELED, missed_reads=n, gone_at=now)
-            else:
-                self._set(o, missed_reads=n)
-            return False
-        self._set(o, missed_reads=n)
+        self._set(o, missed_reads=n)  # OPEN, PARTIAL or PENDING_CANCEL: R128 decides at the gone read
         return n >= self.policy.gone_after_missed_reads
 
+    def _growth(self, o: OwnOrder, key: PrismKey) -> int | None:
+        """Position growth on the key since the order's baseline, less the fills counted since then. None when
+        the baseline is unknown (no good portfolio read before the order went missing, F2)."""
+        base = self._base.get(o.intent)
+        if base is None:
+            return None
+        pos, counted = self._snapshot(key)
+        return (pos - base[0]) - (counted - base[1])
+
+    def _placed_during_cancel(self, o: OwnOrder) -> bool:
+        """R23, asserted where R128 relies on it: no order of the market was placed after o's first cancel."""
+        first = self._cancel_first.get(o.intent)
+        return first is not None and any(
+            x.market == o.market and x.intent != o.intent and x.created_at > first for x in self._orders.values()
+        )
+
+    def _rebase(self, key: PrismKey) -> None:
+        """Growth that was not attributed (a HALT) belongs to this window, never to a later order on the key."""
+        for x in self._orders.values():
+            if x.state in LIVE_STATES and position_key(x.market, x.side) == key:
+                self._base[x.intent] = self._snapshot(key)
+
     def _infer(self, key: PrismKey, orders: list[OwnOrder], now: datetime, problems: list[Problem]) -> None:
-        """R128: OPEN or PARTIAL orders, no cancel sent, gone from the book and the open intents. The remainder
-        counts as filled only when our position on the side the order buys grew by it since the order was last
-        seen (beyond the fills already counted). Partial growth: infer the growth, then HALT. No growth, or two
-        or more of our orders on one position key gone in one window: HALT. A gone order ends CANCELED unless
-        fully filled."""
+        """R128: orders gone from the book and the open intents (OPEN, PARTIAL, or PENDING_CANCEL, F3). Growth is
+        our position on the side the order buys since its baseline, beyond the fills already counted.
+        - Unknown baseline, growth over the remainder, or a broken R23: HALT.
+        - Two or more gone on one key in one window: HALT, unless all were PENDING_CANCEL with no growth.
+        - Growth = remainder (within rounding): inferred fill at the limit price, FILLED.
+        - Less growth: inferred fill for the growth (if any), then CANCELED. For an order with no cancel sent that
+          is a HALT; for a PENDING_CANCEL order it is the normal fill-then-cancel case."""
+        growths = [self._growth(o, key) for o in orders]
         if len(orders) >= 2:
-            ids = ", ".join(o.intent for o in orders)
+            quiet = all(g is not None and g <= SHARE_TOL for g in growths)
             for o in orders:
                 self._set(o, state=OrderState.CANCELED, gone_at=now)
-            for o in self._orders.values():  # the unsplit growth belongs to this window, not to a later order
-                if o.state in LIVE_STATES and position_key(o.market, o.side) == key:
-                    self._base[o.intent] = self._snapshot(key)
+            if quiet and all(o.state == OrderState.PENDING_CANCEL for o in orders):
+                return
+            self._rebase(key)
+            ids = ", ".join(o.intent for o in orders)
             problems.append(("reconcile_mismatch", (f"orders {ids} on {key.market} {key.outcome} gone in one "
                                                     "window; position growth cannot be split")))
             return
-        o = orders[0]
-        base_pos, base_counted = self._base.get(o.intent, (0, 0))
-        pos, counted = self._snapshot(key)
-        growth = (pos - base_pos) - (counted - base_counted)
+        o, growth = orders[0], growths[0]
         rest = o.size - o.filled
-        if growth >= rest - SHARE_TOL:
+        cancel_sent = o.state == OrderState.PENDING_CANCEL
+        problem: str | None = None
+        if growth is None:
+            problem = f"{o.intent} gone with an unknown baseline (no good portfolio read before it went missing)"
+        elif cancel_sent and self._placed_during_cancel(o):
+            problem = f"{o.intent} gone; an order of {o.market} was placed during its cancel (R23)"
+        elif growth > rest + SHARE_TOL:
+            self._infer_fill(o, rest, now)
+            problem = f"{o.intent} gone; {key.outcome} position grew {growth}, over its {rest} micro-shares open"
+        elif growth >= rest - SHARE_TOL:
             self._infer_fill(o, rest, now)
             return
-        if growth > SHARE_TOL:
-            self._infer_fill(o, growth, now)
-        self._set(self._orders[o.intent], state=OrderState.CANCELED, gone_at=now)
-        problems.append(("reconcile_mismatch", (f"{o.intent} gone with {rest} micro-shares open, {key.outcome} "
-                                                f"position grew {max(growth, 0)}")))
+        else:
+            if growth > SHARE_TOL:
+                self._infer_fill(o, growth, now)
+            if not cancel_sent:
+                problem = (f"{o.intent} gone with {rest} micro-shares open, {key.outcome} position grew "
+                           f"{max(growth, 0)}")
+        if self._orders[o.intent].state not in FINISHED:
+            self._set(self._orders[o.intent], state=OrderState.CANCELED, gone_at=now)
+        if problem is not None:
+            self._rebase(key)
+            problems.append(("reconcile_mismatch", problem))
 
     def _infer_fill(self, o: OwnOrder, size: int, now: datetime) -> None:
         """The inferred fill uses the order's limit price; its id comes from the cumulative filled size, so a

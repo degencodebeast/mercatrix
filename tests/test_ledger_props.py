@@ -142,8 +142,9 @@ def test_fill_id_stable() -> None:
        st.integers(0, 3_000_000))
 def test_inference_fills_only_the_growth(side: Side, price: Micros, size: int, filled_pct: int, growth: int,
                                          start: int) -> None:
-    """R128 on micro-shares: one order gone with no cancel sent. Inferred fill = the rest when the growth is within
-    one micro-share of it, else the growth (if any), at the limit price; a HALT exactly when the growth is short."""
+    """R128 on micro-shares: one order gone with no cancel sent. Inferred fill = the rest when the growth reaches it
+    (within one micro-share), else the growth (if any), at the limit price; a HALT exactly when the growth is not
+    the rest (short, or over it)."""
     filled = size * filled_pct // 100
     if filled >= size:
         return
@@ -159,8 +160,9 @@ def test_inference_fills_only_the_growth(side: Side, price: Micros, size: int, f
                                  at(s))
     rest = size - filled
     full = growth >= rest - SHARE_TOL
+    exact = full and growth <= rest + SHARE_TOL  # over the remainder is a HALT (F3), still never over the size
     o = led.order(i)
     assert o.filled - filled == (rest if full else (growth if growth > SHARE_TOL else 0))
     assert all(f.price == price for f in led.fills())
     assert (o.state == OrderState.FILLED) == full
-    assert ([c for c, _ in problems] == ["reconcile_mismatch"]) == (not full)
+    assert ([c for c, _ in problems] == ["reconcile_mismatch"]) == (not exact)
