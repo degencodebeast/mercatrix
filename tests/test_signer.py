@@ -162,7 +162,7 @@ def test_signer_signs_only_exact_allowed_shapes(kind: str, target: str, body_tar
                           Usd(amount / 1_000_000))
         ok = target == USDC and body_target == USDC and amount == 4_000_000
     elif kind == "contract_call_prism":
-        req = SignRequest("contract_call_prism", target, contract_call_body(body_target, b"", hbar), None)
+        req = SignRequest("contract_call_prism", target, contract_call_body(body_target, bytes.fromhex("40526e47") + bytes(32), hbar), None)
         ok = target == PRISM and body_target == PRISM and hbar == 0
     elif kind == "topic_message_submit":
         req = SignRequest("topic_message_submit", target, topic_submit_body(body_target, b"m"), None)

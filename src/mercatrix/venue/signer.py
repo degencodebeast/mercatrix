@@ -30,6 +30,7 @@ TxKind = Literal["token_approve_usdc", "contract_call_prism", "topic_message_sub
 KeyType = Literal["ED25519", "ECDSA_SECP256K1"]
 
 LOGIN_TARGET = "prism"
+PRISM_FUNCTIONS = frozenset({bytes.fromhex("40526e47")})  # cancelAuthorization(uint128) [E research 07]
 MAX_CHALLENGE_BYTES = 128
 
 
@@ -52,11 +53,13 @@ def _id3(shard: int, realm: int, num: int) -> str:
 class AllowlistSigner:
     """Signs only the four kinds above, each with a fixed target."""
 
-    def __init__(self, secrets: Secrets, allow: dict[TxKind, str], cap: Usd, key_type: KeyType | None = None) -> None:
+    def __init__(self, secrets: Secrets, allow: dict[TxKind, str], cap: Usd, key_type: KeyType | None = None,
+                 account_id: str | None = None) -> None:
         self._secrets = secrets  # key from Secrets (R83), never an env read
         self.allow = dict(allow)
         self.cap = cap
         self.key_type = key_type
+        self.account_id = account_id  # set (make_venue): the payer and the approve owner must be this account
         self.key_type_source: Callable[[], KeyType] | None = None  # LIVE: the mirror node's key type, read once
         self._key: PrivateKey | None = None
 
@@ -116,6 +119,10 @@ class AllowlistSigner:
         if canonical.SerializeToString() != req.body:
             raise SignRefused(f"{req.kind}: body has unknown fields or a non-canonical encoding")
         data = body.WhichOneof("data")
+        if self.account_id is not None:
+            p = body.transactionID.accountID
+            if p.WhichOneof("account") != "accountNum" or _id3(p.shardNum, p.realmNum, p.accountNum) != self.account_id:
+                raise SignRefused(f"{req.kind}: the payer is not our account")
         if req.kind == "token_approve_usdc":
             self._check_approve(req, body, data, target)
         elif req.kind == "contract_call_prism":
@@ -126,6 +133,8 @@ class AllowlistSigner:
                 raise SignRefused("contract_call_prism: other contract")
             if body.contractCall.amount != 0:
                 raise SignRefused("contract_call_prism: a contract call may not send HBAR")
+            if body.contractCall.functionParameters[:4] not in PRISM_FUNCTIONS:
+                raise SignRefused("contract_call_prism: function not allowed (only cancelAuthorization)")
         elif req.kind == "topic_message_submit":
             if data != "consensusSubmitMessage":
                 raise SignRefused(f"topic_message_submit: body is {data}, not a topic message")
@@ -146,6 +155,10 @@ class AllowlistSigner:
         ta = a.tokenAllowances[0]
         if _id3(ta.tokenId.shardNum, ta.tokenId.realmNum, ta.tokenId.tokenNum) != token:
             raise SignRefused("token_approve_usdc: other token")
+        if self.account_id is not None:
+            ow = ta.owner
+            if ow.WhichOneof("account") != "accountNum" or _id3(ow.shardNum, ow.realmNum, ow.accountNum) != self.account_id:
+                raise SignRefused("token_approve_usdc: the owner is not our account")
         sp = ta.spender
         spender = self.allow.get("contract_call_prism", "")
         if sp.WhichOneof("account") != "accountNum" or _id3(sp.shardNum, sp.realmNum, sp.accountNum) != spender:
