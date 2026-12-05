@@ -5,13 +5,15 @@ from __future__ import annotations
 import os
 import re
 import stat
+import subprocess
+import sys
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from conftest import LIVE_POLICY, PAPER_POLICY
+from conftest import LIVE_POLICY, PAPER_POLICY, REPO_ROOT
 
-from mercatrix.policy import Policy, load_policy, policy_file_writable, policy_hash
+from mercatrix.policy import POLICY_RULES, Policy, load_policy, numeric_policy_fields, policy_file_writable, policy_hash
 
 
 def test_policy_hash_stable(no_network: None, tmp_path: Path) -> None:
@@ -194,3 +196,81 @@ def test_policy_float_field_accepts_int(tmp_path: Path) -> None:
     f.write_text("\n".join(lines) + "\n")
     p, _ = load_policy(str(f))
     assert p.capital_cap_usd == 4.0 and isinstance(p.capital_cap_usd, float)
+
+
+# --- R127: one written rule per numeric Policy field (spec 7.10) -----------------------------------------
+
+NUMERIC = sorted(numeric_policy_fields())
+
+
+def _with(tmp_path: Path, changes: dict[str, str]) -> Path:
+    lines = []
+    for ln in PAPER_POLICY.read_text().splitlines():
+        key = ln.split("=", 1)[0].strip()
+        lines.append(f"{key} = {changes[key]}" if "=" in ln and key in changes else ln)
+    f = tmp_path / "p.toml"
+    f.write_text("\n".join(lines) + "\n")
+    return f
+
+
+def test_every_numeric_field_has_a_rule() -> None:
+    assert set(POLICY_RULES) == set(NUMERIC)
+
+
+@pytest.mark.parametrize("name", NUMERIC)
+@pytest.mark.parametrize("bad", ["0", "-1", "inf", "nan"])
+def test_policy_rejects_bad_numbers(tmp_path: Path, name: str, bad: str) -> None:
+    assert name in POLICY_RULES, f"numeric Policy field {name} has no rule in POLICY_RULES"
+    f = _with(tmp_path, {name: bad})
+    if name == "psi" and bad == "0":
+        assert load_policy(str(f))[0].psi == 0.0  # 0 is psi's valid default (no inventory skew)
+        return
+    with pytest.raises(ValueError, match=name):
+        load_policy(str(f))
+
+
+@pytest.mark.parametrize(
+    ("changes", "ok"),
+    [
+        ({"ewma_floor": "0.8"}, False),  # above sigma0 0.7
+        ({"ewma_floor": "0.7"}, True),  # equal is allowed
+        ({"stale_chainlink_s": "1201.0"}, False),
+        ({"stale_chainlink_s": "1200.0"}, True),
+        ({"stale_deribit_s": "3601.0"}, False),
+        ({"stale_polymarket_s": "3601.0"}, False),
+        ({"stale_saucerswap_s": "3601.0"}, False),
+        ({"stale_saucerswap_s": "3600.0"}, True),
+        ({"delta_min": "0.5"}, False),
+        ({"take_edge_minus_u": "1.0"}, False),
+        ({"reprice_toward_min": "1.0"}, False),
+        ({"reducing_at_session_loss_frac": "1.0"}, True),
+        ({"reducing_at_session_loss_frac": "1.01"}, False),
+        ({"psi": "0.3"}, True),
+    ],
+)
+def test_policy_bounds(tmp_path: Path, changes: dict[str, str], ok: bool) -> None:
+    f = _with(tmp_path, changes)
+    if ok:
+        load_policy(str(f))
+    else:
+        with pytest.raises(ValueError, match=next(iter(changes))):
+            load_policy(str(f))
+
+
+def test_bad_policy_preflight_fails_closed(tmp_path: Path) -> None:
+    """A bad Policy value: load_policy raises, and the agent start exits non-zero before it builds or
+    writes anything (no Store, no record log)."""
+    bad = _with(tmp_path, {"ewma_sigma0": "nan"})
+    with pytest.raises(ValueError, match="ewma_sigma0"):
+        load_policy(str(bad))
+    env = {
+        "PYTHONPATH": str(REPO_ROOT / "src"), "POLICY_PATH": str(bad), "STORE_PATH": str(tmp_path / "s.db"),
+        "JSONL_PATH": str(tmp_path / "r.jsonl"), "HEDERA_NETWORK": "testnet", "HEDERA_ACCOUNT_ID": "0.0.1",
+        "EVM_ADDRESS": "0x" + "0" * 40, "MIRROR_BASE_URL": "https://mirror.invalid",
+    }
+    out = subprocess.run([sys.executable, "-m", "mercatrix.agent"], env=env, capture_output=True, text=True,
+                         timeout=60, check=False)
+    assert out.returncode == 2, out.stderr
+    assert "ewma_sigma0" in out.stderr
+    assert "Traceback" not in out.stderr
+    assert not (tmp_path / "s.db").exists() and not (tmp_path / "r.jsonl").exists()

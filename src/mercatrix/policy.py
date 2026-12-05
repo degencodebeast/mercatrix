@@ -74,6 +74,86 @@ class Policy:
     ewma_floor: float = 0.05
 
 
+@dataclass(frozen=True)
+class Rule:
+    """A numeric Policy field's allowed range (spec 7.10, R127). Every value must also be finite."""
+
+    lo: float
+    lo_incl: bool  # True: x >= lo; False: x > lo
+    hi: float | None = None
+    hi_incl: bool = True  # True: x <= hi; False: x < hi
+
+    def text(self) -> str:
+        low = f"{'>=' if self.lo_incl else '>'} {self.lo:g}"
+        return low if self.hi is None else f"{low} and {'<=' if self.hi_incl else '<'} {self.hi:g}"
+
+    def holds(self, x: float) -> bool:
+        if not math.isfinite(x) or (x < self.lo if self.lo_incl else x <= self.lo):
+            return False
+        return self.hi is None or (x <= self.hi if self.hi_incl else x < self.hi)
+
+
+_POS = Rule(0.0, False)  # finite, > 0
+_COUNT = Rule(1.0, True)  # int, >= 1
+_PROB = Rule(0.0, False, 1.0, False)  # 0 < x < 1
+_WINDOW = Rule(0.0, False, 3600.0)  # R126: 0 < x <= 3600 s
+
+# Spec 7.10: one written rule per numeric Policy field. A new numeric field needs its row here; the test
+# test_policy_rejects_bad_numbers fails without it. Durations (timedelta) are checked in seconds.
+POLICY_RULES: dict[str, Rule] = {
+    "psi": Rule(0.0, True),  # 0 is the valid default (no inventory skew)
+    "delta_min": Rule(0.0, False, 0.5, False),  # a probability half-spread
+    "reprice_toward_min": _PROB,
+    "take_edge_minus_u": _PROB,
+    "reducing_at_session_loss_frac": Rule(0.0, False, 1.0, True),
+    "stale_deribit_s": _WINDOW,
+    "stale_polymarket_s": _WINDOW,
+    "stale_saucerswap_s": _WINDOW,
+    "stale_chainlink_s": Rule(0.0, False, 1200.0),  # R126 N1 cap
+    "a_u": _POS,
+    "b_sigma": _POS,
+    "t_cancel_s": _POS,
+    "tick_s": _POS,
+    "unit_usd": _POS,
+    "max_inventory_usd_per_market": _POS,
+    "capital_cap_usd": _POS,
+    "session_loss_stop_usd": _POS,
+    "daily_loss_stop_usd": _POS,
+    "max_gap_h": _POS,
+    "stale_reference_s": _POS,
+    "ewma_sigma0": _POS,
+    "ewma_half_life_s": _POS,
+    "ewma_floor": _POS,  # and <= ewma_sigma0 (checked across fields)
+    "cancel_resend_after_s": _POS,
+    "pending_lookup_after_s": _POS,
+    "cancel_all_timeout_s": _POS,
+    "llm_cap_agent_usd": _POS,
+    "llm_cap_try_usd": _POS,
+    "veto_timeout_s": _POS,
+    "balance_tolerance_usd": _POS,
+    "hbar_fee_budget": _POS,
+    "net_timeout_s": _POS,
+    "hedge_min_usd": _POS,
+    "stale_resume_ticks": _COUNT,
+    "stale_pulls_per_hour_trip": _COUNT,
+    "reprice_min_ticks": _COUNT,
+    "cancel_resend_max": _COUNT,
+    "gone_after_missed_reads": _COUNT,
+    "breaker_trips_to_halt": _COUNT,
+    "take_per_market_every": _POS,
+    "take_min_order_age": _POS,
+    "hold_log_every": _POS,
+    "review_cooldown": _POS,
+    "metadata_refresh": _POS,
+}
+
+
+def numeric_policy_fields() -> set[str]:
+    """Policy fields typed int, float (incl. Prob, Usd) or timedelta."""
+    hints = typing.get_type_hints(Policy)
+    return {f.name for f in fields(Policy) if _base_type(hints[f.name]) in (int, float, timedelta)}
+
+
 def policy_hash(toml_text: str) -> str:
     """sha256 hex over canonical JSON (sorted keys, no spaces) of the parsed TOML."""
     parsed = tomllib.loads(toml_text)
@@ -90,7 +170,8 @@ def _base_type(t: Any) -> Any:
 
 def _check_field(name: str, annotation: Any, v: Any) -> Any:
     """Check one TOML value against its Policy annotation. bool must be bool; int must be int
-    (not bool); float takes int or float (not bool), finite; numbers and durations >= 0."""
+    (not bool); float takes int or float (not bool); durations are whole seconds. Every number then
+    meets its POLICY_RULES row (R127, spec 7.10): finite and in range."""
     t = _base_type(annotation)
     if name == "mode":
         if v not in ("LIVE", "PAPER"):
@@ -110,19 +191,20 @@ def _check_field(name: str, annotation: Any, v: Any) -> Any:
         return tuple(v)
     if isinstance(v, bool):
         raise ValueError(f"policy field {name} must be a number, not true/false")
+    if t in (timedelta, int) and not isinstance(v, int):
+        raise ValueError(f"policy field {name} must be a whole number" + (" of seconds" if t is timedelta else ""))
+    if t is float and not isinstance(v, int | float):
+        raise ValueError(f"policy field {name} must be a number")
+    if t not in (timedelta, int, float):
+        raise ValueError(f"policy field {name} has an unchecked type")
+    rule = POLICY_RULES.get(name)
+    if rule is None:
+        raise ValueError(f"policy field {name} has no rule (spec 7.10)")
+    if not rule.holds(float(v)):
+        raise ValueError(f"policy field {name} must be finite and {rule.text()}")
     if t is timedelta:
-        if not isinstance(v, int) or v < 0:
-            raise ValueError(f"policy field {name} must be whole seconds >= 0")
         return timedelta(seconds=v)
-    if t is int:
-        if not isinstance(v, int) or v < 0:
-            raise ValueError(f"policy field {name} must be a whole number >= 0")
-        return v
-    if t is float:
-        if not isinstance(v, int | float) or not math.isfinite(v) or v < 0:
-            raise ValueError(f"policy field {name} must be a finite number >= 0")
-        return float(v)
-    raise ValueError(f"policy field {name} has an unchecked type")
+    return float(v) if t is float else v
 
 
 def _policy_from_parsed(parsed: dict[str, Any]) -> Policy:
@@ -133,6 +215,8 @@ def _policy_from_parsed(parsed: dict[str, Any]) -> Policy:
         raise ValueError(f"policy file fields: unknown {unknown}, missing {missing}")
     hints = typing.get_type_hints(Policy)
     values: dict[str, Any] = {f.name: _check_field(f.name, hints[f.name], parsed[f.name]) for f in fields(Policy)}
+    if values["ewma_floor"] > values["ewma_sigma0"]:
+        raise ValueError("policy field ewma_floor must be <= ewma_sigma0")
     return Policy(**values)
 
 

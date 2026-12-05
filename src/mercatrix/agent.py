@@ -420,8 +420,8 @@ def build(rt: RuntimeConfig, secrets: Secrets, commit_policy: bool = False) -> A
 
 def main(argv: Sequence[str] | None = None) -> int:
     """`python -m mercatrix.agent`: env config (R110) and secrets (R83), build, startup, run."""
-    from mercatrix.runtime import load_runtime
-    from mercatrix.secrets import load_secrets
+    from mercatrix.runtime import ConfigMissing, load_runtime
+    from mercatrix.secrets import SecretsMissing, load_secrets
 
     ap = argparse.ArgumentParser(
         prog="python -m mercatrix.agent",
@@ -430,8 +430,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     ap.add_argument("--commit-policy", action="store_true", help="write a new config record for an edited Policy")
     args = ap.parse_args(argv)
-    rt = load_runtime("agent")
-    ag = build(rt, load_secrets("agent", rt.mode), args.commit_policy)
+    try:
+        rt = load_runtime("agent")  # loads and checks the Policy (R127): a bad value raises here
+        secrets = load_secrets("agent", rt.mode)
+    except (ConfigMissing, SecretsMissing, ValueError) as e:
+        # fail closed: nothing was built, no Store, no record log, no network call
+        print(f"mercatrix agent: start refused: {e}", file=sys.stderr)
+        return 2
+    ag = build(rt, secrets, args.commit_policy)
     ag.startup(args.commit_policy)
     ag.run()
     return 0
