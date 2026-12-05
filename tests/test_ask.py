@@ -139,6 +139,19 @@ def test_schema_failure_fails_closed(tmp_path: Path, reply: Any, caplog: pytest.
     assert any("schema" in r.getMessage() for r in caplog.records)
 
 
+def test_a_question_no_record_matches_says_no_record_shows_this_and_cites_nothing(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, FakeAsk({"answer": "Probably it will rise.", "cited_seqs": [], "cannot_answer": False}))
+    body = rig.post("what will ETH do?").json()
+    assert body["answer"].lower().startswith("no record shows this")
+    assert body["cited_seqs"] == [] and body["kind"] == "no_record"
+
+
+def test_the_prompt_asks_for_a_record_behind_every_claim(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.post()
+    assert "no record shows this" in rig.llm.calls[0][0].lower()
+
+
 def test_model_says_cannot_answer_shows_the_fixed_text(tmp_path: Path) -> None:
     rig = Rig(tmp_path, FakeAsk({"answer": "I made this up", "cited_seqs": [1], "cannot_answer": True}))
     body = rig.post("what will BTC do tomorrow?").json()
@@ -335,3 +348,13 @@ def test_a_failed_records_read_fails_closed_with_no_call(tmp_path: Path) -> None
     body = rig.post().json()
     assert body["kind"] == "cannot" and body["answer"].startswith(CANNOT)
     assert rig.llm.calls == [] and rig.kinds() == []
+
+
+def test_total_ask_cap_for_all_visitors_together_makes_no_call(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, FakeAsk(cost=0.02), rate=50)
+    rig.ask.ask_cap_usd = 0.05  # inside the USD 1 try bucket, which is nowhere near used
+    out = [rig.ask.answer("q", v) for v in ("1.1.1.1", "2.2.2.2", "1.1.1.1", "3.3.3.3")]
+    assert [o.kind for o in out] == ["answer", "answer", "budget", "budget"]
+    assert len(rig.llm.calls) == 2
+    assert BUDGET in out[2].answer.lower()
+    assert sum(e.data["usd"] for e in rig.real.events("llm_spend")) < 1.0

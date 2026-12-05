@@ -6,7 +6,7 @@ import { installFakeDom, textOf, walk } from "./helpers.mjs";
 
 const { FEl } = installFakeDom();
 FEl.prototype.replaceChildren = function (...kids) { this.children = []; this.append(...kids); };
-const { renderAsk, ASK_LABEL, resetAsk } = await import("../js/views_ask.mjs");
+const { renderAsk, ASK_LABEL, AI_LABEL, resetAsk } = await import("../js/views_ask.mjs");
 
 const PAPER = { cfg: { MODE: "PAPER", API_BASE_URL: "http://api.test" } };
 const LIVE = { cfg: { MODE: "LIVE", API_BASE_URL: "http://api.test", HCS_TOPIC_ID: "0.0.77", MIRROR_BASE_URL: "https://testnet.mirrornode.hedera.com" } };
@@ -105,4 +105,23 @@ test("the panel can only POST /ask: no other endpoint is named", () => {
   const src = readFileSync(new URL("../js/views_ask.mjs", import.meta.url), "utf8");
   assert.deepEqual([...src.matchAll(/\/(stop|rearm|try|policy|order|cancel)\b/g)].map((m) => m[0]), []);
   assert.equal([...src.matchAll(/fetchFn\(/g)].length, 1);
+});
+
+test("each answer carries the label \"AI summary. Check the linked records.\"", async () => {
+  resetAsk();
+  const { fetchFn } = rig(reply(200, { answer: "It held.", cited_seqs: [2], cannot_answer: false, kind: "answer" }));
+  const root = renderAsk(PAPER, fetchFn);
+  assert.ok(!textOf(root).includes("AI summary. Check the linked records."));
+  await ask(root, "q");
+  assert.ok(textOf(root).includes("AI summary. Check the linked records."));
+  assert.equal(AI_LABEL, "AI summary. Check the linked records.");
+});
+
+test("no_record answer shows the plain text with no links and no AI-summary claim", async () => {
+  resetAsk();
+  const { fetchFn } = rig(reply(200, { answer: "No record shows this.", cited_seqs: [], cannot_answer: false, kind: "no_record" }));
+  const root = renderAsk(PAPER, fetchFn);
+  await ask(root, "q");
+  assert.ok(textOf(root).includes("No record shows this."));
+  assert.equal(find(root, (n) => n.tag === "a").length, 0);
 });
