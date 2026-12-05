@@ -268,6 +268,7 @@ class RefQuote:
     read_at: datetime  # local time of our read
     venue_ts: datetime | None
     ts_source: Literal["venue", "local"]
+    model_u: Prob | None = None  # Price model quotes: the model's own u term (R117, R96); None for markets
 
 
 @dataclass(frozen=True)

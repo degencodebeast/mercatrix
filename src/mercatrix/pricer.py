@@ -33,6 +33,12 @@ def fair_price(
     return None
 
 
+def u_at_age(f: FairPrice, age_s: float, p: Policy) -> Prob:
+    """u of F after `age_s` seconds (the age term, R117, R96). Ticket 9. Stub: full uncertainty (1.0), so a
+    caller never narrows a quote from it."""
+    return Prob(1.0)
+
+
 class PriceBook:
     """Owner of the latest FairPrice per market. Stub: keeps the latest only, no history."""
 
