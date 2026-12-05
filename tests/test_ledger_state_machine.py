@@ -1,6 +1,8 @@
 """R107 (H8): the stateful property test over the ledger and repricing. Ticket 2 rules: place; cancel (reprice or
 not); cancel rejected; fill (partial or full, also during PENDING_CANCEL); book read hit or miss; failed read;
-tick (cancel resends, reprice place phase). Tickets 4a and 4b add the request, restart, cap and cash rules.
+tick (cancel resends, reprice place phase). Ticket 4a: every place goes through the RiskGate (cap rule); stop and
+rearm requests applied by agent.apply_request_events; breaker trips; restart (ledger and gate rebuilt from the Store,
+then cancel-all). Ticket 4b adds the cash rule.
 Step counts come from the Hypothesis profile (conftest STATEFUL_STEP_COUNT: default 50, deep 200)."""
 
 from __future__ import annotations
@@ -13,22 +15,31 @@ from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, rule, run_state_machine_as_test
 from ledger_helpers import OWNER, T0
 
+from mercatrix.agent import apply_request_events
 from mercatrix.domain import (
     LIVE_STATES,
     Book,
     BookOrder,
+    Decision,
+    DecisionKind,
     FillEvent,
     IntentId,
+    LossView,
     MarketId,
     Micros,
     OrderState,
     OwnOrder,
     Portfolio,
+    PreflightCheck,
+    PreflightReport,
     PrismKey,
     Prob,
+    QuotePair,
     Shares,
     Side,
+    StateChange,
     SubmitResult,
+    TradingState,
     Usd,
     exposure_usd,
     usd_micros,
@@ -44,19 +55,34 @@ from mercatrix.ledger import (
     signed_size,
 )
 from mercatrix.policy import Policy
-from mercatrix.store import SqliteStore
+from mercatrix.risk import RearmRefused, RiskGate
+from mercatrix.store import SqliteStore, StoreEvent
 
 MARKETS = (MarketId("m-a"), MarketId("m-b"))
 market_st = st.sampled_from(MARKETS)
 side_st: st.SearchStrategy[Side] = st.sampled_from(("BUY_YES", "BUY_NO"))
+PASS = PreflightReport((PreflightCheck("all", "PASS", ""),), True)
+GATE_HOLDS = {"halted", "inventory_limit", "capital_cap", "reducing"}
+
+
+class FreshFeeds:
+    """No stale reference: the machine passes no refs, so the gate never asks."""
+
+    def is_stale(self, *a: object) -> bool:
+        return False
 
 
 class LedgerMachine(RuleBasedStateMachine):
     def __init__(self) -> None:
         super().__init__()
-        self.policy = Policy(mode="PAPER")
+        # caps roomy enough for the ledger rules (orders up to USD 2.2) and still reached in a run
+        self.policy = Policy(mode="PAPER", capital_cap_usd=Usd(6.0), max_inventory_usd_per_market=Usd(3.0))
         self.store = SqliteStore(":memory:")
         self.led = OrderLedger(self.policy, self.store)
+        self.gate = RiskGate(self.policy, self.store)
+        self.shrinking: set[IntentId] = set()  # placed as an order that only shrinks |inventory| (cap-exempt, R45)
+        self.requests: list[str] = []
+        self.req_n = 0
         self.now: datetime = T0
         self.n = 0
         self.filled_seen: dict[IntentId, int] = {}
@@ -123,6 +149,22 @@ class LedgerMachine(RuleBasedStateMachine):
         i = IntentId(f"i-{self.n:04d}")
         self.n += 1
         blocked = any(o.state == OrderState.PENDING_CANCEL for o in self._orders(market))
+        v = self.led.view()
+        yes = yes_price_of(side, Micros(cents * 10_000))
+        usd = exposure_usd(Shares(size), side, yes)
+        q = QuotePair(yes if side == "BUY_YES" else None, yes if side == "BUY_NO" else None, usd)
+        d = Decision(market, DecisionKind.QUOTE, "quote", "q", None, None, Prob(0.5), None, None, q, None)
+        (out,) = self.gate.check([d], v, FreshFeeds(), LossView(Usd(0.0), Usd(0.0), self.now), self.now,  # type: ignore[arg-type]
+                                 refs={}).approved
+        if out.quote is None:
+            assert out.code in GATE_HOLDS, out.code
+            return
+        assert self.gate.state()[0] != TradingState.HALTED, "the gate let a new order out while HALTED"
+        inv = usd_micros(v.inventory.get(market, Usd(0.0)))
+        after = inv + (1 if side == "BUY_YES" else -1) * usd_micros(usd)
+        shrinks = abs(after) < abs(inv)
+        if not shrinks:
+            assert abs(after) <= usd_micros(self.policy.max_inventory_usd_per_market)
         rid = None
         rep = self.led.view().repricing.get(market)
         if rep is not None and rep[0] == "ready":
@@ -137,6 +179,8 @@ class LedgerMachine(RuleBasedStateMachine):
         if rid is not None:
             assert market not in self.led.view().repricing  # the place phase ends the Reprice
         # an unknown or lost reply may or may not have reached the venue; a rejection never did
+        if shrinks:
+            self.shrinking.add(i)
         self.at_venue[i] = ack == "ACCEPTED" or (ack != "REJECTED" and arrived)
         if not self.read_done:
             self.placed_before_read.add(i)
@@ -286,7 +330,100 @@ class LedgerMachine(RuleBasedStateMachine):
                 assert m not in self.led.view().repricing
         self.after_tick = True
 
+    # --- rules: requests, breaker, restart (ticket 4a) ------------------------------------------
+
+    @rule(source=st.sampled_from(["cli", "web"]))
+    def stop_request(self, source: str) -> None:
+        self.req_n += 1
+        rid = f"s-{self.req_n}"
+        self.store.append(StoreEvent("stop_request", self.now, {"request_id": rid, "source": source}))
+        self.requests.append(rid)
+
+    @rule(older=st.booleans())
+    def rearm_request(self, older: bool) -> None:
+        self.req_n += 1
+        rid = f"r-{self.req_n}"
+        at = self.now - timedelta(seconds=5) if older else self.now
+        self.store.append(StoreEvent("rearm_request", at, {"request_id": rid, "ack": "yes"}))
+        self.requests.append(rid)
+
+    def _sweep(self) -> None:
+        """The stop sweep: cancel every live own order by id (the startup cancel-all path)."""
+        for i in self.led.cancel_all_ids():
+            o = self.led.order(i)
+            if o.state == OrderState.PENDING_CANCEL:
+                continue
+            self.led.before_cancel(i, self.now, None)
+            self.led.on_cancel_result(i, SubmitResult(i, None, "ACCEPTED"), self.now)
+
+    @rule()
+    def apply_requests(self) -> None:
+        self.after_tick = False
+        self._step(1.0)
+        stops: list[str] = []
+
+        def stop(cause: object, detail: str, who: object, extra: list[StoreEvent]) -> None:
+            assert self.gate.state()[0] != TradingState.HALTED  # R104: no second stop
+            self.gate.halt(cause, detail, who, self.now, extra)  # type: ignore[arg-type]
+            stops.append(detail)
+            self._sweep()
+
+        def rearm(e: StoreEvent, now: datetime, applied: object) -> StateChange | None:
+            own = sum(1 for o in self._orders() if o.state in LIVE_STATES and self._venue_live(o))
+            try:
+                return self.gate.rearm("ack", PASS, LossView(Usd(0.0), Usd(0.0), now), own, now,
+                                       [applied("applied")])  # type: ignore[operator]
+            except RearmRefused as x:
+                self.store.append(applied(f"refused: {x}"))  # type: ignore[operator]
+                return None
+
+        rearmed = apply_request_events(self.store, self.gate, self.now, stop, rearm)  # type: ignore[arg-type]
+        applied = [str(e.data["request_id"]) for e in self.store.events("request_applied")]
+        assert sorted(applied) == sorted(self.requests), "a request not applied exactly once"
+        if stops and not rearmed:  # a newer rearm in the same pass may lift the stop
+            assert self.gate.state()[0] == TradingState.HALTED
+        for c in rearmed:
+            assert (c.old, c.new) == (TradingState.HALTED, TradingState.ACTIVE)
+
+    @rule()
+    def breaker_trip(self) -> None:
+        before = self.gate.breaker_trips()
+        self.gate.trip("stale_reference", "machine", self.now)
+        assert self.gate.breaker_trips() == before + 1
+        if self.gate.breaker_trips() >= self.policy.breaker_trips_to_halt:
+            assert self.gate.state()[0] == TradingState.HALTED
+
+    @rule()
+    def restart(self) -> None:
+        """A new process: ledger and gate rebuilt from the Store (the gate's state, cause and breaker count come back,
+        R35), then the startup cancel-all (R27)."""
+        self.after_tick = False
+        gate_before = (self.gate.state(), self.gate.breaker_trips())
+        # the same live orders and fills come back (their states follow the ledger's own rebuild rules, ticket 2)
+        orders_before = {o.intent: o.filled for o in self._orders() if o.state in LIVE_STATES}
+        self.led = OrderLedger(self.policy, self.store)
+        self.gate = RiskGate(self.policy, self.store)
+        assert (self.gate.state(), self.gate.breaker_trips()) == gate_before
+        assert {o.intent: o.filled for o in self._orders() if o.state in LIVE_STATES} == orders_before
+        self.read_done = False
+        self.placed_before_read = set()
+        self._sweep()
+
     # --- invariants ---------------------------------------------------------------------------
+
+    @invariant()
+    def exposure_within_cap(self) -> None:
+        """R45: exposure never above the capital cap, apart from orders that only shrank |inventory| when placed
+        (exempt from the cap)."""
+        v = self.led.view()
+        exempt = sum(usd_micros(exposure_usd(Shares(o.size - o.filled), o.side, yes_price_of(o.side, o.price)))
+                     for o in v.orders if o.intent in self.shrinking and o.state in LIVE_STATES)
+        assert usd_micros(v.exposure()) - exempt <= usd_micros(self.policy.capital_cap_usd)
+
+    @invariant()
+    def requests_applied_at_most_once(self) -> None:
+        applied = [str(e.data["request_id"]) for e in self.store.events("request_applied")]
+        assert len(applied) == len(set(applied))
 
     @invariant()
     def ledger_matches_venue(self) -> None:
