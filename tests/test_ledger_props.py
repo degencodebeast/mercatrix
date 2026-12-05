@@ -18,12 +18,13 @@ from mercatrix.domain import (
     Micros,
     OrderState,
     Portfolio,
+    PrismKey,
     Prob,
     Side,
     SubmitResult,
     Usd,
 )
-from mercatrix.ledger import EPS, OrderLedger, fill_id, next_entry, signed_size, yes_price
+from mercatrix.ledger import EPS, SHARE_TOL, OrderLedger, fill_id, next_entry, signed_size, yes_price
 from mercatrix.policy import Policy
 from mercatrix.store import SqliteStore
 
@@ -132,3 +133,32 @@ def test_fill_id_stable() -> None:
     a = fill_id(IntentId("i-1"), 0.4)
     assert a == fill_id(IntentId("i-1"), 0.1 + 0.3)  # float noise below one micro-USD: same id
     assert a != fill_id(IntentId("i-1"), 0.5) and a != fill_id(IntentId("i-2"), 0.4)
+
+
+@given(st.sampled_from(SIDES), cents, st.integers(1, 400), st.integers(0, 100), st.integers(0, 500),
+       st.integers(0, 300))
+def test_inference_fills_only_the_growth(side: Side, price: Micros, size_c: int, filled_pct: int, growth_c: int,
+                                         start_c: int) -> None:
+    """R128: one order gone with no cancel sent. Inferred fill = min(growth, rest) at the limit price; the
+    position after it never passes the venue's; a HALT exactly when the growth is short of the rest."""
+    size = size_c / 100
+    filled = round(size * filled_pct / 100, 6)
+    if filled >= size - EPS:
+        return
+    growth, start = growth_c / 100, start_c / 100
+    key = PrismKey(M, "YES" if side == "BUY_YES" else "NO")
+    led = _ledger()
+    i = IntentId("i-1")
+    led.before_send(i, M, side, price, Usd(size), Prob(0.5), T0)
+    seen = BookOrder(i, "0.0.1", side, price, Usd(size), Usd(filled), Usd(size - filled), None)
+    venue = start + filled
+    led.reconcile({M: Book(M, (seen,), at(1))}, Portfolio((), {key: Usd(venue)}, True), at(1))
+    for s in (11, 21):
+        problems = led.reconcile({M: Book(M, (), at(s))}, Portfolio((), {key: Usd(venue + growth)}, True), at(s))
+    rest = size - filled
+    o = led.order(i)
+    inferred = o.filled - filled
+    assert abs(inferred - (rest if growth >= rest - SHARE_TOL else min(growth, rest))) < 1e-6
+    assert all(f.price == price for f in led.fills())
+    assert (o.state == OrderState.FILLED) == (growth >= rest - SHARE_TOL)
+    assert ([c for c, _ in problems] == ["reconcile_mismatch"]) == (growth < rest - SHARE_TOL)

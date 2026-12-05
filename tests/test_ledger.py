@@ -678,6 +678,22 @@ def test_two_orders_gone_halts(tmp_path: Path) -> None:
     assert [f.intent for f in led.fills()] == [IntentId("i-n")]
 
 
+def test_two_gone_growth_not_reused(tmp_path: Path) -> None:
+    """The growth of an unsplit window is not later taken as the fill of another order on the same side."""
+    led, _ = new_ledger(tmp_path)
+    place(led, "i-a", size=1.0, price=400_000)
+    place(led, "i-b", size=1.0, price=410_000)
+    place(led, "i-c", size=1.0, price=420_000)
+    c = bo("i-c", price=420_000)
+    reconcile(led, at(5), {M: (bo("i-a", price=400_000), bo("i-b", price=410_000), c)}, positions={})
+    reconcile(led, at(15), {M: (c,)}, positions={})
+    # a and b gone with YES up 2.0 (cannot be split); c misses this read, so its baseline is from 15 s
+    assert [x for x, _ in reconcile(led, at(25), {M: ()}, positions={yes(): 2.0})] == ["reconcile_mismatch"]
+    problems = reconcile(led, at(35), {M: ()}, positions={yes(): 2.0})  # i-c gone, no growth of its own
+    assert [x for x, _ in problems] == ["reconcile_mismatch"] and "i-c" in problems[0][1]
+    assert list(led.fills()) == []
+
+
 def test_partial_growth_partial_fill_then_halt(tmp_path: Path) -> None:
     led, store = new_ledger(tmp_path)
     place(led, "i-1", size=1.0, price=420_000)

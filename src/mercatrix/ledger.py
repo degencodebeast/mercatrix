@@ -353,6 +353,7 @@ class OrderLedger:
         self._pos = dict(portfolio.positions)
         problems: list[Problem] = []
         missing: list[OwnOrder] = []
+        seen: list[IntentId] = []
         for o in list(self._orders.values()):
             hit = shown.get(o.intent)
             if hit is None and o.intent in listed:
@@ -369,6 +370,7 @@ class OrderLedger:
                                      f"finished order {o.intent} ({o.state}) is in the book again")
                 else:
                     self._seen(o, x, now, problems)
+                    seen.append(o.intent)
             elif hit is None and o.market in fresh and o.state in LIVE_STATES:
                 missing.append(o)
         gone: dict[PrismKey, list[OwnOrder]] = {}
@@ -377,6 +379,9 @@ class OrderLedger:
                 gone.setdefault(position_key(o.market, o.side), []).append(self._orders[o.intent])
         for key, orders in gone.items():
             self._infer(key, orders, now, problems)
+        for i in seen:  # R128 baselines after every fill of this read is counted, inferred ones included
+            o = self._orders[i]
+            self._base[i] = self._snapshot(position_key(o.market, o.side))
         for m, b in fresh.items():
             self._book_at[m] = b.read_at
         self.reconciled_through = now
@@ -404,7 +409,6 @@ class OrderLedger:
         if state in (OrderState.PENDING_CREATE, OrderState.UNKNOWN_SUBMIT, OrderState.OPEN):
             state = OrderState.PARTIAL if o.filled > EPS else OrderState.OPEN
         self._set(o, state=state, missed_reads=0)  # PENDING_CANCEL stays while the book shows it (R15)
-        self._base[o.intent] = self._snapshot(position_key(o.market, o.side))
         if (
             state == OrderState.PENDING_CANCEL
             and o.cancel_sends >= self.policy.cancel_resend_max
@@ -445,6 +449,9 @@ class OrderLedger:
             ids = ", ".join(o.intent for o in orders)
             for o in orders:
                 self._set(o, state=OrderState.CANCELED, gone_at=now)
+            for o in self._orders.values():  # the unsplit growth belongs to this window, not to a later order
+                if o.state in LIVE_STATES and position_key(o.market, o.side) == key:
+                    self._base[o.intent] = self._snapshot(key)
             problems.append(("reconcile_mismatch", (f"orders {ids} on {key.market} {key.outcome} gone in one "
                                                     "window; position growth cannot be split")))
             return
