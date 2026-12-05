@@ -549,3 +549,51 @@ def test_resend_updates_sent_at(tmp_path: Path) -> None:
             led.on_resend(i, at(s))
             sent.append(s)
     assert sent == [60, 120]
+
+
+# --- wiring (R18 through the tick, R91) -------------------------------------------------------
+
+
+def test_reconcile_mismatch_halts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    """A mismatch found by the real ledger in Agent.tick -> RiskGate.halt("reconcile_mismatch"), never a Pull."""
+    from test_tick import NOW, _build
+    from walking_feeds import use_recorded_feeds
+
+    from mercatrix.domain import Book, BookOrder, DecisionKind, Portfolio, StateChange
+    from mercatrix.walking_path import WALKING_MARKET, WALKING_PRISM_MARKET
+
+    use_recorded_feeds(monkeypatch)
+    ag = _build(tmp_path)
+    ag.startup()
+    assert isinstance(ag.ledger, ledger_mod.OrderLedger)
+    ag.ledger.before_send(IntentId("own-1"), WALKING_MARKET, "BUY_YES", Micros(450_000), Usd(1.0), 0.5, NOW)  # type: ignore[arg-type]
+    halts: list[tuple[str, str]] = []
+    real_halt = ag.risk.halt
+
+    def halt(cause: str, detail: str) -> StateChange:
+        halts.append((cause, detail))
+        return real_halt(cause, detail)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(ag.risk, "halt", halt)
+
+    class ConflictRead:
+        def get_markets(self) -> list[object]:
+            return [WALKING_PRISM_MARKET]
+
+        def get_book(self, market: object) -> Book:  # same id, other price: one id, two orders
+            o = BookOrder(IntentId("own-1"), "0.0.1", "BUY_YES", Micros(460_000), Usd(1.0), Usd(0.0), Usd(1.0), None)
+            return Book(WALKING_MARKET, (o,), NOW)
+
+        def get_portfolio(self, evm_address: str) -> Portfolio:
+            return Portfolio((), {}, True)
+
+    ag.read = ConflictRead()  # type: ignore[assignment]
+    out = ag.tick(NOW)
+    assert [c for c, _ in halts] == ["reconcile_mismatch"]
+    assert "own-1" in halts[0][1]
+    assert DecisionKind.PULL not in [d.kind for d in out]
+
+
+def test_no_stub_ledger() -> None:
+    """R91: the ledger module is real."""
+    assert not hasattr(ledger_mod, "STUB")
