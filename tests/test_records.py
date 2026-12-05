@@ -210,3 +210,11 @@ def test_record_rv_code_cut() -> None:
     d = _worst_decision(DecisionKind.HOLD)
     r = json.loads(encode(d, HASH, UAID, {"t": T0, "rv": {"v": "hold", "c": "y" * 200}}))
     assert r["rv"] == {"v": "hold", "c": "y" * 40}
+
+
+def test_config_record_carries_run_and_ri() -> None:
+    p, h = load_policy(str(PAPER_POLICY))
+    run = "01a21f39-d771-70ef-944d-5abc2cf85d99"
+    r = json.loads(encode(ConfigRecord(policy_hash=h, run_id=run, summary=config_summary(p)), h, UAID, {"t": T0}))
+    assert r["run"] == run
+    assert r["ri"] == run.replace("-", "")[-8:] == "2cf85d99"
