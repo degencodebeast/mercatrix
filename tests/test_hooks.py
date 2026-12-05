@@ -101,3 +101,16 @@ def test_hooks_use_common_dir_patterns_in_worktree(repo: Path, tmp_path: Path) -
     git(wt, "rm", "-q", "--cached", "w.md")
     r = commit(wt, "w2.md", b"clean\n")
     assert r.returncode == 0, r.stderr
+
+
+def test_hooks_fail_closed_on_bad_pattern(repo: Path) -> None:
+    with open(repo / ".git" / "info" / "private-strings", "a") as fh:
+        fh.write("acme(corp\n")
+    r = commit(repo, "home.md", f"see {HOME_PATH}/x\n".encode())
+    assert r.returncode != 0
+    git(repo, "rm", "-q", "--cached", "home.md")
+    r = commit(repo, "clean.md", b"clean\n")
+    assert r.returncode != 0  # a broken patterns file refuses every commit
+    git(repo, "rm", "-q", "--cached", "clean.md")
+    r = commit(repo, "c.txt", b"fine\n", msg="clean message")
+    assert r.returncode != 0
