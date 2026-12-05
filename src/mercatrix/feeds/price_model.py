@@ -17,9 +17,19 @@ _SOURCE_TEXT = {
 }
 
 
+# [I] uncalibrated priors for the model's own u (R117); the age term is added by the pricer, not here.
+VOL_BAND = (0.6, 1.0)  # annualized sigma range the vol-band term spans
+CHAINLINK_LAG_FRAC = 0.0045  # HBAR: Chainlink lags spot by about 0.45% (deviation threshold, research/03)
+SAUCE_CLOSE_FRAC = 0.01  # SAUCE: thin pool, the 5-minute candle close can sit about 1% off spot
+MODEL_U_CAP = 0.5  # dF/dS blows up as T -> 0
+
+
 def strike_text(strike: float) -> str:
-    """Canonical strike text for a price model RefKey: `format(strike, "g")`, e.g. 0.25 -> "0.25"."""
-    return format(strike, "g")
+    """Canonical strike text for a price model RefKey: `f"{strike:.10g}"`, e.g. 0.25 -> "0.25".
+
+    Must equal the text the Identity check puts in the key (same format), or the hub lookup misses.
+    """
+    return f"{strike:.10g}"
 
 
 def _check_key(venue: str, req: RefRequest) -> None:
@@ -66,6 +76,17 @@ class PriceModelFeed:
             is_mirror=False,
         )]
 
+    def _model_u(self, spot: float, strike: float, t_years: float, p: float) -> float:
+        """R117: vol-band term (half the spread of F over sigma 60%-100%) plus the spot-lag term
+        (F moved by a spot error of CHAINLINK_LAG_FRAC for HBAR, SAUCE_CLOSE_FRAC for SAUCE).
+        No age term. Clipped to MODEL_U_CAP."""
+        lo, hi = VOL_BAND
+        band = abs(digital_prob(spot, strike, lo, t_years) - digital_prob(spot, strike, hi, t_years)) / 2.0
+        frac = CHAINLINK_LAG_FRAC if self.asset == "HBAR" else SAUCE_CLOSE_FRAC
+        sigma = self.vol.sigma
+        lag = max(abs(digital_prob(spot * (1.0 + sign * frac), strike, sigma, t_years) - p) for sign in (-1, 1))
+        return min(MODEL_U_CAP, band + lag)
+
     def quote(self, req: RefRequest) -> RefQuote:
         if req.key.venue != self.venue:
             raise FeedError(f"{self.venue}: request for {req.key.venue}")
@@ -81,4 +102,5 @@ class PriceModelFeed:
             return RefQuote(
                 key=req.key, yes_prob=Prob(p), depth_usd=Usd(0.0),  # no book: depth 0 [I]
                 read_at=read.read_at, venue_ts=read.venue_ts, ts_source=read.ts_source,
+                model_u=Prob(self._model_u(read.price_usd, req.strike, t_years, p)),
             )
