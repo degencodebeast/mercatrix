@@ -38,9 +38,9 @@ def load_secrets(role: Role, mode: Mode) -> Secrets:
     LIVE: any required var missing -> SecretsMissing (names only), before any network call.
     PAPER: none required; ANTHROPIC_API_KEY and STOP_SECRET are used if present.
     """
-    values = {name: os.environ.get(name) or None for name in _READS[role]}
-    if mode == "PAPER":
-        values["HEDERA_OPERATOR_KEY"] = None  # PAPER loads no key, even when one is set (gate 06 F3)
+    # PAPER loads no key and does not even look up its name (gate 06 F3, F-06-1)
+    names = tuple(n for n in _READS[role] if not (mode == "PAPER" and n == "HEDERA_OPERATOR_KEY"))
+    values: dict[str, str | None] = {name: os.environ.get(name) or None for name in names}
     if mode == "LIVE":
         missing = sorted(n for n in _LIVE_REQUIRES[role] if values[n] is None)
         if missing:

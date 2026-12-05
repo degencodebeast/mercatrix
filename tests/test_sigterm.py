@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -21,7 +22,10 @@ DRIVER = Path(__file__).resolve().parent / "sigterm_driver.py"
 
 def _env(tmp_path: Path) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "SYSTEMROOT", "HOME", "TMPDIR")}
-    env.update(POLICY_PATH=str(PAPER_POLICY), STORE_PATH=str(tmp_path / "s.db"), JSONL_PATH=str(tmp_path / "r.jsonl"),
+    pol = tmp_path / "policy.paper.toml"  # R3: the real preflight FAILs on a writable Policy file
+    shutil.copy(PAPER_POLICY, pol)
+    pol.chmod(0o444)
+    env.update(POLICY_PATH=str(pol), STORE_PATH=str(tmp_path / "s.db"), JSONL_PATH=str(tmp_path / "r.jsonl"),
                HEDERA_NETWORK="testnet", MIRROR_BASE_URL="https://mirror.invalid", HEDERA_ACCOUNT_ID="0.0.1",
                EVM_ADDRESS="0x" + "0" * 40, PYTHONUNBUFFERED="1")
     return env

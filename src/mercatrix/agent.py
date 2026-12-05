@@ -756,6 +756,24 @@ def build(rt: RuntimeConfig, secrets: Secrets, commit_policy: bool = False) -> A
     )
 
 
+def preflight_gate(ag: Agent, commit_policy: bool, now: datetime) -> int:
+    """R37: run the preflight; any FAIL -> a non-zero exit code. A usable Store that is not `store_missing` first gets
+    one HALTED `preflight_fail` state_change (the next start comes up HALTED); store_missing writes nothing. No HCS
+    write, no read-only mode. A pass writes the `cash_baseline` once (R100)."""
+    r = preflight_mod.preflight(ag.policy, ag.policy_hash_hex, ag.rt.policy_path, ag.chain, ag.log, ag.store,
+                                ag.signer, commit_policy, now)
+    if r.ok:
+        preflight_mod.ensure_baseline(ag.store, ag.chain, now)
+        return 0
+    failed = [c for c in r.checks if c.result == "FAIL"]
+    names = {c.name for c in failed}
+    detail = "; ".join(f"{c.name}: {c.detail}" for c in failed)
+    if not names & {"store_missing", "store_format"}:
+        ag.risk.halt("preflight_fail", detail[:200], now=now)
+    print(f"mercatrix agent: preflight FAIL: {detail}", file=sys.stderr)
+    return 2
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """`python -m mercatrix.agent`: env config (R110) and secrets (R83), build, startup, run."""
     from mercatrix.runtime import ConfigMissing, load_runtime
@@ -775,7 +793,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         # fail closed: nothing was built, no Store, no record log, no network call
         print(f"mercatrix agent: start refused: {e}", file=sys.stderr)
         return 2
+    lock = preflight_mod.ProcessLock(rt.store_path + ".lock")  # R43: before the Store, before preflight
+    try:
+        lock.acquire()
+    except preflight_mod.AlreadyRunning as e:
+        print(f"mercatrix agent: start refused: {e}", file=sys.stderr)
+        return 3
     ag = build(rt, secrets, args.commit_policy)
+    code = preflight_gate(ag, args.commit_policy, datetime.now(UTC))
+    if code != 0:
+        return code
 
     def on_signal(signum: int, frame: object) -> None:
         ag.stop_loop()  # R114: the loop ends after the current tick; the sweep runs below, on the main thread

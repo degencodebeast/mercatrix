@@ -15,6 +15,8 @@ from typing import Any
 import pytest
 from conftest import PAPER_POLICY
 from test_tick import NOW, _rt
+from venue_fakes import paper_order_fakes
+from walking_feeds import use_recorded_feeds
 
 from mercatrix import agent as agent_mod
 from mercatrix import preflight as preflight_mod
@@ -30,12 +32,14 @@ CHECKS = ("secrets", "key", "hbar", "usdc_balance", "allowance", "policy_hash", 
 
 
 @pytest.fixture
-def ag(tmp_path: Path, no_network: None) -> Iterator[agent_mod.Agent]:
+def ag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> Iterator[agent_mod.Agent]:
     """A built PAPER agent on a read-only copy of the Policy file (R3), over a FakeChain that passes."""
     pol = tmp_path / "policy.toml"
     shutil.copy(PAPER_POLICY, pol)
     pol.chmod(0o444)
     rt = dataclasses.replace(_rt(tmp_path), policy_path=str(pol))
+    use_recorded_feeds(monkeypatch)
+    paper_order_fakes(monkeypatch)  # the startup cancel-all talks to a FakePrism
     yield agent_mod.build(rt, Secrets(role="agent"))
 
 
