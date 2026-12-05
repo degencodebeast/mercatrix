@@ -15,6 +15,7 @@ from mercatrix.domain import (
     IntentId,
     Micros,
     OrderState,
+    Prob,
     SubmitResult,
     Usd,
 )
@@ -162,10 +163,10 @@ def test_record_before_send(tmp_path: Path) -> None:
         return SubmitResult(intent, None, "ACCEPTED")
 
     i = IntentId("i-1")
-    led.before_send(i, M, "BUY_NO", Micros(330_000), Usd(1.5), 0.6, T0, None)  # type: ignore[arg-type]
+    led.before_send(i, M, "BUY_NO", Micros(330_000), sh(1.5), Prob(0.6), T0, None)
     led.on_submit(i, venue_place(i), at(0.25))
     row = _ev(store, "order_create_pending")[0]
-    assert (row["market"], row["side"], row["price"], row["size"], row["rid"]) == (M, "BUY_NO", 330_000, 1.5, None)
+    assert (row["market"], row["side"], row["price"], row["size"], row["rid"]) == (M, "BUY_NO", 330_000, 1_500_000, None)
     o = led.order(i)
     assert (o.state, o.created_at, o.ack_at) == (OrderState.OPEN, T0, at(0.25))
     assert _ev(store, "order_ack") == [{"intent": i, "status": "ACCEPTED", "tx": None, "latency_ms": 250}]

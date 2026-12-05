@@ -23,6 +23,7 @@ from mercatrix.domain import (
     MarketId,
     MarketView,
     Micros,
+    OrderState,
     Portfolio,
     PrismMarket,
     Prob,
@@ -235,3 +236,30 @@ def test_ready_executor_raises_never_ready_next_tick(tmp_path: Path, monkeypatch
         ag.tick(NOW)
     assert seen == [(WALKING_MARKET, TAG, "error")]
     assert ag.ledger.view().repricing == {}  # the next tick's view() cannot read `ready`
+
+
+class FailedPortfolioRead(OneBookRead):
+    """The book read works (empty), the portfolio read fails (read_ok=False)."""
+
+    def get_portfolio(self, evm_address: str) -> Portfolio:
+        return Portfolio((), {}, False)
+
+
+def test_tick_failed_portfolio_read_is_not_a_miss(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                  no_network: None) -> None:
+    """R22 at tick level: with read_ok=False the tick skips reconcile, so an order the book no longer shows is not
+    missed (no CANCELED, no HALT), however many ticks pass."""
+    ag = _agent(tmp_path, monkeypatch)
+    led = ag.ledger
+    led.reconcile({}, Portfolio((), {}, True), _t(-100))
+    led.before_send(IntentId("i-c"), WALKING_MARKET, "BUY_YES", Micros(400_000), Shares(1_000_000), Prob(0.5),
+                    _t(-100))
+    led.before_cancel(IntentId("i-c"), _t(-90))
+    halts = _spy_halts(ag, monkeypatch)
+    ag.read = FailedPortfolioRead(())  # type: ignore[assignment]
+    for s in (0, 10, 20):
+        ag.read.at = _t(s)  # type: ignore[attr-defined]
+        ag.tick(_t(s))
+    o = led.order(IntentId("i-c"))
+    assert (o.state, o.missed_reads) == (OrderState.PENDING_CANCEL, 0)
+    assert halts == []

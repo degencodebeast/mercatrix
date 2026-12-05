@@ -48,18 +48,9 @@ if TYPE_CHECKING:
 
 SHARE_TOL = 1  # R128: the venue rounds positions to whole micro-shares; sizes are exact integers (R129)
 
-# R15 (Q1): status ranks. An update to a lower rank is stale and is rejected. Two exceptions, both explicit:
-# a cancel REJECTED by the API (PENDING_CANCEL -> OPEN/PARTIAL) and a fill (any live state -> FILLED).
-RANK: dict[OrderState, int] = {
-    OrderState.PENDING_CREATE: 0,
-    OrderState.UNKNOWN_SUBMIT: 0,
-    OrderState.OPEN: 1,
-    OrderState.PARTIAL: 2,
-    OrderState.PENDING_CANCEL: 3,
-    OrderState.CANCELED: 4,
-    OrderState.FILLED: 4,
-    OrderState.FAILED: 4,
-}
+# R15 (Q1): status ranks PENDING_CREATE = UNKNOWN_SUBMIT < OPEN < PARTIAL < PENDING_CANCEL < finished. The
+# transitions below never move an order to a lower rank, with two explicit exceptions: a cancel REJECTED by the
+# API (PENDING_CANCEL -> OPEN/PARTIAL) and a fill (any live state -> FILLED). Guard tests: tests/test_ledger_guards.py.
 FINISHED = frozenset({OrderState.CANCELED, OrderState.FILLED, OrderState.FAILED})
 GONE_FOR_REPRICE = frozenset({OrderState.CANCELED, OrderState.FILLED})  # R23 (H2): both count as gone
 
