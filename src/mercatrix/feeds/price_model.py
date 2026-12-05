@@ -45,11 +45,11 @@ def _check_key(asset: str, venue: str, req: RefRequest) -> None:
 class PriceModelFeed:
     venue: RefVenue
 
-    def __init__(self, asset: Literal["HBAR", "SAUCE"], spot: SpotFeed, vol: EwmaVol | None = None) -> None:
+    def __init__(self, asset: Literal["HBAR", "SAUCE"], spot: SpotFeed, vol: EwmaVol) -> None:
         self.venue = "price_model:HBAR" if asset == "HBAR" else "price_model:SAUCE"
         self.asset = asset
         self.spot = spot
-        self.vol = vol if vol is not None else EwmaVol()
+        self.vol = vol
         self._read: SpotRead | None = None
 
     def refresh(self) -> None:

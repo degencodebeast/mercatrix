@@ -18,6 +18,10 @@ from mercatrix.policy import Policy
 T0 = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
 
 
+def _vol() -> EwmaVol:
+    return EwmaVol(sigma0=0.7, halflife_s=3600.0, floor=0.05)
+
+
 def mkey(asset: str, strike: float, target: datetime) -> RefKey:
     """The key the Identity check builds for a price model reference: strike and target time."""
     return dated_key(RefKey(f"price_model:{asset}", f"{asset}-USD", strike_text(strike)), target)  # type: ignore[arg-type]
@@ -102,7 +106,7 @@ def hbar_req(strike: float = 0.25, days: float = 10.0) -> RefRequest:
 
 def test_price_model_feed_quote_matches_digital() -> None:
     spot = FakeSpot(0.2)
-    vol = EwmaVol(sigma0=0.8, floor=0.0)
+    vol = EwmaVol(sigma0=0.8, halflife_s=3600.0, floor=0.0)
     feed = PriceModelFeed("HBAR", spot, vol)
     feed.refresh()
     q = feed.quote(hbar_req())
@@ -111,7 +115,7 @@ def test_price_model_feed_quote_matches_digital() -> None:
 
 
 def test_price_model_one_instance_per_asset_distinct_venues() -> None:
-    a, b = PriceModelFeed("HBAR", FakeSpot()), PriceModelFeed("SAUCE", FakeSpot())
+    a, b = PriceModelFeed("HBAR", FakeSpot(), _vol()), PriceModelFeed("SAUCE", FakeSpot(), _vol())
     assert (a.venue, b.venue) == ("price_model:HBAR", "price_model:SAUCE")
     assert a.markets()[0].key.venue == "price_model:HBAR"
     with pytest.raises(FeedError):
@@ -120,7 +124,7 @@ def test_price_model_one_instance_per_asset_distinct_venues() -> None:
 
 
 def test_price_model_errors() -> None:
-    feed = PriceModelFeed("HBAR", FakeSpot())
+    feed = PriceModelFeed("HBAR", FakeSpot(), _vol())
     with pytest.raises(FeedError):
         feed.quote(hbar_req())  # no read yet
     feed.refresh()
@@ -129,12 +133,12 @@ def test_price_model_errors() -> None:
     bad = FakeSpot()
     bad.fail = True
     with pytest.raises(FeedError):
-        PriceModelFeed("HBAR", bad).refresh()
+        PriceModelFeed("HBAR", bad, _vol()).refresh()
 
 
 def test_price_model_frozen_spot_time_goes_stale_through_hub() -> None:
     spot = FakeSpot()
-    hub = FeedHub([PriceModelFeed("HBAR", spot)])
+    hub = FeedHub([PriceModelFeed("HBAR", spot, _vol())])
     req = hbar_req()
     hub.poll([req])
     spot.now = T0 + timedelta(seconds=1300)  # venue time unchanged; Chainlink window is 1200 s (R126)
@@ -155,7 +159,7 @@ def test_price_model_vol_learns_from_spot_moves() -> None:
 def test_price_model_quote_carries_model_u() -> None:
     from mercatrix.feeds.price_model import CHAINLINK_LAG_FRAC, SAUCE_CLOSE_FRAC, VOL_BAND
     for asset, frac in (("HBAR", CHAINLINK_LAG_FRAC), ("SAUCE", SAUCE_CLOSE_FRAC)):
-        feed = PriceModelFeed(asset, FakeSpot(0.2), EwmaVol(sigma0=0.8, floor=0.0))  # type: ignore[arg-type]
+        feed = PriceModelFeed(asset, FakeSpot(0.2), EwmaVol(sigma0=0.8, halflife_s=3600.0, floor=0.0))  # type: ignore[arg-type]
         feed.refresh()
         target = T0 + timedelta(days=10)
         q = feed.quote(RefRequest(mkey(asset, 0.25, target), target, 0.25))
@@ -170,7 +174,7 @@ def test_price_model_quote_carries_model_u() -> None:
 
 def test_model_u_near_expiry_finite() -> None:
     for asset in ("HBAR", "SAUCE"):
-        feed = PriceModelFeed(asset, FakeSpot(0.2))  # type: ignore[arg-type]
+        feed = PriceModelFeed(asset, FakeSpot(0.2), _vol())  # type: ignore[arg-type]
         feed.refresh()
         target = T0 + timedelta(seconds=60)
         q = feed.quote(RefRequest(mkey(asset, 0.2, target), target, 0.2))  # spot at the strike, T = 60 s

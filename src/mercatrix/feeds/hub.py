@@ -125,8 +125,8 @@ def make_feeds(p: Policy, rt: RuntimeConfig, transport: httpx.BaseTransport | No
     client = httpx.Client(transport=transport, timeout=p.net_timeout_s)
     return FeedHub([
         DeribitFeed(client, p.net_timeout_s),
-        PriceModelFeed("HBAR", ChainlinkSpot(client, p.net_timeout_s), vol=_vol(p)),
-        PriceModelFeed("SAUCE", SaucerSwapSpot(client, p.net_timeout_s), vol=_vol(p)),
+        PriceModelFeed("HBAR", ChainlinkSpot(client, p.net_timeout_s), _vol(p)),
+        PriceModelFeed("SAUCE", SaucerSwapSpot(client, p.net_timeout_s), _vol(p)),
         PolymarketFeed(client, p.net_timeout_s, metadata_refresh=p.metadata_refresh,
                        max_ref_spread=p.max_ref_spread),
     ])

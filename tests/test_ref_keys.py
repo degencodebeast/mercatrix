@@ -63,7 +63,7 @@ def test_same_strike_two_dates_two_keys(tmp_path: Path) -> None:
     (tmp_path / "h").mkdir()
     hbook, _, (h30,) = _book(tmp_path / "h", (30,), "prism_hbar_dec16")
     h16 = prism_market("prism_hbar_dec16", "h16", BTC_CLOSE)
-    pm = PriceModelFeed("HBAR", None).markets()  # type: ignore[arg-type]
+    pm = PriceModelFeed("HBAR", None, None).markets()  # type: ignore[arg-type]
     a, b = identity_check(h16, pm, hbook, None)[0], identity_check(h30, pm, hbook, None)[0]
     assert a.ref == RefKey("price_model:HBAR", "HBAR-USD@2026-12-16T18:00Z", "0.05")
     assert b.ref == RefKey("price_model:HBAR", "HBAR-USD@2026-12-30T18:00Z", "0.05")

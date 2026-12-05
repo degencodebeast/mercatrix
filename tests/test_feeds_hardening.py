@@ -53,12 +53,12 @@ def _deribit_with(row: dict):  # type: ignore[no-untyped-def]
 
 
 def _hub_hashio() -> tuple[FeedHub, RefRequest]:
-    feed = PriceModelFeed("HBAR", ChainlinkSpot(_client(_hashio_bad), 5.0, clock=lambda: NOW))
+    feed = PriceModelFeed("HBAR", ChainlinkSpot(_client(_hashio_bad), 5.0, clock=lambda: NOW), _vol())
     return FeedHub([feed]), RefRequest(dated_key(RefKey("price_model:HBAR", "HBAR-USD", strike_text(0.05)), TARGET), TARGET, 0.05)
 
 
 def _hub_sauce() -> tuple[FeedHub, RefRequest]:
-    feed = PriceModelFeed("SAUCE", SaucerSwapSpot(_client(_sauce_string_ts), 5.0, clock=lambda: NOW))
+    feed = PriceModelFeed("SAUCE", SaucerSwapSpot(_client(_sauce_string_ts), 5.0, clock=lambda: NOW), _vol())
     return FeedHub([feed]), RefRequest(dated_key(RefKey("price_model:SAUCE", "SAUCE-USD", strike_text(0.009)), TARGET), TARGET, 0.009)
 
 
@@ -121,7 +121,7 @@ def test_price_model_key_per_strike() -> None:
     clock = {"now": NOW}
     rows = [{"closeUsd": 0.007, "timestampSeconds": int(NOW.timestamp())}]
     feed = PriceModelFeed("SAUCE", SaucerSwapSpot(_client(lambda r: httpx.Response(200, json=rows)), 5.0,
-                                                  clock=lambda: clock["now"]))
+                                                  clock=lambda: clock["now"]), _vol())
     hub = FeedHub([feed])
     k_a = dated_key(RefKey("price_model:SAUCE", "SAUCE-USD", strike_text(0.006)), TARGET)
     k_b = dated_key(RefKey("price_model:SAUCE", "SAUCE-USD", strike_text(0.009)), TARGET)
@@ -201,7 +201,7 @@ def test_stale_window_local_time_per_venue() -> None:
     assert hub.is_stale(req.key, NOW + timedelta(seconds=1201), P)
 
 
-def test_make_feeds_ewma_from_policy() -> None:
+def test_price_model_uses_policy_ewma() -> None:
     from mercatrix.feeds.hub import make_feeds
     from mercatrix.runtime import RuntimeConfig  # noqa: F401
     p = Policy(mode="PAPER", ewma_sigma0=0.9, ewma_half_life_s=1800.0, ewma_floor=0.11)
@@ -298,3 +298,13 @@ def _hashio_huge(request: httpx.Request) -> httpx.Response:
 
 def _vol() -> EwmaVol:
     return EwmaVol(sigma0=0.7, halflife_s=3600.0, floor=0.05)
+
+
+def test_ewma_parameters_have_no_defaults() -> None:
+    from mercatrix.feeds.spot import SpotRead  # noqa: F401
+    with pytest.raises(TypeError):
+        EwmaVol()  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        EwmaVol(sigma0=0.7)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        PriceModelFeed("HBAR", None)  # type: ignore[arg-type,call-arg]

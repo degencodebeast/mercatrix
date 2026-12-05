@@ -26,7 +26,7 @@ class EwmaVol:
     elapsed time (rate = r^2 / dt), and the decay uses the elapsed time (half-life in seconds).
     """
 
-    def __init__(self, sigma0: float = 1.0, halflife_s: float = 3600.0, floor: float = 0.05) -> None:
+    def __init__(self, sigma0: float, halflife_s: float, floor: float) -> None:
         if sigma0 <= 0.0 or halflife_s <= 0.0 or floor < 0.0:
             raise ValueError("ewma: sigma0 and half-life must be positive, floor not negative")
         self._rate = sigma0 * sigma0 / YEAR_S  # variance per second

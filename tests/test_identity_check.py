@@ -112,7 +112,7 @@ def test_price_model_ref_adjustable(tmp_path: Path) -> None:
 
     hbar = prism_market("prism_hbar_dec16", "01a21f34-190a-7438-8573-f4f28d5ca552", BTC_CLOSE)
     book, _, reader = book_for(tmp_path)
-    refs = [*PriceModelFeed("HBAR", NoSpot()).markets(), *PriceModelFeed("SAUCE", NoSpot()).markets()]  # type: ignore[arg-type]
+    refs = [*PriceModelFeed("HBAR", NoSpot(), None).markets(), *PriceModelFeed("SAUCE", NoSpot(), None).markets()]  # type: ignore[arg-type]
     res = identity_check(hbar, refs, book, None)
     assert len(reader.calls) == 1  # the venue read only
     assert len(res) == 1
