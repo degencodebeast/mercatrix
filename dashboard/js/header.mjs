@@ -51,13 +51,15 @@ export function renderHeader(ctx, view, startedAtMs, nowMs) {
     ? [["capital", `USD ${status.capital_used_usd} of ${status.capital_cap_usd}`], ["breaker trips", status.breaker_trips], ["open orders", status.open_orders]]
     : [];
   const ageS = status && Number.isFinite(Date.parse(status.at)) ? Math.max(0, Math.round((nowMs - Date.parse(status.at)) / 1000)) : null;
+  const lastAt = (d.rows ?? []).map((r) => Date.parse(r.rec?.t)).filter(Number.isFinite).reduce((a, b) => Math.max(a, b), -Infinity);
+  const lastRecordS = Number.isFinite(lastAt) ? Math.max(0, Math.round((nowMs - lastAt) / 1000)) : null; // the newest record's own time, never made up
   const row3 = h("div", { class: "hdr-row r3", role: "status", "aria-label": "Trading state" },
     h("div", { class: "state" }, h("span", { class: "label" }, "Trading state"),
       ro.flap ? flap(ro.word, { size: "m", accent: ro.accent, key: "state" }) : h("span", { class: ro.accent ? "accent big" : "big" }, ro.word),
       h("span", { class: ro.flap ? "" : "small" }, ro.line), ro.flap ? h("span", { class: "small" }, `cause: ${ro.cause}`) : null,
       h("span", { class: `pulse${p.kind === "warn" ? " warn" : ""}`, id: "pulse" }, p.text)),
     h("div", { class: `facts${stale ? " stale" : ""}` }, facts.map(([k, v]) => h("span", {}, `${k} `, h("b", {}, String(v)), asOf))),
-    h("div", { class: "small ages" }, ageS === null ? "no status time" : `status ${ageS} s old`));
+    h("div", { class: "small ages" }, [ageS === null ? "no status time" : `status ${ageS} s old`, lastRecordS === null ? null : ` · last record ${lastRecordS} s ago`]));
 
   return h("header", { class: "hdr" }, banner, row1, row2, row3,
     d.errors.length ? h("div", { class: "banner" }, d.errors.map((e) => h("div", {}, `Read problem: ${e}`))) : null,

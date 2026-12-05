@@ -308,8 +308,12 @@ export const redrawsOnPoll = (view) => ["board", "audit", "receipts", "markets",
 
 // d2: what a view body shows. The newest record seq, the record count, and the status without its time stamp, and whether it is stale (stale dims the body) (the
 // time moves every poll and the header shows it). Same key, same body: no rewrite, nothing collapses.
+// Fields of /status that change every tick or hold no body content (the header and /live show them): the time stamp, source
+// ages, loss today, LLM spend, the per-market books and reference prices. They stay out of the key.
+export const VOLATILE_STATUS = ["at", "source_ages_s", "loss_today_usd", "llm_spent_usd", "books", "ref_prices"];
 export function redrawKey(_view, d, stale = false) {
-  const { at: _at, ...status } = d.status ?? {};
+  const status = { ...(d.status ?? {}) };
+  for (const k of VOLATILE_STATUS) delete status[k];
   const rows = d.rows ?? [];
   return JSON.stringify([rows.length ? rows[rows.length - 1].seq : null, rows.length, d.starting, stale, status, d.topicCount ?? null, d.topicError ?? null]);
 }
