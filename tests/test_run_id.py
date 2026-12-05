@@ -9,7 +9,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
 from conftest import PAPER_POLICY, REPO_ROOT
+from walking_feeds import use_recorded_feeds
 
 from mercatrix import agent as agent_mod
 from mercatrix.hcslog import JsonlLog, make_record_log, read_paper_log
@@ -40,7 +42,8 @@ def _short(uaid: str) -> str:
     return hashlib.sha256(uaid.encode()).hexdigest()[:8]
 
 
-def test_run_id_on_records(tmp_path: Path, no_network: None) -> None:
+def test_run_id_on_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    use_recorded_feeds(monkeypatch)
     ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
     ag.startup()
     ag.tick(T0)
@@ -61,7 +64,8 @@ def test_run_id_on_records(tmp_path: Path, no_network: None) -> None:
     assert {r["ri"] for r in recs2} == {recs2[0]["ri"]}
 
 
-def test_status_has_ri(tmp_path: Path, no_network: None) -> None:
+def test_status_has_ri(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    use_recorded_feeds(monkeypatch)
     ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
     ag.startup()
     ag.tick(T0)
@@ -83,7 +87,8 @@ def test_record_log_carries_uaid(tmp_path: Path) -> None:
     assert log.latest_config_hash() == h
 
 
-def test_paper_uaid_labelled(tmp_path: Path, no_network: None) -> None:
+def test_paper_uaid_labelled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    use_recorded_feeds(monkeypatch)
     ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
     assert ag.uaid == "uaid:paper:" + ag.run_id
     assert not ag.uaid.startswith("uaid:aid:")

@@ -8,7 +8,9 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from conftest import PAPER_POLICY, REPO_ROOT
+from walking_feeds import use_recorded_feeds
 
 from mercatrix import agent as agent_mod
 from mercatrix.runtime import RuntimeConfig
@@ -43,7 +45,8 @@ class FakeClock:
         return len(self.waits) >= self.stop_after
 
 
-def test_run_loop_ticks(tmp_path: Path, no_network: None) -> None:
+def test_run_loop_ticks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    use_recorded_feeds(monkeypatch)
     ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
     fake = FakeClock(stop_after=3)
     ag.clock, ag.wait = fake.clock, fake.wait
@@ -56,8 +59,9 @@ def test_run_loop_ticks(tmp_path: Path, no_network: None) -> None:
     assert fake.waits == [ag.policy.tick_s] * 3
 
 
-def test_run_loop_late_tick_no_burst(tmp_path: Path, no_network: None) -> None:
+def test_run_loop_late_tick_no_burst(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     """A tick that runs past its period starts the next one at once, then the schedule goes on from there."""
+    use_recorded_feeds(monkeypatch)
     ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
     fake = FakeClock(stop_after=3)
     ag.clock, ag.wait = fake.clock, fake.wait
@@ -75,7 +79,8 @@ def test_run_loop_late_tick_no_burst(tmp_path: Path, no_network: None) -> None:
     assert fake.waits == [0.0, ag.policy.tick_s, ag.policy.tick_s]
 
 
-def test_run_loop_stop_ends(tmp_path: Path, no_network: None) -> None:
+def test_run_loop_stop_ends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    use_recorded_feeds(monkeypatch)
     ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
     ag.stop_loop()
     ag.run()

@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from conftest import PAPER_POLICY
+from walking_feeds import use_recorded_feeds
 
 import mercatrix.identity.check
 from mercatrix import agent as agent_mod
@@ -43,7 +44,7 @@ from mercatrix.risk import RiskGate
 from mercatrix.runtime import RuntimeConfig
 from mercatrix.secrets import Secrets
 from mercatrix.venue.chain import StubChain
-from mercatrix.walking_path import WALKING_MARKET, WALKING_PRISM_MARKET, WALKING_YES_PROB
+from mercatrix.walking_path import WALKING_MARKET, WALKING_PRISM_MARKET, WALKING_REF_KEY
 
 NOW = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
 SEED = "0.0.10942344"
@@ -131,6 +132,7 @@ def _spy_function(monkeypatch: pytest.MonkeyPatch, mod: object, fn: str, calls: 
 
 def test_tick_calls_every_step_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     """Fakes make every step fire once (one market, one Quote); spies record the order (spec 7.1)."""
+    use_recorded_feeds(monkeypatch)
     ag = _build(tmp_path)
     ag.startup()
     calls: list[str] = []
@@ -170,7 +172,8 @@ def _passthrough_recheck(calls: list[str]) -> Callable[..., Decision]:
     return recheck
 
 
-def test_tick_appends_status(tmp_path: Path, no_network: None) -> None:
+def test_tick_appends_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    use_recorded_feeds(monkeypatch)
     ag = _build(tmp_path)
     ag.startup()
     assert list(ag.store.events("status")) == []
@@ -188,7 +191,9 @@ def test_tick_appends_status(tmp_path: Path, no_network: None) -> None:
     assert isinstance(rows, list) and len(rows) == 1
     assert rows[0]["market"] == WALKING_MARKET
     assert rows[0]["last_kind"] == "hold"
-    assert rows[0]["fair"] == WALKING_YES_PROB
+    q = ag.feeds.latest(WALKING_REF_KEY)
+    assert q is not None
+    assert rows[0]["fair"] == q.yes_prob  # F from the recorded Deribit quote (stub pricer passes it through)
 
 
 class TwoMarketRead:
@@ -221,7 +226,8 @@ class OwnBid(OrderLedger):
         return LedgerView(orders=(own,), inventory={}, repricing={})
 
 
-def test_status_has_market_rows(tmp_path: Path, no_network: None) -> None:
+def test_status_has_market_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    use_recorded_feeds(monkeypatch)
     ag = _build(tmp_path)
     ag.startup()
     ag.read = TwoMarketRead()  # type: ignore[assignment]
@@ -243,6 +249,7 @@ def test_status_has_market_rows(tmp_path: Path, no_network: None) -> None:
 def test_e2e_tick_real_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     """R91: build -> startup -> tick through whatever parts are real today; one PAPER tick writes `config`
     then one record, both served by GET /records. Every merge keeps this green."""
+    use_recorded_feeds(monkeypatch)
     from fastapi.testclient import TestClient
 
     from mercatrix.web import make_app
@@ -254,7 +261,9 @@ def test_e2e_tick_real_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no
     recs = _records(tmp_path)
     assert [r["k"] for r in recs] == ["config", out[0].kind.value]
     assert recs[1]["m"] == WALKING_MARKET
-    assert recs[1]["f"] == round(WALKING_YES_PROB * 100, 1)  # F came through the stub FeedHub and pricer
+    q = ag.feeds.latest(WALKING_REF_KEY)
+    assert q is not None
+    assert recs[1]["f"] == round(q.yes_prob * 100, 1)  # F came through the feeds and the pricer
     assert recs[1]["ph"] == ag.policy_hash_hex[:8]
     assert recs[1]["t"] == "2026-12-05T12:00:00Z"
     assert len(list(ag.store.events("status"))) == 1
@@ -267,6 +276,7 @@ def test_e2e_tick_real_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no
 
 def test_factory_swap_through_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     """R90 (01a gate note): a swapped make_strategy changes what Agent.tick does and logs; agent.py unchanged."""
+    use_recorded_feeds(monkeypatch)
     agent_src = Path(agent_mod.__file__).read_bytes()
 
     class RefuseAll:
@@ -297,6 +307,7 @@ class CountingChain(StubChain):
 
 
 def test_paper_never_submits_hcs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    use_recorded_feeds(monkeypatch)
     import mercatrix.venue as venue_mod
 
     chain = CountingChain()
