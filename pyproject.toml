@@ -1,0 +1,26 @@
+[project]
+name = "mercatrix"
+version = "0.1.0"
+description = "The market-making agent that reads the rules before it quotes."
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "anthropic",
+    "hiero-sdk-python==0.3.0",
+    "httpx",
+    "pydantic>=2",
+    "pycryptodome",
+    "fastapi",
+    "uvicorn",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-timeout",
+    "hypothesis",
+    "mypy",
+    "ruff",
+]
+
+[tool.pytest.ini_options]
+timeout = 60
