@@ -23,7 +23,18 @@ test("Failing test: every command in the panel appears verbatim in README.md", (
 test("Failing test: no invented flag, only the kit and ops commands that exist", () => {
   const all = P.COMMANDS.map((c) => c.cmd).join("\n");
   assert.doesNotMatch(all, /--paper|--live/);
-  for (const sub of ["kit init", "kit start", "kit status", "kit stop", "ops approve"]) assert.ok(all.includes(sub), sub);
+  for (const sub of ["kit init", "kit start", "kit status", "kit stop", "ops approve", "ops canary"]) assert.ok(all.includes(sub), sub);
+});
+
+test("Failing test: every ops command runs through uv and the canary row warns LIVE only", () => {
+  const ops = P.COMMANDS.filter((c) => c.cmd.includes("mercatrix.ops"));
+  assert.equal(ops.length, 2);
+  for (const c of ops) { assert.ok(c.cmd.startsWith("uv run python -m mercatrix.ops "), c.cmd); assert.ok(c.warn, c.cmd); }
+  const canary = ops.find((c) => c.cmd.includes("ops canary"));
+  assert.equal(canary.cmd, "uv run python -m mercatrix.ops canary --market <market id> --yes");
+  assert.match(canary.note, /^LIVE only: places one small real bid from YOUR account/);
+  const el = P.renderRunPanel({ copyText: async () => {} });
+  assert.ok(textOf(el).includes(canary.note));
 });
 
 test("Failing test: the panel renders each command as text with one Copy button each", () => {
@@ -66,14 +77,15 @@ test("the ops approve row carries the exact LIVE warning label", () => {
 
 test("the approve warning shows at every width: own line, not in the .run-note column, never hidden", () => {
   const el = P.renderRunPanel({ copyText: async () => {} });
-  let warn = null;
+  const warns = [];
   const inNote = [];
   walk(el, (n) => {
-    if (n.className === "small run-warn") warn = n;
+    if (n.className === "small run-warn") warns.push(n);
     if (String(n.className).includes("run-note")) inNote.push(textOf(n));
   });
-  assert.ok(warn, "a run-warn element");
-  assert.ok(textOf(warn).startsWith("LIVE only: approves a USD 4 USDC"));
+  assert.equal(warns.length, 2, "one run-warn per LIVE row");
+  assert.ok(textOf(warns[0]).startsWith("LIVE only: approves a USD 4 USDC"));
+  assert.ok(textOf(warns[1]).startsWith("LIVE only: places one small real bid"));
   assert.ok(!inNote.some((t) => t.includes("LIVE only")));
   const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
   const rules = [...css.matchAll(/([^{}]*\.run-warn[^{}]*)\{([^}]*)\}/g)];
