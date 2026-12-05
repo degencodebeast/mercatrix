@@ -58,6 +58,7 @@ class Policy:
     breaker_trips_to_halt: int = 3
     balance_tolerance_usd: Usd = Usd(0.05)
     hbar_fee_budget: float = 5.0
+    cash_check_every_s: float = 600.0  # R131: the periodic USDC balance check
     net_timeout_s: float = 8.0
     metadata_refresh: timedelta = timedelta(minutes=30)
     seed_accounts: tuple[str, ...] = ("0.0.10942344",)
@@ -141,6 +142,7 @@ POLICY_RULES: dict[str, Rule] = {
     "veto_timeout_s": _POS,
     "balance_tolerance_usd": _POS,
     "hbar_fee_budget": _POS,
+    "cash_check_every_s": Rule(60.0, True, 3600.0, True),  # R131
     "net_timeout_s": _POS,
     "hedge_min_usd": _POS,
     # R133 pricer fields (spec 7.10; gate-09 M3: a weight floor near 1e-150 underflows or overflows) [I bounds]

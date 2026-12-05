@@ -25,6 +25,8 @@ EventKind = Literal[
     "order_final",  # an own order reached CANCELED, FILLED or FAILED (the ledger rebuilds open orders, R128)
     "position_offset",  # R128: written once, at the account's first-ever good portfolio read
     "pool_absorb",  # R128: growth a HALT could not attribute, kept out of every later claim
+    "cash_check",  # R131: one periodic cash check: balance, expected range, result (ticket 4b)
+    "warning",  # a note for the Operator (R46 HCS fee warning, R131 blind spot); never a Trading state
 ]
 # stop_request, rearm_request and cash_adjust_request data carry a unique "request_id".
 # llm_spend data carries {"bucket": "agent" | "try"}. web writes ONLY stop_request and llm_spend(bucket=try).

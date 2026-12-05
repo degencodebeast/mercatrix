@@ -22,6 +22,7 @@ session_loss_stop_usd = 2.0
 daily_loss_stop_usd = 3.0
 reducing_at_session_loss_frac = 0.5
 balance_tolerance_usd = 0.05
+cash_check_every_s = 600.0
 hedge_min_usd = 2.0
 
 # identity
