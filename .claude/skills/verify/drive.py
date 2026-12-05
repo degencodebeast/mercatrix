@@ -24,7 +24,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "src")]
 HERE = Path(__file__).resolve().parent
-PASS_THROUGH = "risk pass-through (risk stub, test only)"  # L18: never let a stand-in look like a real Quote
 
 
 def port_free(port: int) -> bool:
@@ -33,16 +32,13 @@ def port_free(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) != 0
 
 
-def run_agent(jsonl: Path, store: Path, ticks: int) -> bool:
-    """Run `ticks` Agent ticks in PAPER on a fake clock over the recorded feed transport. While the RiskGate is
-    still a stub (it drops every Quote), the run uses the pass-through test gate of test_e2e_tick_real_parts,
-    so the real strategy's Decision reaches the log; it says so, and returns True. Lifts by itself at 4a."""
+def run_agent(jsonl: Path, store: Path, ticks: int) -> None:
+    """Run `ticks` Agent ticks in PAPER on a fake clock over the recorded feed transport, through the real
+    RiskGate (ticket 4a removed the pass-through test gate)."""
     import pytest
-    from test_tick import ApproveAll
     from walking_feeds import use_recorded_feeds
 
     from mercatrix import agent as agent_mod
-    from mercatrix import risk as risk_mod
     from mercatrix.runtime import RuntimeConfig
     from mercatrix.secrets import Secrets
 
@@ -54,10 +50,6 @@ def run_agent(jsonl: Path, store: Path, ticks: int) -> bool:
         evm_address="0x" + "0" * 40, hcs_topic_id=None, mirror_base_url="https://mirror.invalid", cors_origin=None,
     )
     ag = agent_mod.build(rt, Secrets(role="agent"))
-    pass_through = bool(getattr(risk_mod, "STUB", False))
-    if pass_through:
-        print(PASS_THROUGH)
-        ag.risk = ApproveAll(ag.policy, ag.store)
     state = {"now": datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC), "waits": 0}
 
     def wait(seconds: float) -> bool:
@@ -71,26 +63,18 @@ def run_agent(jsonl: Path, store: Path, ticks: int) -> bool:
     ag.startup()
     ag.run()
     mp.undo()
-    return pass_through
 
 
-def serve(jsonl: Path, port: int, banner: str | None = None):
+def serve(jsonl: Path, port: int):
     import uvicorn
-    from fastapi.responses import FileResponse, HTMLResponse
+    from fastapi.responses import FileResponse
 
     from mercatrix.policy import load_policy
     from mercatrix.web import make_app
 
     p, _ = load_policy(str(ROOT / "policy" / "policy.paper.toml"))
     app = make_app(p, str(jsonl))
-    page = ROOT / "dashboard" / "index.html"
-    if banner is None:
-        app.add_api_route("/", lambda: FileResponse(page), methods=["GET"])
-    else:  # the verify page carries the stand-in label on screen (L18)
-        html = page.read_text().replace(
-            "<body>", f'<body>\n<div id="verify-banner" style="background:#b00;color:#fff;font:bold 18px sans-serif;'
-                      f'padding:8px">{banner}</div>', 1)
-        app.add_api_route("/", lambda: HTMLResponse(html), methods=["GET"])
+    app.add_api_route("/", lambda: FileResponse(ROOT / "dashboard" / "index.html"), methods=["GET"])
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     t = threading.Thread(target=server.run, daemon=True)
     t.start()
@@ -117,8 +101,8 @@ def main() -> int:
     try:
         with tempfile.TemporaryDirectory() as tmp:
             jsonl, store = Path(tmp) / "r.jsonl", Path(tmp) / "s.db"
-            pass_through = run_agent(jsonl, store, a.ticks)
-            server, thread = serve(jsonl, a.port, PASS_THROUGH if pass_through else None)
+            run_agent(jsonl, store, a.ticks)
+            server, thread = serve(jsonl, a.port)
             base = f"http://127.0.0.1:{a.port}"
             recs = json.load(urllib.request.urlopen(base + "/records", timeout=5))
             cfg = [r["rec"] for r in recs if r["rec"].get("k") == "config"]
@@ -137,8 +121,6 @@ def main() -> int:
                 failures.append("run `ri` of the config record not shown in the page")
             if "<tr><td>" not in html:
                 failures.append("no decision row in the page")
-            if pass_through and PASS_THROUGH not in html:
-                failures.append("risk pass-through label not shown in the page")
             print(f"screenshot: {png} ({png.stat().st_size} bytes)")
     except Exception as e:  # noqa: BLE001
         failures.append(f"{type(e).__name__}: {e}")
