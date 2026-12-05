@@ -49,11 +49,10 @@ Dry run first: PAPER. PAPER uses live market books with simulated own orders and
    uv run python -m mercatrix.kit status
    ```
 
-6. Stop it. `--reason` is optional and is recorded with the request. After a runtime halt, `kit rearm` asks the agent to re-arm.
+6. Stop it. `--reason` is optional and is recorded with the request. After a runtime halt, `uv run python -m mercatrix.kit rearm` asks the agent to re-arm (a human decision).
 
    ```sh
    uv run python -m mercatrix.kit stop --reason "end of dry run"
-   uv run python -m mercatrix.kit rearm
    ```
 
 7. Go LIVE only after a PAPER run you trust. LIVE needs a LIVE Policy file, `HCS_TOPIC_ID`, the operator key and a USDC allowance. Both `ops` commands act on YOUR account. Replace `<market id>` with a Prism market id. See [Run your own (PAPER)](#run-your-own-paper) and [deploy/COOLIFY.md](deploy/COOLIFY.md).
