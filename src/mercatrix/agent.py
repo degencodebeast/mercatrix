@@ -56,13 +56,15 @@ from mercatrix.domain import (
     StateChange,
     Status,
     Strategy,
+    SubmitResult,
+    TradingState,
     Usd,
 )
 from mercatrix.executor import Executor
 from mercatrix.feeds.hub import FeedHub
 from mercatrix.hcslog import RecordLog
 from mercatrix.identity.rules import RuleBook
-from mercatrix.ledger import OrderLedger
+from mercatrix.ledger import OrderLedger, RepriceOutcome
 from mercatrix.policy import Policy
 from mercatrix.pricer import PriceBook
 from mercatrix.records import RecordFields, encode, iso_utc, run_ref
@@ -182,8 +184,8 @@ class Agent:
         portfolio = self.read.get_portfolio(self.rt.evm_address or "")
         if portfolio.read_ok:
             problems = self.ledger.reconcile(books, portfolio, now)
-            if problems:
-                changes.append(self.risk.halt("reconcile_mismatch", "; ".join(problems)))
+            if problems:  # R18 (Q-02-1): one halt, cause by rank, every problem in the detail
+                changes.append(self.risk.halt(ledger_mod.halt_cause(problems), ledger_mod.halt_detail(problems)))
         else:
             self.ledger.on_read_failed()
         due = self.ledger.due_resends(now)
@@ -218,9 +220,22 @@ class Agent:
                     d = _veto_hold(d, res.code)
             final.append((d, rv))
 
-        for d, _ in final:
-            if d.kind in ACTING_KINDS:
-                self.ex.apply(d)
+        # R23 (Q-02-4): a market `ready` at tick start ends its Reprice in this tick, whatever the place phase
+        # did; an executor exception still clears the tags (outcome `error`) and then propagates.
+        ready = {mk: rid for mk, (st, rid) in view.repricing.items() if st == "ready"}
+        sent: dict[MarketId, list[SubmitResult]] = {}
+        try:
+            for d, _ in final:
+                if d.kind in ACTING_KINDS:
+                    placed = self.ex.apply(d)
+                    if d.kind == DecisionKind.REPRICE and d.reprice_phase == "place":
+                        sent[d.market] = list(placed)
+        except BaseException:
+            for mk, rid in ready.items():
+                self.ledger.reprice_finished(mk, rid, "error", now)
+            raise
+        for mk, rid in ready.items():
+            self.ledger.reprice_finished(mk, rid, self._reprice_outcome(mk, decisions, final, sent), now)
 
         for c in changes:
             self._submit(c, {"ri": self.ri})
@@ -233,6 +248,33 @@ class Agent:
         return [d for d, _ in final]
 
     # --- tick helpers -------------------------------------------------------------------------
+
+    def _reprice_outcome(
+        self,
+        m: MarketId,
+        decided: Sequence[Decision],
+        final: Sequence[tuple[Decision, dict[str, str] | None]],
+        sent: dict[MarketId, list[SubmitResult]],
+    ) -> RepriceOutcome:
+        """How the place phase of a `ready` market ended this tick (R23, Q-02-4)."""
+        place = next((d for d, _ in final if d.market == m and d.kind == DecisionKind.REPRICE
+                      and d.reprice_phase == "place"), None)
+        if place is None:
+            proposed = any(d.market == m and d.kind == DecisionKind.REPRICE for d in decided)
+            in_final = any(d.market == m for d, _ in final)
+            return "gate_drop" if proposed and not in_final else "hold"  # incl. a veto Hold
+        legs = 0 if place.quote is None else (place.quote.bid is not None) + (place.quote.ask is not None)
+        results = sent.get(m, [])
+        ok = sum(r.status != "REJECTED" for r in results)
+        if legs and ok == legs:
+            return "placed"
+        if self.risk.state()[0] == TradingState.HALTED:
+            return "stopped"  # a stop came between or before the legs (R40)
+        if ok:
+            return "partial"
+        if results:
+            return "error"  # every leg sent was rejected
+        return "would_cross"  # nothing sent: the executor's pre-send checks held every leg
 
     def _identity(self, markets: Sequence[PrismMarket], now: datetime) -> dict[MarketId, list[IdentityResult]]:
         """Identity check for new or refreshed markets only (changed text, or older than metadata_refresh)."""

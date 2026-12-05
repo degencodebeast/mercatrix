@@ -110,14 +110,19 @@ class Proceed(Reviewer):
 
 
 class OneResendDue(OrderLedger):
+    """One resend due, and the walking market `ready` (so the tick ends its Reprice, R23 Q-02-4)."""
+
     def due_resends(self, now: datetime) -> list[IntentId]:
         return [IntentId("i-old")]
+
+    def view(self) -> LedgerView:
+        return LedgerView(orders=(), inventory={}, repricing={WALKING_MARKET: ("ready", IntentId("i-r"))})
 
 
 TICK_ORDER = [
     "agent.apply_requests", "read.get_markets", "identity_check", "ref_requests", "feeds.poll", "read.get_book",
     "tracker.observe", "ledger.reconcile", "ex.resend_cancels", "fair_price", "strategy.decide", "risk.check",
-    "reviewer.review", "recheck", "ex.apply", "log.submit", "store.append",
+    "reviewer.review", "recheck", "ex.apply", "ledger.reprice_finished", "log.submit", "store.append",
 ]
 
 
