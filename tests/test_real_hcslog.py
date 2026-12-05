@@ -6,6 +6,9 @@ import shutil
 from datetime import timedelta
 from pathlib import Path
 
+import httpx
+import pytest
+
 from conftest import LIVE_POLICY
 from test_tick import NOW
 
@@ -15,7 +18,8 @@ from mercatrix.hcslog import HcsLog
 from mercatrix.policy import load_policy
 from mercatrix.secrets import Secrets
 from mercatrix.store import SqliteStore
-from mercatrix.venue.chain import MirrorError
+from mercatrix.domain import Usd
+from mercatrix.venue.chain import HieroChain, MirrorError
 from mercatrix.venue.fake import FakeChain
 from mercatrix.venue.signer import AllowlistSigner
 
@@ -120,3 +124,24 @@ def test_read_error_retries_once_after_another_failure() -> None:
     log = HcsLog(TOPIC, chain, UAID)
     assert log.last_sequence() is None and len(calls) == 1
     assert log.read_error() is not None and len(calls) == 2
+
+
+@pytest.mark.parametrize(("status", "requests_seen"), [(403, 1), (429, 1), (503, 2)])
+def test_read_error_retry_through_the_real_chain_mirror_read(status: int, requests_seen: int,
+                                                              no_network: None) -> None:
+    """The no-retry rule through HieroChain's real mirror read: HTTP 403 and 429 keep the first error with one
+    request; 503 is retried once (two requests). Fails if the MirrorError message format drifts."""
+    seen: list[str] = []
+
+    def mirror(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(status)
+
+    signer = AllowlistSigner(Secrets(role="agent"), {}, Usd(4.0), account_id="0.0.1")
+    chain = HieroChain("mainnet", "0.0.1", "https://mirror.invalid", "0.0.456858", "0.0.10942279", Usd(4.0), signer,
+                       5.0, transport=httpx.MockTransport(mirror))
+    log = HcsLog(TOPIC, chain, UAID)
+    assert log.last_sequence() is None and len(seen) == 1
+    assert log.read_error() is not None and len(seen) == requests_seen
+    if status != 503:
+        assert log.read_error() is not None and len(seen) == 1  # asked again: still one request
