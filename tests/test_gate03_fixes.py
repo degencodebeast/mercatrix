@@ -203,17 +203,45 @@ def test_second_leg_error_cancels_first_leg(tmp_path: Path, where: str, no_netwo
     assert r.ex.take_halts() == []
 
 
-@pytest.mark.parametrize("cancel_status", [503, 400])  # UNKNOWN, REJECTED
-def test_second_leg_error_cancel_fails_halts(tmp_path: Path, cancel_status: int, no_network: None) -> None:
-    """If the cancel of the first leg fails or its result is unknown: HALT reconcile_mismatch, no blind retry."""
+@pytest.mark.parametrize("cancel_fault", ["unknown_503", "raises"])
+def test_second_leg_error_cancel_fails_halts(tmp_path: Path, cancel_fault: str, no_network: None) -> None:
+    """Q-03-7: an UNKNOWN cancel result or an exception from the cancel -> HALT reconcile_mismatch, one try only.
+    (A REJECTED cancel is not a HALT: test_second_leg_fail_rejected_cancel_back_to_open.)"""
     r = rig(tmp_path)
     _boom_on_second(r, "new_intent_id")
-    r.fake.fail_next[w.CANCEL_INTENT] = [cancel_status]
+    if cancel_fault == "unknown_503":
+        r.fake.fail_next[w.CANCEL_INTENT] = [503]
+    else:
+        def boom(*a: object, **k: object) -> object:
+            raise RuntimeError("cancel blew up")
+
+        r.orders.cancel = boom  # type: ignore[method-assign]
     r.ex.apply(quote(400_000, 600_000))
-    assert r.fake.requests.count(w.CANCEL_INTENT) == 1  # one try, no retry
+    assert r.fake.requests.count(w.CANCEL_INTENT) == (1 if cancel_fault == "unknown_503" else 0)  # no retry
     (h,) = r.ex.take_halts()
     assert h[0] == "reconcile_mismatch" and r.fake.places[0].tx_id in h[1]
     assert r.ex.take_halts() == []  # drained once
+
+
+@pytest.mark.parametrize("path", ["leg_error", "leg_rejected"])
+def test_second_leg_fail_rejected_cancel_back_to_open(tmp_path: Path, path: str, no_network: None) -> None:
+    """Q-03-7, R15 (FIX OrderCancelReject leaves the order in its prior state): a REJECTED cancel of the first leg
+    returns it to OPEN, with no HALT, on both the leg-error path and the normal fail path. The R23 window ends;
+    the next tick may cancel again, and reconcile handles a fill."""
+    from mercatrix.domain import OrderState
+
+    r = rig(tmp_path)
+    if path == "leg_error":
+        _boom_on_second(r, "new_intent_id")
+    else:
+        r.fake.fail_next[w.CREATE_INTENT] = [0, 400]  # leg 2 REJECTED
+    r.fake.fail_next[w.CANCEL_INTENT] = [400]  # the cancel of leg 1 is REJECTED
+    r.ex.apply(quote(400_000, 600_000))
+    first = IntentId(r.fake.places[0].tx_id)
+    assert r.fake.requests.count(w.CANCEL_INTENT) == 1
+    assert r.ex.take_halts() == []
+    assert r.ledger.order(first).state == OrderState.OPEN
+    assert r.fake.state(first) == "OPEN"
 
 
 @pytest.mark.parametrize("cancel_fails", [False, True])
