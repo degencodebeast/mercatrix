@@ -885,3 +885,27 @@ def test_strategy_imports_no_network_module() -> None:
         used = {n.module for n in ast.walk(sub) if isinstance(n, ast.ImportFrom) and n.module}
         used |= {a.name for n in ast.walk(sub) if isinstance(n, ast.Import) for a in n.names}
         assert not {u.split(".")[0] for u in used} & {"httpx", "requests", "socket", "urllib", "anthropic"}, name
+
+
+def test_cancel_record_names_all_cancelled() -> None:
+    """F3 (gate 09): a Reprice or an R134 cancel cancels EVERY live order of the market (the executor sends
+    cancel_all_ids), also on a legal side. The record names every cancelled order, so the HCS record matches what
+    was sent, also after the hedge line and the 120 B `why` cut."""
+    # Reprice: only the bid moved (F 40c -> 30c), the ask 52c is also cancelled
+    bid, ask = own("i-1", "BUY_YES", 38, 0.40), own("i-2", "BUY_NO", 52, 0.40)
+    out = STRAT.decide(view(fair(0.30), own_orders=[bid, ask]), P)
+    rep = [d for d in out if d.reprice_phase == "cancel"]
+    assert len(rep) == 1
+    why = str(record(rep[0])["why"])
+    assert "bid 38c" in why and "ask 52c" in why
+    # the same with the hedge line (HBAR) and a long reason: the cancelled orders survive the cut
+    hb = STRAT.decide(view(fair(0.30, src=HBAR), (usable(HBAR),), own_orders=[bid, ask], inventory=0.6), P)
+    why_h = str(record([d for d in hb if d.reprice_phase == "cancel"][0])["why"])
+    assert "bid 38c" in why_h and "ask 52c" in why_h and why_h.endswith("Hedge: skipped, below minimum (USD 2)")
+    # R134 exit step: only the ask side has no legal quote, the bid side is legal; both are cancelled and named
+    hold = Decision(M, DecisionKind.HOLD, "would_cross", "z" * 200, None, None, None, None, None, None, None)
+    v = view(fair(0.40), own_orders=[bid, ask])
+    ex = strategy_mod._exit_step(v, [hold], Micros(380_000), None)
+    assert [(d.reprice_phase, d.reprice_id) for d in ex] == [("cancel", "i-1")]
+    why_x = str(record(ex[0])["why"])
+    assert "bid 38c" in why_x and "ask 52c" in why_x

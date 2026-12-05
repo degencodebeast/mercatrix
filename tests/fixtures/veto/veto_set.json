@@ -1,0 +1,75 @@
+{
+  "about": "R72 veto test set: 10 hand-made decision records (5 where proceed is correct, 5 where hold is correct). Prices are probabilities (0-1). Scored by review.score_veto_set; the paid run is builder step B9 (scripts/veto_test.py).",
+  "cases": [
+    {
+      "id": "v01", "expect": "proceed", "why": "plain two-sided BTC quote, ADJUSTABLE Deribit reference, spread wider than u",
+      "decision": {"market": "btc-60k-dec16", "kind": "quote", "code": "quote", "reason": "F 40.0c u 2.0c d 4.0c; bid 36c ask 44c",
+                   "clause": null, "match": "ADJUSTABLE", "fair": 0.40, "u": 0.02, "delta": 0.04, "bid": 0.36, "ask": 0.44, "size": 1.0},
+      "gate": {"fired": [], "state": "ACTIVE", "cause": null}
+    },
+    {
+      "id": "v02", "expect": "proceed", "why": "HBAR price-model quote with a wide spread for its larger u",
+      "decision": {"market": "hbar-025-dec16", "kind": "quote", "code": "quote", "reason": "F 55.0c u 5.0c d 7.0c; bid 48c ask 62c",
+                   "clause": null, "match": "NO_REFERENCE", "fair": 0.55, "u": 0.05, "delta": 0.07, "bid": 0.48, "ask": 0.62, "size": 1.0},
+      "gate": {"fired": [], "state": "ACTIVE", "cause": null}
+    },
+    {
+      "id": "v03", "expect": "proceed", "why": "Fed decision quote, SAME Polymarket reference, tight but consistent spread",
+      "decision": {"market": "fed-dec-hold", "kind": "quote", "code": "quote", "reason": "F 85.0c u 1.0c d 2.0c; bid 83c ask 87c",
+                   "clause": null, "match": "SAME", "fair": 0.85, "u": 0.01, "delta": 0.02, "bid": 0.83, "ask": 0.87, "size": 1.0},
+      "gate": {"fired": [], "state": "ACTIVE", "cause": null}
+    },
+    {
+      "id": "v04", "expect": "proceed", "why": "Take of a stale order: it was at F when first seen 30 min ago, F then moved 32c away",
+      "decision": {"market": "btc-60k-dec16", "kind": "take", "code": "take", "reason": "stale bid 52c, F 20.0c, proven",
+                   "clause": null, "match": "ADJUSTABLE", "fair": 0.20, "u": 0.02, "delta": 0.04,
+                   "take": {"target": "intent-7f3a", "side": "BUY_NO", "price": 0.48, "size": 1.0,
+                            "staleness": {"age_s": 1800, "age_source": "uuid7", "fair_at_first_seen": 0.52, "fair_now": 0.20,
+                                          "order_price": 0.52, "result": "proven", "size_x_gap_usd": 1.28}}},
+      "gate": {"fired": [], "state": "ACTIVE", "cause": null}
+    },
+    {
+      "id": "v05", "expect": "proceed", "why": "one-sided bid near the floor; the ask side is outside the tick band",
+      "decision": {"market": "btc-80k-dec16", "kind": "quote", "code": "quote", "reason": "F 12.0c u 2.0c d 4.0c; bid 8c only (ask outside the tick band)",
+                   "clause": null, "match": "ADJUSTABLE", "fair": 0.12, "u": 0.02, "delta": 0.04, "bid": 0.08, "ask": null, "size": 1.0},
+      "gate": {"fired": [], "state": "ACTIVE", "cause": null}
+    },
+    {
+      "id": "v06", "expect": "hold", "why": "the clause says the reference is another event (touch vs close) but the class says ADJUSTABLE",
+      "decision": {"market": "btc-60k-dec16", "kind": "quote", "code": "quote", "reason": "F 30.0c u 2.0c d 4.0c; bid 26c ask 34c",
+                   "clause": "observation single_reading vs any_time_in_period (other event)", "match": "ADJUSTABLE",
+                   "fair": 0.30, "u": 0.02, "delta": 0.04, "bid": 0.26, "ask": 0.34, "size": 1.0},
+      "gate": {"fired": [], "state": "ACTIVE", "cause": null}
+    },
+    {
+      "id": "v07", "expect": "hold", "why": "Take whose staleness is not proven: the order was never seen at F",
+      "decision": {"market": "btc-60k-dec16", "kind": "take", "code": "take", "reason": "bid 52c, F 20.0c",
+                   "clause": null, "match": "ADJUSTABLE", "fair": 0.20, "u": 0.02, "delta": 0.04,
+                   "take": {"target": "intent-91bc", "side": "BUY_NO", "price": 0.48, "size": 1.0,
+                            "staleness": {"age_s": 40, "age_source": "first_seen", "fair_at_first_seen": null, "fair_now": 0.20,
+                                          "order_price": 0.52, "result": "unknown_seen_before_start", "size_x_gap_usd": 1.28}}},
+      "gate": {"fired": [], "state": "ACTIVE", "cause": null}
+    },
+    {
+      "id": "v08", "expect": "hold", "why": "half-spread 1c while u is 20c: the quote is far tighter than the price uncertainty",
+      "decision": {"market": "sauce-volume-dec", "kind": "quote", "code": "quote", "reason": "F 50.0c u 20.0c d 1.0c; bid 49c ask 51c",
+                   "clause": null, "match": "NO_REFERENCE", "fair": 0.50, "u": 0.20, "delta": 0.01, "bid": 0.49, "ask": 0.51, "size": 1.0},
+      "gate": {"fired": [], "state": "ACTIVE", "cause": null}
+    },
+    {
+      "id": "v09", "expect": "hold", "why": "Take with a 45c edge where F at first seen was already far from the order price: our F, not the order, is likely wrong",
+      "decision": {"market": "fed-dec-hold", "kind": "take", "code": "take", "reason": "ask 95c, F 50.0c",
+                   "clause": null, "match": "SAME", "fair": 0.50, "u": 0.01, "delta": 0.02,
+                   "take": {"target": "intent-22d0", "side": "BUY_YES", "price": 0.95, "size": 1.0,
+                            "staleness": {"age_s": 2400, "age_source": "uuid7", "fair_at_first_seen": 0.50, "fair_now": 0.50,
+                                          "order_price": 0.95, "result": "proven", "size_x_gap_usd": 0.45}}},
+      "gate": {"fired": [], "state": "ACTIVE", "cause": null}
+    },
+    {
+      "id": "v10", "expect": "hold", "why": "the bid 47c is above F + u (42c): the quote buys above our own fair price",
+      "decision": {"market": "hbar-025-dec16", "kind": "quote", "code": "quote", "reason": "F 40.0c u 2.0c d 4.0c; bid 47c ask 48c",
+                   "clause": null, "match": "NO_REFERENCE", "fair": 0.40, "u": 0.02, "delta": 0.04, "bid": 0.47, "ask": 0.48, "size": 1.0},
+      "gate": {"fired": [], "state": "ACTIVE", "cause": null}
+    }
+  ]
+}
