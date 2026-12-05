@@ -2,6 +2,7 @@
 import { s } from "./dom.mjs";
 import { cents, kindWord, ACCENT_KINDS, orderLines, ageText, probToCents } from "./model.mjs";
 import { utc } from "./dom.mjs";
+import { crosshairLayer, wireCrosshair, marksOf } from "./crosshair.mjs";
 
 const INK = "var(--ink)";
 const INK2 = "var(--ink2)";
@@ -220,5 +221,17 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   }
   g.push(s("text", { x: R, y: AX - 8, "text-anchor": "middle", style: "font-weight:700" }, `NOW ${utc(new Date(nowMs).toISOString())}`));
   g.push(s("line", { x1: L, x2: R, y1: B + 8, y2: B + 8, style: `stroke:${INK}` }));
-  return s("svg", { viewBox: `0 0 ${W} ${AX + (depth ? 24 : 12)}`, role: "img", "aria-label": "Market timeline: fair price with its band, our orders with their age, one marker per decision, spaced by time to now" }, ...g);
+
+  // the crosshair (item 2b): lines for the pointer, snapping to our standing orders and the fair price
+  const viewH = AX + 34;
+  const lines = [["bid", "our bid", orders.bid.standing?.price], ["ask", "our ask", orders.ask.standing?.price], ["fair", "fair", lastF?.f]]
+    .filter(([, , price]) => typeof price === "number" && Number.isFinite(price)).map(([id, name, price]) => ({ id, name, price }));
+  const geom = { L, R, plotL: L + 8, TOP, B, H, AX, lo, range, t0, span, lines, viewW: W, viewH, xOfMs: x };
+  const layer = crosshairLayer(geom);
+  g.push(layer.group, layer.readout);
+  const svg = s("svg", { viewBox: `0 0 ${W} ${viewH}`, role: "group", tabindex: "0", "aria-label": "Market timeline: fair price with its band, our orders with their age, one marker per decision, spaced by time to now. Arrow keys move between records." }, ...g);
+  const marks = marksOf(points, geom, (p) => `${p.kind === "state" ? "STATE" : kindWord(p.kind)} #${p.seq}`);
+  wireCrosshair(svg, geom, layer, { marks, selSeq, memo: opts.crosshairMemo ?? null });
+  svg.xhGeom = geom;
+  return svg;
 }

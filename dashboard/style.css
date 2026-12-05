@@ -142,6 +142,16 @@ dl.kv dd .sub { display: block; font-size: 12.5px; color: var(--ink2); }
 /* timeline */
 .tl svg { width: 100%; height: auto; display: block; }
 .tl .note { font-size: 12px; color: var(--ink2); margin-top: 4px; }
+.tl svg:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.tl .xh-line { stroke: var(--ink2); stroke-width: 1; stroke-dasharray: 3 3; }
+.tl .xh-prect, .tl .xh-trect { fill: var(--paper); stroke: var(--ink2); stroke-width: 1; }
+.tl .xh-ptext, .tl .xh-ttext { fill: var(--ink); font-size: 11px; font-weight: 600; }
+.tl .xh-readout { fill: var(--ink); font-size: 12px; font-weight: 600; }
+.tl .snap-bid .xh-prect { stroke: var(--ink); stroke-width: 2; }
+.tl .snap-ask .xh-prect { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 4 2; }
+.tl .snap-fair .xh-prect { stroke: var(--accent); stroke-width: 2; }
+.tl .snap-bid .xh-h, .tl .snap-ask .xh-h { stroke: var(--ink); }
+.tl .snap-fair .xh-h { stroke: var(--accent); }
 
 /* tables, panels */
 table.t { border-collapse: collapse; width: 100%; font-size: 13px; }

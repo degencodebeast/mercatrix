@@ -246,9 +246,11 @@ function liveNote(st) {
     st.still ? h("p", { class: "note" }, "Still frame: your system asks for less motion. Reload the page to read again.") : null);
 }
 
+const xhMemo = { market: null, pos: null }; // the crosshair stays across a live-frame redraw of the same market's chart
 export function renderTimeline(ctx) {
   lastCtx = ctx;
   const rec = ctx.selRec.rec;
+  if (xhMemo.market !== rec.m) { xhMemo.market = rec.m; xhMemo.pos = null; }
   if (live) void live.watch(rec.m);
   const st = live ? live.state() : { data: null };
   const row = ctx.rows.find((r) => r.market === rec.m);
@@ -258,7 +260,7 @@ export function renderTimeline(ctx) {
       h("span", { class: "small" }, "fair price and band, our orders with their age, one marker per decision of this market")),
     h("div", { class: "scroll" }, timelineSvg(pts, row, null, ctx.selRec.seq, {
       nowMs: ctx.nowMs ?? Date.now(), txUrl: (tx) => hashscanTx(ctx, tx), live: row?.hasStatus ? { bid: row.ourBid, ask: row.ourAsk } : {},
-      depth: st.data ?? null })),
+      depth: st.data ?? null, crosshairMemo: xhMemo })),
     liveNote(st),
     h("p", { class: "note" }, "The time axis is to scale. The right edge is now. Markers are only this market's decisions."));
 }

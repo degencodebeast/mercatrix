@@ -82,7 +82,7 @@ test("25-2b: a mouse over the chart shows the lines and tags with real values; l
   const { svg, g } = drawn();
   svg.listeners.pointermove({ clientX: 426, clientY: 98, pointerType: "mouse" });
   assert.equal(shown(svg), true);
-  assert.equal(textOf(find(svg, "xh-ttext")), "14:05:00".replace("14:05:00", textOf(find(svg, "xh-ttext")))); // set from the scale (checked below by value)
+
   const c = X.crosshairAt(g, 426, 98);
   assert.equal(textOf(find(svg, "xh-ttext")), c.timeLabel.replace(" UTC", ""));
   assert.equal(textOf(find(svg, "xh-ptext")), c.priceLabel);
@@ -153,4 +153,13 @@ test("25-2b: a redraw keeps the crosshair where the pointer is (a live frame swa
   assert.equal(shown(b.svg), true);
   b.svg.listeners.pointerleave({ pointerType: "mouse" });
   assert.equal(shown(drawn({ crosshairMemo: memo }).svg), false);
+});
+
+test("25-2b: scrolled chart (390 px): the readout and the price tag move with the scroll so they stay in view", () => {
+  const { svg, g } = drawn();
+  svg.parentNode = { scrollLeft: 100 };
+  svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: g.viewW / 2, height: g.viewH / 2 }); // drawn at half size: 100 px of scroll = 200 view-box units
+  svg.listeners.pointermove({ clientX: 213, clientY: 49, pointerType: "mouse" });
+  assert.equal(Number(find(svg, "xh-readout").attrs.x), g.L + 200);
+  assert.equal(Number(find(svg, "xh-ptext").attrs.x), g.L - 8 + 200);
 });
