@@ -148,3 +148,36 @@ def test_policy_is_frozen() -> None:
     p, _ = load_policy(str(PAPER_POLICY))
     with pytest.raises(AttributeError):
         p.capital_cap_usd = 100.0  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    ("line_start", "bad"),
+    [
+        ("take_live", 'take_live = "false"'),
+        ("capital_cap_usd", 'capital_cap_usd = "4"'),
+        ("capital_cap_usd", "capital_cap_usd = -400.0"),
+        ("session_loss_stop_usd", "session_loss_stop_usd = true"),
+        ("stale_resume_ticks", "stale_resume_ticks = 3.5"),
+        ("breaker_trips_to_halt", "breaker_trips_to_halt = true"),
+        ("tick_s", "tick_s = -10.0"),
+        ("review_cooldown", "review_cooldown = -600"),
+        ("prism_contract_id", "prism_contract_id = 10942279"),
+        ("seed_accounts", "seed_accounts = [1]"),
+        ("delta_min", 'delta_min = "0.02"'),
+    ],
+)
+def test_policy_rejects_wrong_types(tmp_path: Path, line_start: str, bad: str) -> None:
+    lines = [bad if ln.startswith(line_start + " ") else ln for ln in PAPER_POLICY.read_text().splitlines()]
+    f = tmp_path / "bad.toml"
+    f.write_text("\n".join(lines) + "\n")
+    with pytest.raises(ValueError, match=line_start):
+        load_policy(str(f))
+
+
+def test_policy_float_field_accepts_int(tmp_path: Path) -> None:
+    lines = ["capital_cap_usd = 4" if ln.startswith("capital_cap_usd ") else ln
+             for ln in PAPER_POLICY.read_text().splitlines()]
+    f = tmp_path / "int.toml"
+    f.write_text("\n".join(lines) + "\n")
+    p, _ = load_policy(str(f))
+    assert p.capital_cap_usd == 4.0 and isinstance(p.capital_cap_usd, float)
