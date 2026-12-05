@@ -1,0 +1,150 @@
+"""R3, R4: Policy file, its hash and its shipped values."""
+
+from __future__ import annotations
+
+import os
+import re
+import stat
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+from conftest import LIVE_POLICY, PAPER_POLICY
+from mercatrix.policy import Policy, load_policy, policy_file_writable, policy_hash
+
+
+def test_policy_hash_stable(no_network: None, tmp_path: Path) -> None:
+    text = PAPER_POLICY.read_text()
+    h1 = policy_hash(text)
+    h2 = policy_hash(text)
+    assert h1 == h2
+    assert re.fullmatch(r"[0-9a-f]{64}", h1)
+    # load_policy gives the same hash as policy_hash over the same bytes
+    _, h3 = load_policy(str(PAPER_POLICY))
+    assert h3 == h1
+    # TOML layout (comments, key order) is not part of the hash: canonical JSON of the parsed file
+    copy = tmp_path / "p.toml"
+    lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("#")]
+    copy.write_text("\n".join(reversed(lines)) + "\n")
+    assert load_policy(str(copy))[1] == h1
+    # the two shipped files differ only in mode, and their hashes differ
+    assert load_policy(str(LIVE_POLICY))[1] != h1
+
+
+def _every_value_line(text: str) -> list[tuple[int, str, str]]:
+    out = []
+    for i, ln in enumerate(text.splitlines()):
+        m = re.match(r"^(\w+)\s*=\s*(.+?)\s*(#.*)?$", ln)
+        if m:
+            out.append((i, m.group(1), m.group(2)))
+    return out
+
+
+def _changed(value: str) -> str:
+    if value in ("true", "false"):
+        return "false" if value == "true" else "true"
+    if value.startswith('"'):
+        return '"PAPERX"' if value == '"PAPER"' else value[:-1] + 'x"'
+    if value.startswith("["):
+        return '["0.0.1"]'
+    if "." in value:
+        return repr(float(value) + 0.5)
+    return str(int(value) + 1)
+
+
+def test_policy_hash_changes_on_any_field() -> None:
+    text = PAPER_POLICY.read_text()
+    base = policy_hash(text)
+    lines = text.splitlines()
+    fields = _every_value_line(text)
+    assert len(fields) == len(Policy.__dataclass_fields__)
+    seen = set()
+    for i, _key, value in fields:
+        changed = lines.copy()
+        changed[i] = changed[i].replace(value, _changed(value), 1)
+        h = policy_hash("\n".join(changed))
+        assert h != base
+        assert h not in seen
+        seen.add(h)
+
+
+def test_policy_file_not_writable(tmp_path: Path) -> None:
+    f = tmp_path / "policy.toml"
+    f.write_text(PAPER_POLICY.read_text())
+    assert policy_file_writable(str(f)) is True
+    os.chmod(f, 0o444)
+    try:
+        if os.geteuid() == 0:
+            pytest.skip("root ignores file modes")
+        assert policy_file_writable(str(f)) is False
+    finally:
+        os.chmod(f, stat.S_IRUSR | stat.S_IWUSR)
+
+
+def test_policy_defaults() -> None:
+    p, h = load_policy(str(PAPER_POLICY))
+    assert p.mode == "PAPER"
+    # R4 values, written out here (not read from the dataclass defaults)
+    assert p.capital_cap_usd == 4.0
+    assert p.unit_usd == 1.0
+    assert p.max_inventory_usd_per_market == 1.0
+    assert p.session_loss_stop_usd == 2.0
+    assert p.daily_loss_stop_usd == 3.0
+    assert p.reducing_at_session_loss_frac == 0.5
+    assert p.delta_min == 0.02
+    assert p.tick_s == 10.0
+    assert p.stale_reference_s == 120.0
+    assert p.stale_resume_ticks == 3
+    assert p.stale_pulls_per_hour_trip == 3
+    assert p.breaker_trips_to_halt == 3
+    assert p.gone_after_missed_reads == 2
+    assert p.pending_lookup_after_s == 5.0
+    assert p.reprice_min_ticks == 1
+    assert p.reprice_toward_min == 0.01
+    assert p.cancel_resend_after_s == 60.0
+    assert p.cancel_resend_max == 3
+    assert p.take_edge_minus_u == 0.20
+    assert p.take_min_order_age == timedelta(minutes=10)
+    assert p.take_per_market_every == timedelta(hours=1)
+    assert p.take_live is False
+    assert p.hold_log_every == timedelta(minutes=15)
+    assert p.balance_tolerance_usd == 0.05
+    assert p.hbar_fee_budget == 5.0
+    assert p.net_timeout_s == 8.0
+    assert p.metadata_refresh == timedelta(minutes=30)
+    assert p.max_gap_h == 72.0
+    assert p.llm_cap_agent_usd == 4.0
+    assert p.llm_cap_try_usd == 1.0
+    assert p.veto_timeout_s == 20.0
+    assert p.review_cooldown == timedelta(minutes=10)
+    assert p.seed_accounts == ("0.0.10942344",)
+    assert p.prism_contract_id == "0.0.10942279"
+    assert p.usdc_token_id == "0.0.456858"
+    assert p.hedge_min_usd == 2.0
+    assert p.cancel_all_timeout_s == 60.0
+    # the file sets every field (no silent dataclass default), and each is inside the hash
+    assert {k for _, k, _ in _every_value_line(PAPER_POLICY.read_text())} == set(Policy.__dataclass_fields__)
+    assert p == Policy(**{**p.__dict__})
+    live, live_h = load_policy(str(LIVE_POLICY))
+    assert live.mode == "LIVE"
+    assert live == Policy(**{**p.__dict__, "mode": "LIVE"})
+    assert live_h != h
+
+
+def test_policy_rejects_unknown_and_missing_fields(tmp_path: Path) -> None:
+    text = PAPER_POLICY.read_text()
+    extra = tmp_path / "extra.toml"
+    extra.write_text(text + "\nsurprise = 1\n")
+    with pytest.raises(ValueError, match="surprise"):
+        load_policy(str(extra))
+    missing = tmp_path / "missing.toml"
+    missing.write_text("\n".join(ln for ln in text.splitlines() if not ln.startswith("delta_min")))
+    with pytest.raises(ValueError, match="delta_min"):
+        load_policy(str(missing))
+
+
+def test_policy_is_frozen() -> None:
+    p, _ = load_policy(str(PAPER_POLICY))
+    with pytest.raises(AttributeError):
+        p.capital_cap_usd = 100.0  # type: ignore[misc]

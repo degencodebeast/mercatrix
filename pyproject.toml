@@ -24,3 +24,10 @@ dev = [
 
 [tool.pytest.ini_options]
 timeout = 60
+markers = ["deep"]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.mypy]
+mypy_path = "src"
+packages = ["mercatrix"]

@@ -1,0 +1,68 @@
+# Mercatrix Policy: the hard limits. Read-only in the image; the agent cannot change it.
+# The Policy hash is sha256 over canonical JSON of this parsed file (comments and key order do not count).
+# Every field of mercatrix.policy.Policy is set here; an unknown or missing key fails the load.
+# Duration fields (take_per_market_every, take_min_order_age, hold_log_every, review_cooldown,
+# metadata_refresh) are whole seconds.
+
+mode = "LIVE"
+
+# pricing
+delta_min = 0.02
+a_u = 1.0
+b_sigma = 1.0
+t_cancel_s = 60.0
+psi = 0.0
+tick_s = 10.0
+
+# money limits (USD)
+unit_usd = 1.0
+max_inventory_usd_per_market = 1.0
+capital_cap_usd = 4.0
+session_loss_stop_usd = 2.0
+daily_loss_stop_usd = 3.0
+reducing_at_session_loss_frac = 0.5
+balance_tolerance_usd = 0.05
+hedge_min_usd = 2.0
+
+# identity
+max_gap_h = 72.0
+
+# staleness and breaker
+stale_reference_s = 120.0
+stale_resume_ticks = 3
+stale_pulls_per_hour_trip = 3
+breaker_trips_to_halt = 3
+
+# orders
+reprice_min_ticks = 1
+reprice_toward_min = 0.01
+cancel_resend_after_s = 60.0
+cancel_resend_max = 3
+pending_lookup_after_s = 5.0
+gone_after_missed_reads = 2
+cancel_all_timeout_s = 60.0
+
+# take path (below the cut line: take_live false)
+take_edge_minus_u = 0.2
+take_per_market_every = 3600
+take_min_order_age = 600
+take_live = false
+
+# records
+hold_log_every = 900
+
+# LLM
+llm_cap_agent_usd = 4.0
+llm_cap_try_usd = 1.0
+veto_timeout_s = 20.0
+review_cooldown = 600
+
+# network and chain
+hbar_fee_budget = 5.0
+net_timeout_s = 8.0
+metadata_refresh = 1800
+
+# accounts and allowlist targets (0.0.x form, as written; no normalization before hashing)
+seed_accounts = ["0.0.10942344"]
+prism_contract_id = "0.0.10942279"
+usdc_token_id = "0.0.456858"
