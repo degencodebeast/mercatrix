@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from test_tick import NOW, ApproveAll, Proceed, QuoteStrategy, _build, _records
+from test_tick import NOW, Proceed, QuoteStrategy, _build, _records
 from walking_feeds import use_recorded_feeds
 
 from mercatrix import review as review_mod
@@ -51,9 +51,7 @@ def _agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transport: httpx.Moc
     use_recorded_feeds(monkeypatch)
     monkeypatch.setattr(venue_mod, "PAPER_READ_TRANSPORT", lambda: transport)
     ag = _build(tmp_path)
-    ag.ex.stop_requested = lambda: False
-    ag.strategy = QuoteStrategy()
-    ag.risk = ApproveAll(ag.policy, ag.store)
+    ag.strategy = QuoteStrategy()  # the REAL RiskGate stays (Q-06e-2)
     ag.reviewer = Proceed(ag.policy, ag.reviewer.llm, ag.store)
     monkeypatch.setattr(review_mod, "recheck", lambda d, *a, **k: d)
     return ag
@@ -86,6 +84,46 @@ def test_bad_book_holds_and_does_not_crash(tmp_path: Path, monkeypatch: pytest.M
     recs = _records(tmp_path)
     bad = [r for r in recs if r.get("m") == BAD]
     good = [r for r in recs if r.get("m") == WALKING_MARKET and r["k"] in ("quote", "reprice")]
-    assert len(bad) == 3 and {(r["k"], r["code"]) for r in bad} == {("hold", "book_unavailable")}
-    assert len(good) >= 3  # the other market keeps quoting every tick
+    assert bad and {r["k"] for r in bad} <= {"hold", "pull"}  # holds are logged once per hold_log_every
+    assert bad[0]["k"] == "hold" and bad[0]["code"] == "book_unavailable"
+    assert len(good) >= 1  # the other market keeps quoting
     assert [e.data["trading_state"] for e in ag.store.events("status")] == ["ACTIVE"] * 3  # no HALT
+    rows = [{m["market"]: m for m in e.data["markets"]} for e in ag.store.events("status")]
+    assert next(r[BAD]["last_code"] for r in rows) == "book_unavailable"
+
+
+def test_bad_book_pulls_live_orders_then_resumes_through_the_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                  no_network: None) -> None:
+    """Q-06e-2 through the tick: BAD quotes while healthy; its book then fails for 2 ticks (one Pull cancels its
+    live orders, one stale episode); 3 good ticks later it quotes again. The other market quotes throughout."""
+    mode: dict[str, str | None] = {"v": None}
+    fake = FakePrism(upstream=StubPrismRead())
+    fake.markets.append(dataclasses.replace(WALKING_PRISM_MARKET, market=BAD, closes_at=NOW + timedelta(days=10)))
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == w.GET_BOOK:
+            data, _ = w.unframe(req.content)
+            market, _ = w.decode_book_request(data[0])
+            if market == BAD and mode["v"] == "not_found":
+                return httpx.Response(200, content=w.grpc_body(b"", 5, "Market%20not%20found"),
+                                      headers={"content-type": "application/grpc-web+proto"})
+        return fake(req)
+
+    ag = _agent(tmp_path, monkeypatch, httpx.MockTransport(handler))
+    ag.startup()
+    step = timedelta(seconds=ag.policy.tick_s)
+    plan = [None, None, "not_found", "not_found", None, None, None, None, None]
+    for i, m in enumerate(plan):
+        mode["v"] = m
+        ag.tick(NOW + i * step)
+    bad = [(r["k"], r["code"]) for r in _records(tmp_path) if r.get("m") == BAD]
+    assert ("quote", "quote_ok") in bad[:2] or bad[0][0] in ("quote", "reprice")  # healthy ticks quote
+    assert ("pull", "stale_reference") in bad  # one Pull at entry; it cancels the market's live orders
+    assert sum(1 for k in bad if k == ("pull", "stale_reference")) <= 2  # a second only while an order is open
+    assert ("hold", "stale_resume_wait") in bad  # fresh again: wait out stale_resume_ticks
+    assert bad[-1][0] in ("quote", "reprice")  # resumed
+    assert len([e for e in ag.store.events("stale_episode") if e.data["market"] == BAD]) == 1
+    walking = [r for r in _records(tmp_path) if r.get("m") == WALKING_MARKET and r["k"] in ("quote", "reprice")]
+    assert len(walking) >= 3  # the other market never stopped
+    open_bad = [o for o in ag.ledger.view().orders if o.market == BAD and o.state.name in ("OPEN", "PARTIAL")]
+    assert len(open_bad) >= 1  # quoting again at the end
