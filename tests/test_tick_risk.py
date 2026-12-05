@@ -1,0 +1,504 @@
+"""Ticket 4a through the agent: requests (R104), stop (R39, R40), shutdown (R42), state records (R34), the stale
+rules through the real FeedHub (R30), the executor's cancel paths (F1, F2) and the no-F rule (09 item 1).
+PAPER: FakePrism behind the real clients; feeds over the recorded transport."""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from test_tick import NOW, Proceed, _records, _rt
+from venue_fakes import clients, fake_with_market, paper_order_fakes
+from walking_feeds import use_recorded_feeds
+
+from mercatrix import agent as agent_mod
+from mercatrix import pricer as pricer_mod
+from mercatrix import review as review_mod
+from mercatrix.domain import (
+    Decision,
+    DecisionKind,
+    IntentId,
+    MarketView,
+    Micros,
+    OrderState,
+    PreflightCheck,
+    PreflightReport,
+    Prob,
+    QuotePair,
+    TradingState,
+    Usd,
+)
+from mercatrix.executor import Executor, make_executor
+from mercatrix.ledger import OrderLedger
+from mercatrix.policy import Policy
+from mercatrix.secrets import Secrets
+from mercatrix.store import SqliteStore, StoreEvent
+from mercatrix.venue.fake import FakePrism
+from mercatrix.venue.prism_read import MarketCache
+from mercatrix.walking_path import WALKING_MARKET
+
+PASS = PreflightReport((PreflightCheck("all", "PASS", ""),), True)
+
+
+class Quote4060:
+    """Quotes the walking market bid 40c, ask 60c, USD 1 a side (both rest on the empty walking book)."""
+
+    def __init__(self) -> None:
+        self.views: list[MarketView] = []
+
+    def decide(self, v: MarketView, p: Policy) -> list[Decision]:
+        self.views.append(v)
+        if any(o.state in (OrderState.OPEN, OrderState.PENDING_CANCEL) for o in v.own):
+            return [Decision(v.market.market, DecisionKind.HOLD, "resting", "quote rests", None, None, None, None,
+                             None, None, None)]
+        return [Decision(v.market.market, DecisionKind.QUOTE, "quote", "F 50c", None, None, Prob(0.5), Prob(0.05),
+                         Prob(0.02), QuotePair(Micros(400_000), Micros(600_000), Usd(1.0)), None)]
+
+
+class FakeClock:
+    """The executor's clock and sleep: time moves only when the sweep waits."""
+
+    def __init__(self) -> None:
+        self.t = NOW
+
+    def now(self) -> datetime:
+        return self.t
+
+    def sleep(self, s: float) -> None:
+        self.t += timedelta(seconds=s)
+
+
+@pytest.fixture
+def paper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> Iterator[tuple[Any, FakePrism]]:
+    """A built PAPER agent over a FakePrism this test can see; Proceed review, pass-through recheck."""
+    use_recorded_feeds(monkeypatch)
+    made = paper_order_fakes(monkeypatch)  # PAPER (Q-06-2): walking-path reads, our orders on make_venue's FakePrism
+    ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
+    fake = made[-1]
+    clock = FakeClock()
+    ag.ex.clock, ag.ex.sleep = clock.now, clock.sleep
+    ag.strategy = Quote4060()
+    ag.reviewer = Proceed(ag.policy, ag.reviewer.llm, ag.store)
+    monkeypatch.setattr(review_mod, "recheck", lambda d, *a, **k: d)
+    ag.startup()
+    yield ag, fake
+
+
+def _stop_request(ag: Any, rid: str, at: datetime, source: str = "cli") -> None:
+    ag.store.append(StoreEvent("stop_request", at, {"request_id": rid, "source": source, "reason": "operator"}))
+
+
+def _state_records(tmp_path: Path) -> list[dict[str, Any]]:
+    return [r for r in _records(tmp_path) if r["k"] == "state"]
+
+
+# --- R34 -------------------------------------------------------------------------------------------------------
+
+
+def test_state_record(paper: tuple[Any, FakePrism], tmp_path: Path) -> None:
+    """A Trading state change appends a `state_change` Store event and writes a `state` record (fr, to, cz, who);
+    never a pull or hold record."""
+    ag, _ = paper
+    _stop_request(ag, "s-1", NOW, source="web")
+    ag.tick(NOW)
+    (rec,) = _state_records(tmp_path)
+    assert (rec["fr"], rec["to"], rec["cz"], rec["who"]) == ("ACTIVE", "HALTED", "stop_endpoint", "stop-endpoint")
+    (ev,) = ag.store.events("state_change")
+    assert (ev.data["fr"], ev.data["to"], ev.data["cz"], ev.data["who"]) == (
+        "ACTIVE", "HALTED", "stop_endpoint", "stop-endpoint")
+    assert not any(r["k"] in ("pull", "hold") and "stop" in r.get("code", "") for r in _records(tmp_path))
+
+
+def test_status_shows_breaker_and_pulled(paper: tuple[Any, FakePrism]) -> None:
+    ag, _ = paper
+    ag.risk.trip("stale_reference", "x", NOW)
+    ag.tick(NOW)
+    data = list(ag.store.events("status"))[-1].data
+    assert data["breaker_trips"] == 1 and data["trading_state"] == "ACTIVE"
+
+
+# --- R104 requests ---------------------------------------------------------------------------------------------
+
+
+def test_request_applied_once(paper: tuple[Any, FakePrism], tmp_path: Path) -> None:
+    ag, _ = paper
+    _stop_request(ag, "s-1", NOW)
+    ag.tick(NOW)
+    ag.tick(NOW + timedelta(seconds=10))
+    applied = list(ag.store.events("request_applied"))
+    assert [(e.data["request_id"], e.data["result"]) for e in applied] == [("s-1", "applied")]
+    assert len(_state_records(tmp_path)) == 1
+    # a restart reads the same Store: nothing is applied twice
+    again = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
+    assert again.apply_requests(NOW + timedelta(seconds=20)) == []
+    assert len(list(again.store.events("request_applied"))) == 1
+
+
+def test_stop_request_while_halted_no_second_stop(paper: tuple[Any, FakePrism], tmp_path: Path,
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    ag, _ = paper
+    ag.risk.halt("reconcile_mismatch", "x", now=NOW)
+    calls: list[object] = []
+    monkeypatch.setattr(ag, "stop", lambda *a, **k: calls.append(a))
+    _stop_request(ag, "s-1", NOW)
+    ag.tick(NOW)
+    assert calls == []
+    (e,) = ag.store.events("request_applied")
+    assert e.data["result"].startswith("already HALTED")
+    assert ag.risk.state() == (TradingState.HALTED, "reconcile_mismatch")
+    assert _state_records(tmp_path) == []
+
+
+def test_rearm_older_than_stop_refused(paper: tuple[Any, FakePrism]) -> None:
+    """rearm t=100, stop t=102: the stop applies, the older rearm is applied and refused, state stays HALTED."""
+    ag, _ = paper
+    ag.preflight = lambda: PASS
+    t100 = NOW + timedelta(seconds=100)
+    ag.store.append(StoreEvent("rearm_request", t100, {"request_id": "r-1", "ack": "yes"}))
+    _stop_request(ag, "s-1", t100 + timedelta(seconds=2))
+    ag.tick(t100 + timedelta(seconds=3))
+    res = {e.data["request_id"]: e.data["result"] for e in ag.store.events("request_applied")}
+    assert res["s-1"] == "applied"
+    assert res["r-1"].startswith("refused: older than a stop")
+    assert ag.risk.state()[0] == TradingState.HALTED
+    assert list(ag.store.events("rearm")) == []
+
+
+def test_rearm_after_stop_rearms(paper: tuple[Any, FakePrism], tmp_path: Path) -> None:
+    ag, fake = paper
+    ag.preflight = lambda: PASS
+    _stop_request(ag, "s-1", NOW)
+    ag.tick(NOW)
+    assert fake.resting() == []
+    ag.store.append(StoreEvent("rearm_request", NOW + timedelta(seconds=5), {"request_id": "r-1", "ack": "ok"}))
+    ag.tick(NOW + timedelta(seconds=10))
+    assert ag.risk.state() == (TradingState.ACTIVE, "rearm")
+    assert [r["cz"] for r in _state_records(tmp_path)] == ["operator_stop", "rearm"]
+    assert not ag.ex.stop_requested()  # the stop is older than the applied rearm (R40)
+
+
+def test_rearm_refused_by_preflight_stub(paper: tuple[Any, FakePrism]) -> None:
+    """Until ticket 4b the preflight stub fails: a rearm request is applied and refused."""
+    ag, _ = paper
+    ag.risk.halt("operator_stop", "x", now=NOW)
+    ag.store.append(StoreEvent("rearm_request", NOW, {"request_id": "r-1"}))
+    ag.tick(NOW)
+    (e,) = ag.store.events("request_applied")
+    assert e.data["result"].startswith("refused: preflight failed")
+    assert ag.risk.state()[0] == TradingState.HALTED
+
+
+def test_effect_and_applied_atomic(paper: tuple[Any, FakePrism], monkeypatch: pytest.MonkeyPatch) -> None:
+    """A crash between the effect and its request_applied (injected inside the one transaction) writes neither;
+    the next tick applies the request once."""
+    ag, _ = paper
+    _stop_request(ag, "s-1", NOW)
+    real = ag.store.append_many
+
+    def crash_mid(es: list[StoreEvent]) -> None:
+        if any(e.kind == "request_applied" for e in es):
+            es = [e if e.kind != "request_applied" else StoreEvent("crash", e.at, {})  # type: ignore[arg-type]
+                  for e in es]
+        real(es)
+
+    monkeypatch.setattr(ag.store, "append_many", crash_mid)
+    with pytest.raises(ValueError, match="unknown Store event kind"):
+        ag.tick(NOW)
+    assert list(ag.store.events("state_change")) == []
+    assert list(ag.store.events("request_applied")) == []
+    assert ag.risk.state()[0] == TradingState.ACTIVE
+    monkeypatch.setattr(ag.store, "append_many", real)
+    ag.tick(NOW + timedelta(seconds=10))
+    assert len(list(ag.store.events("state_change"))) == 1
+    assert len(list(ag.store.events("request_applied"))) == 1
+
+
+# --- R39, R40 stop -------------------------------------------------------------------------------------------
+
+
+def test_stop_blocks_then_sweeps(paper: tuple[Any, FakePrism], monkeypatch: pytest.MonkeyPatch) -> None:
+    """HALTED is in the Store before the first cancel reaches the venue; the sweep leaves zero own resting; the
+    Decisions of the same tick are held, never sent."""
+    ag, fake = paper
+    ag.tick(NOW)
+    assert len(fake.resting()) == 2
+    halted_at_cancel: list[bool] = []
+    real_call = fake.__class__.__call__
+
+    def spy(self: FakePrism, req: httpx.Request) -> httpx.Response:
+        if "Cancel" in req.url.path:
+            halted_at_cancel.append(any(e.data["to"] == "HALTED" for e in ag.store.events("state_change")))
+        return real_call(self, req)
+
+    monkeypatch.setattr(FakePrism, "__call__", spy)
+    _stop_request(ag, "s-1", NOW + timedelta(seconds=5))
+    ag.strategy = Quote4060()  # would quote again if anything got through
+    places = len(fake.places)
+    out = ag.tick(NOW + timedelta(seconds=10))
+    assert halted_at_cancel and all(halted_at_cancel)
+    assert fake.resting() == []
+    assert len(fake.places) == places
+    assert all(d.kind != DecisionKind.QUOTE for d in out)
+
+
+def test_hcs_timeout_never_delays_sweep(paper: tuple[Any, FakePrism], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The `state` record hangs on its HCS write: the sweep's cancels go out while it still hangs."""
+    ag, fake = paper
+    ag.tick(NOW)
+    release = threading.Event()
+    hung_at_cancel: list[bool] = []
+    real_submit = ag.log.submit
+
+    def slow_submit(raw: bytes, timeout_s: float) -> object:
+        if json.loads(raw).get("k") == "state":
+            release.wait(5)
+        return real_submit(raw, timeout_s)
+
+    real_call = fake.__class__.__call__
+
+    def spy(self: FakePrism, req: httpx.Request) -> httpx.Response:
+        if "Cancel" in req.url.path:
+            hung_at_cancel.append(not release.is_set())
+        return real_call(self, req)
+
+    monkeypatch.setattr(ag.log, "submit", slow_submit)
+    monkeypatch.setattr(FakePrism, "__call__", spy)
+    _stop_request(ag, "s-1", NOW)
+    try:
+        ag.apply_requests(NOW + timedelta(seconds=10))
+    finally:
+        release.set()
+    assert hung_at_cancel and all(hung_at_cancel)
+    assert fake.resting() == []
+
+
+def test_stop_drains_take_halts(paper: tuple[Any, FakePrism]) -> None:
+    """Gate 03 F2: a HALT the executor queued is drained by stop() in the same tick (no halt_pending gap)."""
+    ag, _ = paper
+    ag.ex._halts.append(("reconcile_mismatch", "queued by a leg error"))
+    ag.stop("operator_stop", "test", "operator-cli", NOW)
+    assert ag.ex.take_halts() == []
+    assert ag.risk.state() == (TradingState.HALTED, "operator_stop")
+
+
+def test_stop_checked_before_each_send(tmp_path: Path, no_network: None) -> None:
+    """R40: a stop_request written between the two legs of a pair blocks the second leg; the first leg is cancelled
+    (R13: it never rests alone)."""
+    fake = fake_with_market()
+    read, orders = clients(fake)
+    p = Policy(mode="PAPER")
+    store = SqliteStore(str(tmp_path / "s.db"))
+    ledger = OrderLedger(p, store)
+    ex = make_executor(p, orders, MarketCache(read, p.metadata_refresh), ledger, store)
+    real_place = orders.place
+
+    def place_then_stop(*a: Any, **k: Any) -> Any:
+        r = real_place(*a, **k)
+        store.append(StoreEvent("stop_request", NOW, {"request_id": "s-1", "source": "web"}))
+        return r
+
+    orders.place = place_then_stop  # type: ignore[method-assign]
+    m = fake.markets[0].market
+    d = Decision(m, DecisionKind.QUOTE, "quote", "F 50c", None, None, Prob(0.5), Prob(0.05), Prob(0.02),
+                 QuotePair(Micros(400_000), Micros(600_000), Usd(1.0)), None)
+    ex.apply(d)
+    assert len(fake.places) == 1
+    assert fake.resting() == []  # the first leg was cancelled
+    assert ex.as_sent(d).code == "stop_requested"
+
+
+def test_stop_request_after_rearm_only(paper: tuple[Any, FakePrism]) -> None:
+    """Only a stop_request newer than the latest applied rearm counts: an older one is marked applied with no
+    effect and blocks no send; a newer one stops."""
+    ag, fake = paper
+    ag.store.append(StoreEvent("rearm", NOW + timedelta(seconds=1), {"ack": "x", "epoch": 1}))
+    _stop_request(ag, "old", NOW)
+    assert not ag.ex.stop_requested()
+    ag.tick(NOW + timedelta(seconds=10))
+    assert ag.risk.state()[0] == TradingState.ACTIVE
+    assert len(fake.resting()) == 2  # the quote went out
+    (e,) = ag.store.events("request_applied")
+    assert e.data["result"].startswith("ignored")
+    _stop_request(ag, "new", NOW + timedelta(seconds=15))
+    assert ag.ex.stop_requested()
+    ag.tick(NOW + timedelta(seconds=20))
+    assert ag.risk.state() == (TradingState.HALTED, "operator_stop")
+    assert fake.resting() == []
+
+
+# --- R42 shutdown -----------------------------------------------------------------------------------------------
+
+
+def test_shutdown_sweeps_or_records(paper: tuple[Any, FakePrism], tmp_path: Path) -> None:
+    ag, fake = paper
+    ag.tick(NOW)
+    assert len(fake.resting()) == 2
+    ag.shutdown(True, "shutdown")
+    assert fake.resting() == []
+    assert [(r["cz"], r["to"]) for r in _state_records(tmp_path)] == [("shutdown", "HALTED")]
+    assert list(ag.store.events("leave_orders")) == []
+
+
+def test_shutdown_records_what_it_cannot_sweep(paper: tuple[Any, FakePrism], tmp_path: Path) -> None:
+    ag, fake = paper
+    ag.tick(NOW)
+    stuck = fake.resting()[0].intent
+    fake.never_remove.add(str(stuck))
+    ag.shutdown(True, "shutdown")
+    (ev,) = ag.store.events("leave_orders")
+    assert ev.data["intents"] == [stuck]
+    assert [r["cz"] for r in _state_records(tmp_path)] == ["shutdown", "leave_orders"]
+    assert stuck in _state_records(tmp_path)[-1]["why"]
+
+
+def test_shutdown_without_sweep_leaves_orders(paper: tuple[Any, FakePrism], tmp_path: Path) -> None:
+    ag, fake = paper
+    ag.tick(NOW)
+    ids = sorted(str(o.intent) for o in fake.resting())
+    cancels = len(fake.cancels)
+    ag.shutdown(False, "operator chose leave")
+    assert len(fake.cancels) == cancels and len(fake.resting()) == 2
+    (ev,) = ag.store.events("leave_orders")
+    assert ev.data["intents"] == ids
+    (rec,) = _state_records(tmp_path)
+    assert rec["cz"] == "leave_orders" and all(i in rec["why"] for i in ids)
+
+
+def test_restart_after_shutdown_not_halted(paper: tuple[Any, FakePrism], tmp_path: Path) -> None:
+    ag, _ = paper
+    ag.shutdown(True, "shutdown")
+    again = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
+    assert again.risk.state() == (TradingState.ACTIVE, None)
+
+
+# --- R30 through the real FeedHub -----------------------------------------------------------------------------
+
+
+def test_unchanged_prism_book_not_stale(paper: tuple[Any, FakePrism], monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Prism book is not a feed: the same book for 15 ticks (150 s) never Pulls while the references are fresh."""
+    ag, _ = paper
+    monkeypatch.setattr(ag.feeds, "is_stale", lambda *a, **k: False)
+    kinds = [d.kind for i in range(15) for d in ag.tick(NOW + timedelta(seconds=10 * i))]
+    assert DecisionKind.PULL not in kinds
+    assert ag.risk.stale_markets() == frozenset()
+
+
+def test_frozen_venue_ts_pulls(paper: tuple[Any, FakePrism]) -> None:
+    """The recorded Deribit quote never moves its venue time: past the Deribit window (120 s) the walking market is
+    Pulled, the reason names the reference and its time source, and the state stays ACTIVE."""
+    ag, fake = paper
+    t0 = datetime.now(UTC)
+    ag.tick(t0)
+    assert len(fake.resting()) == 2
+    out = ag.tick(t0 + timedelta(seconds=130))
+    (d,) = [d for d in out if d.market == WALKING_MARKET]
+    assert (d.kind, d.code) == (DecisionKind.PULL, "stale_reference")
+    assert "deribit" in d.reason and "venue time" in d.reason
+    assert fake.resting() == []
+    assert ag.risk.state()[0] == TradingState.ACTIVE
+
+
+def test_strategy_never_pulls(paper: tuple[Any, FakePrism], monkeypatch: pytest.MonkeyPatch) -> None:
+    """R29: over fresh, stale and resumed ticks with the real strategy, decide() never returns a Pull; every Pull of
+    the tick comes from the gate."""
+    from mercatrix import strategy as strategy_mod
+
+    ag, _ = paper
+    real = strategy_mod.make_strategy(ag.policy)
+    decided: list[Decision] = []
+
+    class Spy:
+        def decide(self, v: MarketView, p: Policy) -> list[Decision]:
+            out = real.decide(v, p)
+            decided.extend(out)
+            return out
+
+    ag.strategy = Spy()
+    stale = {"on": False}
+    monkeypatch.setattr(ag.feeds, "is_stale", lambda *a, **k: stale["on"])
+    pulls = 0
+    for i in range(8):
+        stale["on"] = i in (2, 3)
+        pulls += sum(d.kind == DecisionKind.PULL for d in ag.tick(NOW + timedelta(seconds=10 * i)))
+    assert pulls == 1
+    assert all(d.kind != DecisionKind.PULL for d in decided)
+
+
+# --- F1, F2 executor cancel paths -----------------------------------------------------------------------------
+
+
+def _ex(tmp_path: Path) -> tuple[Executor, OrderLedger, FakePrism]:
+    fake = fake_with_market()
+    read, orders = clients(fake)
+    p = Policy(mode="PAPER")
+    store = SqliteStore(str(tmp_path / "s.db"))
+    ledger = OrderLedger(p, store)
+    return make_executor(p, orders, MarketCache(read, p.metadata_refresh), ledger, store), ledger, fake
+
+
+def _cancel_carrier(m: Any, kind: DecisionKind, tag: str | None) -> Decision:
+    return Decision(m, kind, "no_usable_reference" if kind == DecisionKind.REFUSE else "live_order_cancel",
+                    "cancelled bid 40c", None, None, None, None, None, None, None,
+                    IntentId(tag) if tag else None, "cancel")
+
+
+@pytest.mark.parametrize("kind", [DecisionKind.REFUSE, DecisionKind.HOLD])
+def test_refuse_or_hold_with_cancels_reaches_venue(tmp_path: Path, no_network: None, kind: DecisionKind) -> None:
+    """F1: the executor acts on a Refuse or Hold that carries reprice_phase cancel: its cancels reach FakePrism."""
+    ex, ledger, fake = _ex(tmp_path)
+    m = fake.markets[0].market
+    q = Decision(m, DecisionKind.QUOTE, "quote", "F 50c", None, None, Prob(0.5), Prob(0.05), Prob(0.02),
+                 QuotePair(Micros(400_000), Micros(600_000), Usd(1.0)), None)
+    placed = [r.intent for r in ex.apply(q)]
+    assert len(fake.resting()) == 2
+    ex.apply(_cancel_carrier(m, kind, min(i for i in placed if i)))
+    assert fake.resting() == []
+    assert {ledger.order(i).state for i in placed if i} == {OrderState.PENDING_CANCEL}
+
+
+def test_two_reprice_tags_one_cancel(tmp_path: Path, no_network: None) -> None:
+    """F2: an order already PENDING_CANCEL under one tag gets no second cancel when the exit step adds another tag
+    (R134 b); the open order beside it is cancelled once; the market stays cancel_pending (R23)."""
+    ex, ledger, fake = _ex(tmp_path)
+    m = fake.markets[0].market
+    q = Decision(m, DecisionKind.QUOTE, "quote", "F 50c", None, None, Prob(0.5), Prob(0.05), Prob(0.02),
+                 QuotePair(Micros(400_000), Micros(600_000), Usd(1.0)), None)
+    a, b = (r.intent for r in ex.apply(q))
+    assert a is not None and b is not None
+    first = Decision(m, DecisionKind.REPRICE, "reprice_cancel", "F moved", None, None, None, None, None, None, None,
+                     a, "cancel")
+    ex._cancel([a], a)  # the first tag: only order a is cancelled
+    assert ledger.order(a).state == OrderState.PENDING_CANCEL and ledger.order(a).reprice_tag == a
+    sent = len(fake.cancels)
+    ex.apply(_cancel_carrier(m, DecisionKind.HOLD, b))  # the second tag
+    assert len(fake.cancels) == sent + 1  # b only; a got no second cancel
+    assert fake.cancels.count(a) == 1 and fake.cancels.count(b) == 1
+    assert ledger.order(a).reprice_tag == a
+    assert ledger.view().repricing[m][0] == "cancel_pending"
+    assert first.reprice_phase == "cancel"
+
+
+# --- 09 item 1: no finite F this tick -> decide() never sees PriceBook.latest ------------------------------------
+
+
+def test_no_f_this_tick_never_reuses_latest(paper: tuple[Any, FakePrism], monkeypatch: pytest.MonkeyPatch) -> None:
+    ag, _ = paper
+    real = pricer_mod.fair_price
+    calls = {"n": 0}
+
+    def second_tick_none(*a: Any, **k: Any) -> Any:
+        calls["n"] += 1
+        return real(*a, **k) if calls["n"] == 1 else None
+
+    monkeypatch.setattr(pricer_mod, "fair_price", second_tick_none)
+    ag.tick(NOW)
+    assert ag.strategy.views[-1].fair is not None
+    ag.tick(NOW + timedelta(seconds=10))
+    assert ag.prices.latest(WALKING_MARKET) is not None  # kept for loss marking (R96)
+    assert ag.strategy.views[-1].fair is None
