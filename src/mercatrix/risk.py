@@ -17,6 +17,7 @@ from mercatrix.domain import (
     LossView,
     MarketId,
     PreflightReport,
+    Side,
     StateChange,
     TradingState,
     Usd,
@@ -54,6 +55,11 @@ class RiskGate:
         kept = tuple(d for d in decisions if d.kind not in NEW_ORDER_KINDS)
         dropped = tuple(f"stub_drop:{d.market}" for d in decisions if d.kind in NEW_ORDER_KINDS)
         return GateVerdict(approved=kept, fired=dropped)
+
+    def side_resume(self, market: MarketId) -> dict[Side, int]:
+        """R134(a), Q-09-6 A: per side, quotable ticks in a row since the last R134 cancel. Ticket 4a keeps the
+        counter (updated in check() from the tick's decisions: R134 cancel -> 0, side legal -> +1). Stub: {}."""
+        return {}
 
     def stale_markets(self) -> frozenset[MarketId]:
         return frozenset()

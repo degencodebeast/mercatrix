@@ -255,7 +255,7 @@ class Agent:
         sent: dict[MarketId, list[SubmitResult]] = {}
         try:
             for d, _ in final:
-                if d.kind in ACTING_KINDS:
+                if _acting(d):
                     placed = self.ex.apply(d)
                     if d.kind == DecisionKind.REPRICE and d.reprice_phase == "place":
                         sent[d.market] = list(placed)
@@ -354,6 +354,7 @@ class Agent:
             seed_accounts=frozenset(self.policy.seed_accounts),
             fair_history=self.prices,
             now=now,
+            side_resume=self.risk.side_resume(m.market),  # R134(a): the RiskGate owns the resume counter
         )
 
     def _encode(self, r: RecordFields, extras: dict[str, object]) -> bytes | None:
@@ -423,6 +424,11 @@ class Agent:
             last_hcs_sequence=self.log.last_sequence(),
             llm_spent_usd=self.rules.spend.spent(),
         )
+
+
+def _acting(d: Decision) -> bool:
+    """The executor acts on Quote, Reprice, Pull, Take, and on a Refuse or Hold that carries cancels (R134)."""
+    return d.kind in ACTING_KINDS or d.reprice_phase == "cancel"
 
 
 def _yes(no_price: Micros) -> Micros:

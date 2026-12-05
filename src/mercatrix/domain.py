@@ -8,7 +8,7 @@ contract by editing its own module.
 from __future__ import annotations
 
 import enum
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Literal, NewType, Protocol
 
@@ -454,6 +454,9 @@ class MarketView:
     seed_accounts: frozenset[str]
     fair_history: PriceBook | None
     now: datetime
+    # R134(a), Q-09-6 A: quotable ticks in a row per side since the last R134 cancel (a missing side = no recent
+    # cancel). Owner: the RiskGate (as the R31 resume rule); agent._market_view fills it.
+    side_resume: dict[Side, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
