@@ -12,7 +12,7 @@ export const COMMANDS = [
   { cmd: "uv run python -m mercatrix.kit start", note: "run the agent" },
   { cmd: "uv run python -m mercatrix.kit status", note: "newest status" },
   { cmd: "uv run python -m mercatrix.kit stop", note: "ask it to stop" },
-  { cmd: "python -m mercatrix.ops approve --usd 4 --yes", note: "LIVE only: USDC allowance" },
+  { cmd: "python -m mercatrix.ops approve --usd 4 --yes", note: "LIVE only: approves a USD 4 USDC spend allowance from YOUR account to the Prism contract. Read the README first." },
 ];
 
 const defaultCopy = (t) => navigator.clipboard.writeText(t);

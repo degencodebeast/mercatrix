@@ -56,3 +56,10 @@ test("Failing test: the panel source has no network call and no HTML write", () 
   const home = readFileSync(new URL("../js/home.mjs", import.meta.url), "utf8");
   assert.ok(home.includes("renderRunPanel"));
 });
+
+test("the ops approve row carries the exact LIVE warning label", () => {
+  const row = P.COMMANDS.find((c) => c.cmd.includes("ops approve"));
+  assert.equal(row.note, "LIVE only: approves a USD 4 USDC spend allowance from YOUR account to the Prism contract. Read the README first.");
+  const el = P.renderRunPanel({ copyText: async () => {} });
+  assert.ok(textOf(el).includes(row.note));
+});
