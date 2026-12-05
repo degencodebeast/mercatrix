@@ -52,6 +52,7 @@ if TYPE_CHECKING:
 
 RATE_MAX = 6  # new reads per visitor per window [I: the panel must stay up for other visitors, story 58]
 RATE_WINDOW_S = 60.0
+FAIL_HOLD_S = 60.0  # a failed read of one text is not retried for this long [I: F-11-3, the try bucket is USD 1]
 MAX_VISITORS = 5000  # the limiter keeps at most this many visitors; the least recent is dropped first
 
 
@@ -109,7 +110,12 @@ PLANTED_KEYS: dict[PlantedId, RefKey] = {
 }
 
 _WORDS = re.compile(r"[a-z0-9]+")
-_STOP = frozenset({"vs", "the", "of", "and", "other", "event", "basis", "add", "to", "in", "or"})
+_STOP = frozenset({"vs", "the", "of", "and", "other", "event", "basis", "add", "to", "in", "or", "time"})
+
+
+def _real_words(s: str) -> set[str]:
+    """Words that count as shared: no stop word, no token with a digit ("00", "12", "16t17" from ISO times)."""
+    return {w for w in _WORDS.findall(s.lower().replace("_", " ")) if w not in _STOP and not any(c.isdigit() for c in w)}
 
 
 def verbatim_clause(clause: str | None, quotes: Iterable[str], text: str | None) -> str | None:
@@ -121,12 +127,12 @@ def verbatim_clause(clause: str | None, quotes: Iterable[str], text: str | None)
     if text is None:
         return None
     hay = normalize(text)
-    want = set(_WORDS.findall((clause or "").lower().replace("_", " "))) - _STOP
+    want = _real_words(clause or "")
     best: tuple[int, str] | None = None
     for q in quotes:
         if normalize(q) not in hay:
             continue
-        n = len(want & set(_WORDS.findall(q.lower())))
+        n = len(want & _real_words(q))
         if n > 0 and (best is None or n > best[0]):
             best = (n, q)
     return None if best is None else best[1]
@@ -224,6 +230,8 @@ class LiveTryPanel:
                              max_gap_h=p.max_gap_h, clock=clock)
         self._limit = _RateLimit(RATE_MAX, RATE_WINDOW_S, mono)
         self._cache: dict[PlantedId, TryAnswer] = {}
+        self._mono = mono
+        self._held: dict[str, tuple[float, TryAnswer]] = {}  # text key -> (hold ends, the failed answer)
         self._lock = threading.Lock()
 
     def answer(self, market: MarketId | None, planted_id: PlantedId | None, visitor: str) -> TryAnswer:
@@ -243,19 +251,39 @@ class LiveTryPanel:
                 hit = self._cache.get(planted_id)
                 if hit is not None:  # another press filled it while this one waited for the lock
                     return dataclasses.replace(hit, cached=True)
+                held = self._held_answer(f"planted:{planted_id}")
+                if held is not None:
+                    return held
                 self._limit.hit(visitor)
                 out = self._planted(planted_id)
                 if not read_failed(out):  # only a successful read is kept
                     self._cache[planted_id] = out
                 else:
-                    self.book.forget_failures()  # the RuleBook would answer the same failure for an hour
+                    self._hold(f"planted:{planted_id}", out)
                 return out
             assert market is not None
+            held = self._held_answer(f"market:{market}")
+            if held is not None:
+                return held
             self._limit.hit(visitor)
             out = self._market(market)
             if read_failed(out):
-                self.book.forget_failures()
+                self._hold(f"market:{market}", out)
             return out
+
+    def _held_answer(self, key: str) -> TryAnswer | None:
+        """The failed answer while its hold lasts: no reader call, no rate-limit hit, no spend."""
+        h = self._held.get(key)
+        if h is None:
+            return None
+        if self._mono() >= h[0]:
+            del self._held[key]
+            return None
+        return h[1]
+
+    def _hold(self, key: str, failed: TryAnswer) -> None:
+        self.book.forget_failures()  # the RuleBook would answer the same failure for an hour; the hold is ours
+        self._held[key] = (self._mono() + FAIL_HOLD_S, failed)
 
     # --- planted text -------------------------------------------------------------------------
 
@@ -363,6 +391,7 @@ def make_trypanel(
     feeds: FeedHub | None = None,
     strategy: Strategy | None = None,
     clock: Callable[[], datetime] | None = None,
+    mono: Callable[[], float] = time.monotonic,
 ) -> TryPanel:
     """The keyword arguments are for tests (fakes at the I/O ports). By default: the RuleReader of `llm` (no key ->
     `no_llm_key` Refuse, R122), PAPER markets from the walking path or LIVE ones from Prism's public reads, the
@@ -380,6 +409,7 @@ def make_trypanel(
         feeds if feeds is not None else make_feeds(p, rt),
         strategy if strategy is not None else strategy_mod.make_strategy(p),
         clock if clock is not None else (lambda: datetime.now(UTC)),
+        mono,
     )
 
 

@@ -433,9 +433,9 @@ def test_best_match_ignores_digit_and_stop_tokens() -> None:
     """F-11-2: digit tokens ("00", "12") and stop words ("time", "the") are not shared words."""
     from mercatrix.trypanel import verbatim_clause
 
-    text = ("The period starts at 00:00 AM ET on Dec 12. Settlement uses the price at the time of expiration. "
+    text = ("Trading starts at 00:00 AM ET on Dec 12. Settlement uses the price at the time of expiration. "
             "A touch or a close at or above 60,000 settles Yes.")
-    quotes = ["The period starts at 00:00 AM ET on Dec 12.", "Settlement uses the price at the time of expiration."]
+    quotes = ["Trading starts at 00:00 AM ET on Dec 12.", "Settlement uses the price at the time of expiration."]
     assert verbatim_clause("period end 2026-12-16T17:00:00+00:00 vs 2026-12-31T04:59:00+00:00 (other period)",
                            quotes[:1], text) is None  # shares only "00", "12" style tokens
     assert verbatim_clause("time gap 96 h > 72 h (uncalibrated prior)", quotes[1:], text) is None
