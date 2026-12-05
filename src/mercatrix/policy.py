@@ -73,6 +73,13 @@ class Policy:
     ewma_sigma0: float = 0.7
     ewma_half_life_s: float = 3600.0
     ewma_floor: float = 0.05
+    # R133: pricer constants [I: uncalibrated priors]. Rates are probability per sqrt(hour).
+    sigma_f_floor: float = 0.02  # floor of sigma_F, the EWMA rate of F's own moves
+    u_age_rate_min: float = 0.02  # lowest rate at which u grows with sqrt(age) (pricer.u_at_age)
+    sigma_f_half_life_s: float = 3600.0  # EWMA half-life of F's moves
+    adjustable_basis_u: Prob = Prob(0.01)  # u added by a listed ADJUSTABLE reference (basis)
+    one_source_u: Prob = Prob(0.02)  # u added when F has one source (R87 src1)
+    u_weight_floor: float = 0.005  # a quote's u for its weight never goes below this
 
 
 @dataclass(frozen=True)
@@ -136,6 +143,12 @@ POLICY_RULES: dict[str, Rule] = {
     "hbar_fee_budget": _POS,
     "net_timeout_s": _POS,
     "hedge_min_usd": _POS,
+    "sigma_f_floor": _POS,  # R133
+    "u_age_rate_min": _POS,
+    "sigma_f_half_life_s": _POS,
+    "adjustable_basis_u": Rule(0.0, False, 0.5, False),
+    "one_source_u": Rule(0.0, False, 0.5, False),
+    "u_weight_floor": _PROB,
     "stale_resume_ticks": _COUNT,
     "stale_pulls_per_hour_trip": _COUNT,
     "reprice_min_ticks": _COUNT,

@@ -178,6 +178,9 @@ def config_summary(p: Policy) -> dict[str, object]:
             "chainlink": p.stale_chainlink_s,
         },
         "ewma": {"s0": p.ewma_sigma0, "hl": p.ewma_half_life_s, "fl": p.ewma_floor},
+        # R133 pricer fields: sigma_F floor, u age rate, sigma_F half-life, basis u, one-source u, weight floor
+        "pr": {"sf": p.sigma_f_floor, "ar": p.u_age_rate_min, "hl": p.sigma_f_half_life_s,
+               "ab": p.adjustable_basis_u, "s1": p.one_source_u, "wf": p.u_weight_floor},
     }
 
 

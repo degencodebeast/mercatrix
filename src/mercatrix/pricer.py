@@ -10,7 +10,9 @@ has ONE formula, `_widen`, reached by `u_at_age` (RiskGate.loss_view, R96) and b
 never drift. u of F = the combined u_i + the disagreement between the quotes + the one-source term (R87).
 
 sigma_F is the EWMA of F's own moves per sqrt(second), from the previous F, floored by a prior.
-Every constant below is our own choice [I: uncalibrated]; the README says so.
+Every pricing constant is a hashed Policy field (R133: sigma_f_floor, u_age_rate_min, sigma_f_half_life_s,
+adjustable_basis_u, one_source_u, u_weight_floor) [I: uncalibrated]; this module keeps none. Policy rates are
+per sqrt(hour); FairPrice.sigma_f is per sqrt(second).
 """
 
 from __future__ import annotations
@@ -35,11 +37,7 @@ from mercatrix.feeds.keys import record_ref
 if TYPE_CHECKING:
     from mercatrix.policy import Policy
 
-SIGMA_F_FLOOR = 0.02 / 60.0  # 2c per sqrt(hour), in probability per sqrt(second) [I]
-SIGMA_F_HALF_LIFE_S = 3600.0  # EWMA half-life of F's moves [I]
-ADJUSTABLE_BASIS_U = Prob(0.01)  # a listed ADJUSTABLE reference: basis between the two events [I]
-ONE_SOURCE_U = Prob(0.02)  # F from one source only (R87 `src1`): no cross-check [I]
-U_WEIGHT_FLOOR = 0.005  # weight cap: a quote with u_i = 0 still has a finite weight [I]
+SQRT_S_PER_SQRT_H = 60.0  # a rate per sqrt(hour) / 60 = per sqrt(second)
 U_MAX = Prob(1.0)
 RH_HEX = 8  # rh entry: first 8 hex of a rule-text hash (R130, the R48 short-ref pattern)
 REFS_PER_RECORD = 3  # R130: references per record, used first, then rejected; `rn` gives the total
@@ -63,42 +61,51 @@ def _quote_ok(q: RefQuote) -> bool:
     return q.model_u is None or (math.isfinite(q.model_u) and q.model_u >= 0.0)
 
 
-def _widen(u: float, sigma_f: float, age_s: float) -> Prob:
-    """The age term (R117, R96): u grows with sqrt(age), at the rate sigma_F (floored)."""
-    return _clip(u + max(sigma_f, SIGMA_F_FLOOR) * math.sqrt(max(age_s, 0.0)))
+def _sigma_floor(p: Policy) -> float:
+    return p.sigma_f_floor / SQRT_S_PER_SQRT_H
+
+
+def _widen(u: float, sigma_f: float, age_s: float, p: Policy) -> Prob:
+    """The age term (R117, R96): u grows with sqrt(age), at the rate sigma_F, never below u_age_rate_min."""
+    return _clip(u + max(sigma_f, p.u_age_rate_min / SQRT_S_PER_SQRT_H) * math.sqrt(max(age_s, 0.0)))
 
 
 def u_at_age(f: FairPrice, age_s: float, p: Policy) -> Prob:
-    """u of F after `age_s` seconds (R117, R96). The Policy is part of the contract; no Policy field
-    sets the rate today."""
-    return _widen(f.u, f.sigma_f, age_s)
+    """u of F after `age_s` seconds (R117, R96); the lowest rate is Policy.u_age_rate_min (R133)."""
+    return _widen(f.u, f.sigma_f, age_s, p)
 
 
 def _usable_refs(market: MarketId, ids: Sequence[IdentityResult]) -> dict[RefKey, IdentityResult]:
     return {r.ref: r for r in ids if r.market == market and r.match in _USABLE and r.ref is not None}
 
 
-def _basis_u(r: IdentityResult) -> float:
+def _basis_u(r: IdentityResult, p: Policy) -> float:
     """A listed ADJUSTABLE reference adds its basis; a Price model carries its own error in model_u."""
     if r.match == MatchClass.ADJUSTABLE and r.ref is not None and not r.ref.venue.startswith("price_model:"):
-        return ADJUSTABLE_BASIS_U
+        return p.adjustable_basis_u
     return 0.0
 
 
-def _sigma_f(prev: FairPrice | None, fair: float, now: datetime) -> float:
+def _sigma_f(prev: FairPrice | None, fair: float, now: datetime, p: Policy) -> float:
     """EWMA of (dF)^2 / dt over elapsed time (zero moves count). No previous F: the floor."""
+    floor = _sigma_floor(p)
     if prev is None:
-        return SIGMA_F_FLOOR
+        return floor
     dt = (now - prev.at).total_seconds()
     if dt <= 0:
-        return max(prev.sigma_f, SIGMA_F_FLOOR)
-    lam = 0.5 ** (dt / SIGMA_F_HALF_LIFE_S)
+        return max(prev.sigma_f, floor)
+    lam = 0.5 ** (dt / p.sigma_f_half_life_s)
     var = lam * prev.sigma_f**2 + (1.0 - lam) * (fair - prev.fair) ** 2 / dt
-    return max(math.sqrt(var), SIGMA_F_FLOOR)
+    return max(math.sqrt(var), floor)
 
 
 def fair_price(
-    market: MarketId, ids: Sequence[IdentityResult], quotes: Sequence[RefQuote], prev: FairPrice | None, now: datetime
+    market: MarketId,
+    ids: Sequence[IdentityResult],
+    quotes: Sequence[RefQuote],
+    prev: FairPrice | None,
+    now: datetime,
+    p: Policy,
 ) -> FairPrice | None:
     """F for one market from the quotes of its SAME/ADJUSTABLE references. None: no usable quote."""
     if prev is not None and not all(map(math.isfinite, (prev.fair, prev.u, prev.sigma_f))):
@@ -106,28 +113,31 @@ def fair_price(
     usable = _usable_refs(market, ids)
     used: list[tuple[RefQuote, float]] = []
     seen: set[RefKey] = set()
-    prior_sigma = prev.sigma_f if prev is not None else SIGMA_F_FLOOR
+    prior_sigma = prev.sigma_f if prev is not None else _sigma_floor(p)
     for q in quotes:
         r = usable.get(q.key)
         if r is None or q.key in seen or not _quote_ok(q):
             continue
         seen.add(q.key)
-        base = (q.model_u or 0.0) + _basis_u(r)
+        base = (q.model_u or 0.0) + _basis_u(r, p)
         age_s = (now - q.read_at).total_seconds()
-        used.append((q, _widen(base, prior_sigma, age_s)))
+        used.append((q, _widen(base, prior_sigma, age_s, p)))
     if not used:
         return None
-    weights = [1.0 / max(u_i, U_WEIGHT_FLOOR) ** 2 for _, u_i in used]
+    weights = [1.0 / max(u_i, p.u_weight_floor) ** 2 for _, u_i in used]
     total = sum(weights)
-    fair = _clip(sum(w * q.yes_prob for w, (q, _) in zip(weights, used, strict=True)) / total, 0.0, 1.0)
+    if len(used) == 1:
+        fair = Prob(used[0][0].yes_prob)  # one source: F is its price exactly (no float round trip)
+    else:
+        fair = _clip(sum(w * q.yes_prob for w, (q, _) in zip(weights, used, strict=True)) / total, 0.0, 1.0)
     combined = 1.0 / math.sqrt(total) if len(used) > 1 else used[0][1]
     disagreement = max(abs(q.yes_prob - fair) for q, _ in used)
-    u = combined + disagreement + (ONE_SOURCE_U if len(used) == 1 else 0.0)
+    u = combined + disagreement + (p.one_source_u if len(used) == 1 else 0.0)
     return FairPrice(
         market=market,
         fair=fair,
         u=_clip(u),
-        sigma_f=_sigma_f(prev, fair, now),
+        sigma_f=_sigma_f(prev, fair, now, p),
         sources=tuple(q.key for q, _ in used),
         at=now,
     )

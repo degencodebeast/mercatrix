@@ -208,7 +208,8 @@ class Agent:
 
         for m in markets:
             quotes = self._quotes(ids[m.market])
-            f = pricer_mod.fair_price(m.market, ids[m.market], quotes, self.prices.latest(m.market), now)
+            f = pricer_mod.fair_price(m.market, ids[m.market], quotes, self.prices.latest(m.market), now,
+                                      self.policy)  # R133: the pricer constants come from the Policy
             if f is not None:
                 self.prices.update(f)
 

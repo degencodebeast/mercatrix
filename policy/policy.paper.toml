@@ -78,3 +78,11 @@ stale_chainlink_s = 1200.0
 ewma_sigma0 = 0.7
 ewma_half_life_s = 3600.0
 ewma_floor = 0.05
+
+# Pricer (R133; uncalibrated priors). Rates are probability per sqrt(hour).
+sigma_f_floor = 0.02
+u_age_rate_min = 0.02
+sigma_f_half_life_s = 3600.0
+adjustable_basis_u = 0.01
+one_source_u = 0.02
+u_weight_floor = 0.005

@@ -249,6 +249,7 @@ def test_config_record_worst_case_under_1024(tmp_path: Path) -> None:
                                 prism_contract_id="0.0.99999999999", usdc_token_id="0.0.99999999999",
                                 stale_resume_ticks=999999, breaker_trips_to_halt=999999)
     n = len(encode(ConfigRecord(policy_hash=h, run_id=RUN, summary=config_summary(worst)), h, UAID, {"t": T0}))
+    print(f"R6 worst-case config record: {n} B")  # R133 adds the pricer fields
     assert n < MAX_RECORD_BYTES, n
 
 
