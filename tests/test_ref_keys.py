@@ -105,7 +105,8 @@ def test_record_size_with_dated_ref(tmp_path: Path) -> None:
     refs = [record_ref(k) for k in LONGEST_KEYS]
     assert all(len(r) <= 32 for r in refs) and len(set(refs)) == 3
     for kind in DecisionKind:
-        n = len(encode(_worst_decision(kind), HASH, UAID, {**EXTRAS[kind], "ref": refs}))
+        # R130: 3 refs per record in total, used under `ref`, Rejected under `rj`
+        n = len(encode(_worst_decision(kind), HASH, UAID, {**EXTRAS[kind], "ref": refs[:1], "rj": refs[1:]}))
         assert n < MAX_RECORD_BYTES, (kind, n)
     # the full key text would not fit
     with pytest.raises(ValueError):

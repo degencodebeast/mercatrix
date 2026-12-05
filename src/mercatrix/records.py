@@ -6,7 +6,9 @@ bytes this module makes, so both logs carry the same bytes.
 
 Field keys (R51): v t ph m k mc ref f u d b a s q why cl oid tx tk tkn rh st cz rv,
 plus id (UAID short ref, R48), code, lat, sp, sxg, src1, tsl, rid, rph, and ri (run ref, last 8 hex
-of the run id; `config` also carries the full `run`); `state` adds fr to cz who.
+of the run id; `config` also carries the full `run`); `state` adds fr to cz who. R130: `ref` holds the used
+references and `rj` the Rejected ones (record_ref form, 3 in total), `rn` their full count, and `rh` one flat
+list [venue, *ref, *rj] of 8-hex rule-text hash prefixes (pricer.record_extras builds them).
 None values are left out. why, cl and code are cut to a byte limit at a character boundary.
 """
 
@@ -29,7 +31,7 @@ SCHEMA_VERSION = 1
 MAX_RECORD_BYTES = 1024  # an encoded record must be strictly smaller
 RECORD_KINDS: frozenset[str] = frozenset(typing.get_args(RecordKind))
 WHY_MAX_BYTES = 120
-CL_MAX_BYTES = 160
+CL_MAX_BYTES = 120  # R130 (Q-09-4 D2): the full clause stays in identity_result and rule_text
 CODE_MAX_BYTES = 40
 
 
@@ -176,7 +178,7 @@ def encode(r: RecordFields, policy_hash_hex: str, uaid: str, extras: dict[str, o
     """Build the record fields from the type (k comes from the type) and encode them.
 
     `extras` carries the fields the type does not hold (t, ri, ref, q, oid, tx, rh, st, cz, rv,
-    lat, tsl, src1). Extras may not set a field the type sets. Raises RecordTooLarge.
+    lat, tsl, src1, rj, rn). Extras may not set a field the type sets. Raises RecordTooLarge.
     """
     if isinstance(r, Decision):
         core = _decision_fields(r, uaid)

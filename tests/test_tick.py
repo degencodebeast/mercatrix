@@ -39,6 +39,7 @@ from mercatrix.domain import (
     Shares,
     Usd,
 )
+from mercatrix.feeds.keys import record_ref
 from mercatrix.hcslog import JsonlLog, read_paper_log
 from mercatrix.ledger import OrderLedger
 from mercatrix.policy import Policy
@@ -293,6 +294,10 @@ def test_e2e_tick_real_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no
     assert (recs[1]["k"], recs[1]["code"]) == (("hold", "veto_hold") if getattr(review_mod, "STUB", False)
                                                else ("quote", "quote"))
     assert recs[1]["mc"] == "ADJUSTABLE" and recs[1]["u"] > 0
+    # R130: the record carries the reference fields from pricer.record_extras (Deribit used, dip-to-60k rejected)
+    assert recs[1]["ref"] == [record_ref(walking_dated_key())]
+    assert len(recs[1]["rj"]) == 1 and recs[1]["rj"][0].startswith("polymarket:")
+    assert recs[1]["rn"] == 2 and recs[1]["src1"] is True and len(recs[1]["rh"]) == 3
     q = ag.feeds.latest(walking_dated_key())  # identity keys it with the target time
     assert q is not None
     assert recs[1]["f"] == round(q.yes_prob * 100, 1)  # F came through the feeds and the pricer

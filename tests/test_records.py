@@ -30,6 +30,7 @@ from mercatrix.domain import (
 )
 from mercatrix.policy import load_policy
 from mercatrix.records import (
+    CL_MAX_BYTES,
     MAX_RECORD_BYTES,
     RECORD_KINDS,
     ConfigRecord,
@@ -118,7 +119,10 @@ def _worst_decision(kind: DecisionKind) -> Decision:
     )
 
 
-COMMON = {"t": T0, "ri": "01a21f39", "ref": REFS, "rh": ["0123abcd", "4567ef01"], "st": "REDUCING",
+# R130: used refs under `ref`, Rejected ones under `rj` (cap 3 in total), `rn` the full count, `rh` one flat list
+# [venue, *ref, *rj] of 8-hex hash prefixes. REFS are 32 chars: longer than any real record_ref (30).
+COMMON = {"t": T0, "ri": "01a21f39", "ref": REFS[:1], "rj": REFS[1:], "rn": 99,
+          "rh": ["0123abcd", "4567ef01", "89abcdef", "fedcba98"], "st": "REDUCING",
           "q": -3.99, "tsl": True, "src1": True, "cz": "resting_after_cancel_all"}
 LAT = {"ack_ms": 999999, "cancel_ms": 999999}
 RV = {"v": "hold", "c": "x" * 200}  # the encoder cuts rv.c like code
@@ -244,3 +248,14 @@ def test_config_record_worst_case_under_1024(tmp_path: Path) -> None:
                                 stale_resume_ticks=999999, breaker_trips_to_halt=999999)
     n = len(encode(ConfigRecord(policy_hash=h, run_id=RUN, summary=config_summary(worst)), h, UAID, {"t": T0}))
     assert n < MAX_RECORD_BYTES, n
+
+
+def test_clause_cap_utf8() -> None:
+    """R130 (Q-09-4 D2): `cl` is cut to 120 bytes on a UTF-8 character boundary, never mid-character."""
+    assert CL_MAX_BYTES == 120
+    for clause in ("a" * 119 + "\u00e9" * 5, "\u20ac" * 60, "x" * 120, "y" * 121, "\U0001f600" * 40):
+        d = dataclasses.replace(_worst_decision(DecisionKind.HOLD), clause=clause)
+        cl = json.loads(encode(d, HASH, UAID, {"t": T0}))["cl"]
+        raw = cl.encode("utf-8")
+        assert len(raw) <= 120 and clause.startswith(cl)
+        assert len(raw) > 120 - 4 or raw == clause.encode()  # cut at most one character short

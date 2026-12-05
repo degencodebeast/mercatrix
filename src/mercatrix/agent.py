@@ -257,7 +257,8 @@ class Agent:
             self._submit(c, {"ri": self.ri})
         for d, rv in final:
             d = self.ex.as_sent(d)  # R13: a one-sided quote or a Hold says so, with its code
-            self._submit(d, {"t": now, "ri": self.ri, "rv": rv})
+            self._submit(d, {"t": now, "ri": self.ri, "rv": rv, **pricer_mod.record_extras(
+                ids.get(d.market, []), self.prices.latest(d.market) if d.fair is not None else None)})  # R130
             self._last[d.market] = d
 
         status = self._status(now, markets, books, self.ledger.view())
