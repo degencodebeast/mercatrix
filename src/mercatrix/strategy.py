@@ -43,6 +43,7 @@ from mercatrix.domain import (
     exposure_usd,
     yes_price_of,
 )
+from mercatrix.feeds.polymarket import FED_SLUG
 from mercatrix.identity.check import refuse_code
 from mercatrix.identity.rules import classify
 from mercatrix.pricer import u_at_age
@@ -69,6 +70,7 @@ TAKE_PATH_OFF = "take_path_off"
 CHECK_MAPPING = "check_mapping"
 BAD_TICK = "bad_tick"
 RESUME_WAIT = "resume_wait"  # R134(a)
+FED_SIDE_UNPROVEN = "fed_side_unproven"  # R135
 LIVE_ORDER_CANCEL = "live_order_cancel"  # R134: the exit step's own Hold when no Refuse/Hold can carry it
 
 
@@ -445,6 +447,11 @@ def _exit_step(v: MarketView, out: list[Decision], bid: Micros | None, ask: Micr
     return [*out, dataclasses.replace(hold, reprice_id=tag, reprice_phase="cancel")]
 
 
+def _is_fed(v: MarketView) -> bool:
+    """R135: the Fed market is known by its Polymarket FED_SLUG reference, not by a Prism id."""
+    return any(r.ref is not None and r.ref.venue == "polymarket" and r.ref.market == FED_SLUG for r in v.identity)
+
+
 def _resumed(v: MarketView, p: Policy, side: Side) -> bool:
     """R134(a): a side cancelled by R134 comes back only after stale_resume_ticks quotable ticks in a row."""
     n = v.side_resume.get(side)
@@ -458,6 +465,10 @@ def _decide(v: MarketView, p: Policy) -> tuple[list[Decision], Micros | None, Mi
         clause = _rejected_clause(v.identity) or code
         return [_decision(v, DecisionKind.REFUSE, code, f"no usable reference: {code}", None, None, None, None,
                           clause=clause)], None, None
+    if _is_fed(v):
+        # R135: which Prism Fed outcome is YES is not proven [H] until its statement is read (ticket 13 Verify)
+        return [_decision(v, DecisionKind.HOLD, FED_SIDE_UNPROVEN,
+                          "Fed: which outcome is YES is not proven yet; no quote", None, None, None, None)], None, None
     f = v.fair
     if f is None or not all(map(math.isfinite, (f.fair, f.u, f.sigma_f))):
         # no finite F: nothing to price from (controller ruling; a NaN is never clipped to a price)

@@ -21,7 +21,7 @@ import math
 from collections import deque
 from collections.abc import Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from mercatrix.domain import (
     FairPrice,
@@ -175,6 +175,20 @@ def _fair_price(
         sources=tuple(q.key for q, _ in used),
         at=now,
     )
+
+
+FedYes = Literal["CHANGE", "NO_CHANGE"]
+
+
+def fed_yes_prob(yes_outcome: FedYes, refs: Sequence[RefQuote]) -> Prob | None:
+    """R135: the ONE Fed outcome mapping. Each ref is a P(no change) (the Polymarket "no change" YES mid, Kalshi
+    H0). P(CHANGE) = 1 - P(no change). Returns the Prism YES price for the label the market statement names as
+    YES; None with no finite source. Non-finite refs add nothing; several refs are averaged."""
+    ps = [q.yes_prob for q in refs if math.isfinite(q.yes_prob) and 0.0 <= q.yes_prob <= 1.0]
+    if not ps:
+        return None
+    no_change = sum(ps) / len(ps)
+    return Prob(no_change if yes_outcome == "NO_CHANGE" else 1.0 - no_change)
 
 
 def _short_hash(h: str | None) -> str | None:
