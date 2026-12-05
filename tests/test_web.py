@@ -56,7 +56,8 @@ def _rt(tmp_path: Path) -> RuntimeConfig:
 
 
 class Rig:
-    def __init__(self, tmp_path: Path, *, secret: str | None = SECRET, reader: Any = None) -> None:
+    def __init__(self, tmp_path: Path, *, secret: str | None = SECRET, reader: Any = None,
+                 mono: Any = None) -> None:
         self.p, _ = load_policy(str(PAPER_POLICY))
         self.rt = _rt(tmp_path)
         self.store = SqliteStore(self.rt.store_path)
@@ -64,7 +65,8 @@ class Rig:
         feeds = make_feeds(self.p, self.rt, transport=httpx.MockTransport(feed_router))
         self.web_store = OwnKindsStore(lambda: SqliteStore(self.rt.store_path))  # one connection per worker thread
         self.panel = make_trypanel(self.p, self.rt, Secrets(role="web"), self.web_store,
-                                   reader=self.reader, read=StubPrismRead(), feeds=feeds)
+                                   reader=self.reader, read=StubPrismRead(), feeds=feeds,
+                                   **({"mono": mono} if mono is not None else {}))
         self.app = make_app(self.p, self.rt.jsonl_path, store=self.web_store, panel=self.panel, stop_secret=secret,
                             cors_origin=ORIGIN)
         self.client = TestClient(self.app)
@@ -427,6 +429,35 @@ def test_verbatim_clause_needs_a_shared_word() -> None:
     assert clause_kind("Settles on the daily close.", text) == "best-match quote"
 
 
+def test_best_match_ignores_digit_and_stop_tokens() -> None:
+    """F-11-2: digit tokens ("00", "12") and stop words ("time", "the") are not shared words."""
+    from mercatrix.trypanel import verbatim_clause
+
+    text = ("The period starts at 00:00 AM ET on Dec 12. Settlement uses the price at the time of expiration. "
+            "A touch or a close at or above 60,000 settles Yes.")
+    quotes = ["The period starts at 00:00 AM ET on Dec 12.", "Settlement uses the price at the time of expiration."]
+    assert verbatim_clause("period end 2026-12-16T17:00:00+00:00 vs 2026-12-31T04:59:00+00:00 (other period)",
+                           quotes[:1], text) is None  # shares only "00", "12" style tokens
+    assert verbatim_clause("time gap 96 h > 72 h (uncalibrated prior)", quotes[1:], text) is None
+    touch = "A touch or a close at or above 60,000 settles Yes."
+    assert verbatim_clause("touch vs close", quotes + [touch], text) == touch
+
+
+def test_failed_try_read_retry_hold(tmp_path: Path) -> None:
+    """F-11-3: after a failed read the same text is held; N presses in the hold make 1 reader call."""
+    now = [0.0]
+    reader = FlakyReader()
+    rig = Rig(tmp_path, reader=reader, mono=lambda: now[0])
+    for i in range(5):
+        a = rig.client.post("/try", json={"planted": "dip_to_60k"}, headers={"x-forwarded-for": f"v{i}"}).json()
+        assert a["reasons"][0] == "llm_fail" and a["match"] is None
+    assert reader.calls == 1
+    now[0] += 61.0
+    ok = rig.client.post("/try", json={"planted": "dip_to_60k"}).json()
+    assert ok["match"] == "DIFFERENT" and reader.calls > 1
+    assert rig.client.post("/try", json={"planted": "dip_to_60k"}).json()["cached"] is True
+
+
 class FlakyReader:
     """An API error on the first call, then the recorded reads."""
 
@@ -443,10 +474,12 @@ class FlakyReader:
 
 def test_failed_first_press_is_not_cached(tmp_path: Path) -> None:
     """A failed read shows no Match class and is not kept: the next press reads again and succeeds."""
-    rig = Rig(tmp_path, reader=FlakyReader())
+    now = [0.0]
+    rig = Rig(tmp_path, reader=FlakyReader(), mono=lambda: now[0])
     first = rig.client.post("/try", json={"planted": "dip_to_60k"}).json()
     assert first["match"] is None and first["would"] == "refuse" and first["diff"] is None
     assert first["reasons"][0] == "llm_fail"
+    now[0] += 61.0  # past the retry hold (F-11-3)
     second = rig.client.post("/try", json={"planted": "dip_to_60k"}).json()
     assert second["cached"] is False and second["match"] == "DIFFERENT" and second["reasons"][0] == "rejected_reference"
     assert rig.client.post("/try", json={"planted": "dip_to_60k"}).json()["cached"] is True
