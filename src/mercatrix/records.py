@@ -5,7 +5,8 @@ after ticket 1a needs its own lane 1 ticket. HcsLog (LIVE) and JsonlLog (PAPER) 
 bytes this module makes, so both logs carry the same bytes.
 
 Field keys (R51): v t ph m k mc ref f u d b a s q why cl oid tx tk tkn rh st cz rv,
-plus id (UAID short ref, R48), code, lat, sp, sxg, src1, tsl, ri (run id), rid, rph; `state` adds fr to cz who.
+plus id (UAID short ref, R48), code, lat, sp, sxg, src1, tsl, rid, rph, and ri (run ref, last 8 hex
+of the run id; `config` also carries the full `run`); `state` adds fr to cz who.
 None values are left out. why, cl and code are cut to a byte limit at a character boundary.
 """
 
@@ -78,6 +79,11 @@ def uaid_ref(uaid: str) -> str:
     """R48 (Q-01a-1 A): the short Agent ID ref on every record but `identity`: first 8 hex of
     sha256(UAID). A reader checks it against the full UAID in the `identity` record."""
     return hashlib.sha256(uaid.encode("utf-8")).hexdigest()[:8]
+
+
+def run_ref(run_id: str) -> str:
+    """R112 (Q-01a-2): `ri`, the one run join key = last 8 hex (random bits) of the UUIDv7 run id."""
+    return run_id.replace("-", "")[-8:]
 
 
 def cut_bytes(text: str | None, limit: int) -> str | None:
@@ -179,7 +185,7 @@ def encode(r: RecordFields, policy_hash_hex: str, uaid: str, extras: dict[str, o
         }
         default_t = r.at
     elif isinstance(r, ConfigRecord):
-        core = {"k": "config", "run": r.run_id, "cfg": r.summary, "id": uaid_ref(uaid)}
+        core = {"k": "config", "run": r.run_id, "ri": run_ref(r.run_id), "cfg": r.summary, "id": uaid_ref(uaid)}
         default_t = None
     elif isinstance(r, IdentityRecord):
         core = {"k": "identity", "id": r.uaid}  # the one record with the full UAID

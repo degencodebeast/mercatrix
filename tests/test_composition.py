@@ -142,3 +142,23 @@ def test_only_executor_imports_orders() -> None:
 def test_no_stub_real_modules(name: str) -> None:
     """R91: the real 01a modules carry no STUB flag."""
     assert not hasattr(importlib.import_module(name), "STUB")
+
+
+def test_stub_signer_refuses() -> None:
+    """Guard (L11): ticket 3 keeps this green with the real allowlist signer."""
+    from mercatrix.domain import Usd
+    from mercatrix.venue.signer import AllowlistSigner, SignRefused, SignRequest
+
+    signer = AllowlistSigner(Secrets(role="agent", hedera_operator_key="k"), {"token_approve_usdc": "0.0.456858"},
+                             Usd(4.0))
+    with pytest.raises(SignRefused):
+        signer.sign(SignRequest(kind="token_approve_usdc", target="0.0.1", body=b"x", amount_usd=Usd(1000.0)))
+
+
+def test_stub_prism_orders_place_rejected() -> None:
+    """Guard (L12): no order path in the stubs."""
+    from mercatrix.domain import IntentId, MarketId, Micros, Usd
+    from mercatrix.venue.prism_orders import StubPrismOrders
+
+    r = StubPrismOrders().place(IntentId("i1"), MarketId("m1"), "BUY_YES", Micros(400_000), Usd(1.0))
+    assert r.status == "REJECTED"
