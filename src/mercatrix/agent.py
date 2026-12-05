@@ -162,8 +162,9 @@ class Agent:
         process lock and the --commit-policy rule (R97). Ticket 5 adds the `identity` record (R47)."""
         if self.policy.mode == "LIVE":
             self.ex.login()  # LIVE: signs the challenge (R123); a failed login raises and the start stops here
-        self.log.commit_policy(self.policy, self.policy_hash_hex, self.run_id)
-        self.log.commit_identity(self.uaid)  # R47: `identity` right after `config`
+        config = self.log.commit_policy(self.policy, self.policy_hash_hex, self.run_id)
+        if config.status == "SUCCESS":
+            self.log.commit_identity(self.uaid)  # R47: `identity` right after `config`
         left = executor_mod.cancel_all_and_wait(
             self.read, self.ex, self.rt.evm_address or "", self.policy.gone_after_missed_reads,
             self.policy.cancel_all_timeout_s,
@@ -172,6 +173,10 @@ class Agent:
             change = self.risk.halt("resting_after_cancel_all",
                                     f"{left} own orders still resting {self.policy.cancel_all_timeout_s:g} s "
                                     "after the startup cancel-all")
+            if change is not None:
+                self._submit(change, {"ri": self.ri})
+        elif config.status != "SUCCESS":  # Q-05-2: no order without a logged `config` (R47); the cancel-all ran
+            change = self.risk.halt("hcs_config_failed", f"config record receipt {config.status}")
             if change is not None:
                 self._submit(change, {"ri": self.ri})
 

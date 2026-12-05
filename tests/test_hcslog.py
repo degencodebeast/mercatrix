@@ -44,8 +44,8 @@ def test_base58_vectors() -> None:
 
 def test_uaid_recompute() -> None:
     """R48: fixed inputs -> fixed UAID, equal to an independent stdlib recompute and to the repo script."""
-    canon = ('{"name":"mercatrix","nativeId":"hedera:testnet:0.0.4242","protocol":"hybrid","registry":"self",'
-             '"skills":[9,10],"version":"1.0.0"}')
+    canon = ('{"skills":[9,10],"name":"mercatrix","nativeId":"hedera:testnet:0.0.4242","protocol":"hybrid",'
+             '"registry":"self","version":"1.0.0"}')
     digest = hashlib.sha384(canon.encode()).digest()
     n, out = int.from_bytes(digest, "big"), ""
     while n:
@@ -197,7 +197,7 @@ def test_hold_change_by_code(make: str, tmp_path: Path) -> None:
     assert n() == 8
 
 
-def test_uaid_matches_sdk_vector() -> None:
+def test_uaid_matches_sdk_vector(monkeypatch: pytest.MonkeyPatch) -> None:
     """F1 (gate 05): the hash uses the HCS-14 SDK key order (skills, name, nativeId, protocol, registry, version),
     checked against the UAID the SDK made for CashETH (a published ETHGlobal Hedera winner)."""
     got = hcslog_mod.uaid_aid("casheth", "CashETH Seller", "1", "mcp", "hedera:testnet:0.0.11337987", [],
@@ -209,6 +209,7 @@ def test_uaid_matches_sdk_vector() -> None:
     spec = importlib.util.spec_from_file_location("recompute_uaid", REPO_ROOT / "scripts" / "recompute_uaid.py")
     assert spec and spec.loader
     script = importlib.util.module_from_spec(spec)
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)  # no scripts/__pycache__ (other tests scan scripts/)
     spec.loader.exec_module(script)
     assert script.uaid_aid("casheth", "CashETH Seller", "1", "mcp", "hedera:testnet:0.0.11337987", [],
                            uid="0.0.11337987", proto="mcp") == got

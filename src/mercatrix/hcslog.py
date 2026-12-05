@@ -95,18 +95,27 @@ UAID_PROTOCOL = "hybrid"
 UAID_SKILLS = (9, 10)  # HCS-14 core skills: 9 Market Intelligence, 10 Transaction Analytics
 
 
+def uaid_aid(registry: str, name: str, version: str, protocol: str, native_id: str, skills: list[int],
+             uid: str = "0", proto: str | None = None) -> str:
+    """HCS-14 `uaid:aid`. id = Base58(SHA-384(JSON of the six fields)). The key order is the SDK's fixed order
+    (skills, name, nativeId, protocol, registry, version), not sorted: the HOL standards SDK hashes it so, and
+    a UAID in another order would not validate against it (gate 05 F1; checked on a published CashETH UAID).
+    Parameters follow the standard order uid, registry, proto, nativeId."""
+    d = {"skills": sorted(skills), "name": name.strip(), "nativeId": native_id.strip(),
+         "protocol": protocol.strip().lower(), "registry": registry.strip().lower(), "version": version.strip()}
+    digest = hashlib.sha384(json.dumps(d, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).digest()
+    params = [("uid", uid), ("registry", d["registry"])]
+    if proto:
+        params.append(("proto", proto))
+    params.append(("nativeId", d["nativeId"]))
+    return f"uaid:aid:{base58(digest)};" + ";".join(f"{k}={v}" for k, v in params)
+
+
 def compute_uaid(account_id: str, network: Literal["mainnet", "testnet"]) -> str:
-    """R48: the HCS-14 `uaid:aid` Agent ID. id = Base58(SHA-384(canonical JSON of the six fields, sorted keys));
-    parameters in the standard order uid, registry, proto, nativeId. nativeId is the CAIP-10 agent account.
+    """R48: this agent's HCS-14 Agent ID; nativeId is the CAIP-10 agent account.
     scripts/recompute_uaid.py computes the same value with the standard library alone."""
-    native = f"hedera:{network}:{account_id}"
-    canonical = json.dumps(
-        {"registry": UAID_REGISTRY, "name": UAID_NAME, "version": UAID_VERSION, "protocol": UAID_PROTOCOL,
-         "nativeId": native, "skills": sorted(UAID_SKILLS)},
-        sort_keys=True, separators=(",", ":"),
-    )
-    digest = hashlib.sha384(canonical.encode("utf-8")).digest()
-    return f"uaid:aid:{base58(digest)};uid=0;registry={UAID_REGISTRY};proto={UAID_PROTOCOL};nativeId={native}"
+    return uaid_aid(UAID_REGISTRY, UAID_NAME, UAID_VERSION, UAID_PROTOCOL, f"hedera:{network}:{account_id}",
+                    list(UAID_SKILLS), proto=UAID_PROTOCOL)
 
 
 def _checked_fields(record: bytes) -> dict[str, object]:
@@ -140,6 +149,9 @@ class _HoldGate:
     def note(self, f: dict[str, object]) -> None:
         """Call after a record was written (or sent)."""
         m = f.get("m")
+        if f.get("k") == "state":  # F3: a Trading state change ends every market's run of Holds
+            self._last.clear()
+            return
         if self._every is None or not isinstance(m, str):
             return
         if f.get("k") == "hold":
