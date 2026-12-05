@@ -259,3 +259,21 @@ def test_read_at_is_refresh_time_not_quote_time() -> None:
     clock[0] = NOW + timedelta(minutes=5)
     q = feed.quote(RefRequest(RefKey("polymarket", FED_SLUG, None), NOW, None))
     assert q.read_at == NOW
+
+
+def _poly_quote(book: dict[str, object]):  # type: ignore[no-untyped-def]
+    feed = _feed(lambda r: poly_router(r, book))
+    feed.refresh()
+    return feed.quote(RefRequest(RefKey("polymarket", FED_SLUG, None), datetime(2027, 1, 1, tzinfo=UTC), None))
+
+
+def test_best_level_is_max_bid_min_ask_not_list_order() -> None:
+    """Best bid is the highest bid price, best ask the lowest ask price, in any list order."""
+    asc = {"bids": [{"price": "0.70", "size": "5"}, {"price": "0.80", "size": "5"}, {"price": "0.60", "size": "5"}],
+           "asks": [{"price": "0.90", "size": "5"}, {"price": "0.82", "size": "5"}, {"price": "0.95", "size": "5"}],
+           "timestamp": "1796457600000"}
+    q = _poly_quote(asc)
+    assert q.yes_prob == pytest.approx((0.80 + 0.82) / 2)
+    rev = {"bids": list(reversed(asc["bids"])), "asks": list(reversed(asc["asks"])),  # type: ignore[call-overload]
+           "timestamp": "1796457600000"}
+    assert _poly_quote(rev).yes_prob == pytest.approx((0.80 + 0.82) / 2)
