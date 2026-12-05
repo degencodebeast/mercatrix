@@ -21,6 +21,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Literal
 
+from mercatrix import cash as cash_mod
 from mercatrix.domain import (
     RESUME_WAIT,
     CashLedger,
@@ -466,8 +467,8 @@ def stop_pending(store: Store) -> bool:
 
 
 def cash_ledger(store: Store) -> CashLedger | None:
-    """None before the first cash_baseline (first start). Ticket 4b."""
-    return None
+    """None before the first cash_baseline (first start). R100: the fold lives in `cash`."""
+    return cash_mod.cash_ledger(store)
 
 
 def make_risk(p: Policy, store: Store) -> RiskGate:
