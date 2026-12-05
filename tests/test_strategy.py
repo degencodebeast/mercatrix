@@ -850,3 +850,21 @@ def test_hedge_uses_abs_inventory() -> None:
 def test_f_with_empty_sources_holds() -> None:
     f = dataclasses.replace(fair(0.40), sources=())
     assert kinds(STRAT.decide(view(f), P)) == [(DecisionKind.HOLD, "no_fair_price")]
+
+
+# --- R135: Fed side unproven ------------------------------------------------------------------
+
+
+def test_fed_unproven_side_holds() -> None:
+    """R135: which Prism Fed outcome is YES is not proven [H]: the Fed market (known by its Polymarket FED_SLUG
+    reference) gets Hold fed_side_unproven and no quote; R134's exit step still cancels a live order on it."""
+    from mercatrix.feeds.polymarket import FED_SLUG
+
+    fed = RefKey("polymarket", FED_SLUG, None)
+    ids = (usable(fed, MatchClass.SAME),)
+    out = STRAT.decide(view(fair(0.97, src=fed), ids), P)
+    assert kinds(out) == [(DecisionKind.HOLD, "fed_side_unproven")] and out[0].quote is None
+    with_live = STRAT.decide(view(fair(0.97, src=fed), ids, own_orders=[own("i-f", "BUY_YES", 95, 0.97)]), P)
+    assert [(d.code, d.reprice_phase, d.reprice_id) for d in with_live] == [("fed_side_unproven", "cancel", "i-f")]
+    # a market that is not the Fed market is unchanged
+    assert kinds(STRAT.decide(view(fair(0.50)), P)) == [(DecisionKind.QUOTE, "quote")]

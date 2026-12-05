@@ -496,3 +496,23 @@ def test_duplicate_quote_keys_counted_once() -> None:
     ids = [ident(POLY, MatchClass.SAME)]
     f = fair_price(M, ids, [quote(POLY, 0.40), quote(POLY, 0.90)], None, T0, P)
     assert f is not None and f.sources == (POLY,) and f.fair == 0.40
+
+
+# --- R135: Fed outcome mapping ------------------------------------------------------------------
+
+
+def test_fed_outcome_mapping() -> None:
+    """R135: ONE function maps the Fed sources (each a P(no change): Polymarket "no change" YES mid, Kalshi H0) to
+    the Prism YES price for either YES label; both sources give the same yes_prob."""
+    from mercatrix.feeds.polymarket import FED_SLUG
+    from mercatrix.pricer import fed_yes_prob
+
+    poly = quote(RefKey("polymarket", FED_SLUG, None), 0.97)
+    kalshi = quote(RefKey("kalshi", "KXFEDDECISION-26DEC-H0", None), 0.97)
+    for refs in ([poly], [kalshi], [poly, kalshi]):
+        assert fed_yes_prob("NO_CHANGE", refs) == pytest.approx(0.97)
+        assert fed_yes_prob("CHANGE", refs) == pytest.approx(0.03)
+    assert fed_yes_prob("CHANGE", [poly, dataclasses.replace(kalshi, yes_prob=Prob(0.95))]) == pytest.approx(0.04)
+    assert fed_yes_prob("NO_CHANGE", []) is None
+    assert fed_yes_prob("NO_CHANGE", [dataclasses.replace(poly, yes_prob=Prob(math.nan))]) is None
+    assert fed_yes_prob("CHANGE", [dataclasses.replace(poly, yes_prob=Prob(math.nan)), kalshi]) == pytest.approx(0.03)
