@@ -302,7 +302,7 @@ class OrderLedger:
         }))
         self._set(o, state=OrderState.PENDING_CANCEL, cancel_sent_at=now, cancel_sends=0, missed_reads=0,
                   reprice_tag=reprice_tag)
-        self._cancel_first.setdefault(intent, now)
+        self._cancel_first[intent] = now  # this cancel's first send (resends do not pass here)
 
     def on_cancel_result(self, intent: IntentId, r: SubmitResult, now: datetime) -> MarketId | None:
         """A cancel ack is not final (R23): ACCEPTED or UNKNOWN keeps PENDING_CANCEL. Only an explicit API
@@ -315,6 +315,7 @@ class OrderLedger:
         if r.status != "REJECTED" or o.state != OrderState.PENDING_CANCEL:
             return None
         had_tag = o.reprice_tag is not None
+        self._cancel_first.pop(intent, None)  # the cancel ended: R23's window closes with it
         self._set(o, state=OrderState.PARTIAL if o.filled > 0 else OrderState.OPEN, reprice_tag=None,
                   cancel_sent_at=None, cancel_sends=0, missed_reads=0)
         if had_tag and not any(x.market == o.market and x.reprice_tag is not None for x in self._orders.values()):

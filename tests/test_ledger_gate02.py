@@ -170,3 +170,19 @@ def test_units_floor_edges(side: str, yes_price: int, usd: float) -> None:
     um = round(usd * 1_000_000)
     paid = yes_price if side == "BUY_YES" else 1_000_000 - yes_price
     assert s * paid <= um * 1_000_000 and um * 1_000_000 - s * paid < paid
+
+
+def test_r23_check_restarts_after_cancel_rejected(tmp_path: Path) -> None:
+    """A rejected cancel ends that cancel: an order placed after it is not 'placed during the cancel' when the
+    order is cancelled again later and then leaves (deep-profile find)."""
+    led, _ = new_ledger(tmp_path)
+    reconcile(led, at(0), {M: ()}, positions={})
+    place(led, "a", size=1.0, now=at(1))
+    led.before_cancel(IntentId("a"), at(2))
+    led.on_cancel_result(IntentId("a"), SubmitResult(IntentId("a"), None, "REJECTED"), at(2))
+    place(led, "b", size=1.0, price=300_000, side="BUY_NO", now=at(3))  # allowed: no cancel pending
+    _cancel(led, "a", 4)
+    shown_b = (bo("b", side="BUY_NO", price=300_000),)
+    p = reconcile(led, at(11), {M: shown_b}, positions={}) + reconcile(led, at(21), {M: shown_b}, positions={})
+    assert p == []
+    assert state_of(led, "a") == OrderState.CANCELED
