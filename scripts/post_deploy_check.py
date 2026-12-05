@@ -7,7 +7,7 @@
         --dashboard-url ... --topic-id 0.0.10978255 --mirror-base-url https://mainnet.mirrornode.hedera.com
 
 It sends GET requests and exactly one OPTIONS request (the CORS preflight). It never sends a write method, never
-reads a secret or an environment variable, and never places an order. Every value comes from an argument.
+reads a secret or a shell variable, and never places an order. Every value comes from an argument.
 Exit 0 when every check passes, 1 otherwise. Needs only httpx, which is already locked.
 """
 
