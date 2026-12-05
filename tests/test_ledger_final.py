@@ -9,7 +9,7 @@ import pytest
 from ledger_helpers import M, at, bo, new_ledger, place, reconcile, sh, state_of, yes
 
 from mercatrix.domain import LIVE_STATES, IntentId, Micros, OrderState, Prob, SubmitResult
-from mercatrix.ledger import OrderLedger, PlaceRefused
+from mercatrix.ledger import IntentReused, OrderLedger
 from mercatrix.policy import Policy
 from mercatrix.store import SqliteStore
 
@@ -43,13 +43,20 @@ def _finished_three(tmp_path: Path) -> SqliteStore:
     return store
 
 
-@pytest.mark.parametrize("intent", ["failed", "canceled", "filled"])
-def test_restart_refuses_reused_intent(tmp_path: Path, intent: str) -> None:
+@pytest.mark.parametrize("intent", ["failed", "canceled", "filled", "live"])
+def test_before_send_refuses_known_intent_after_restart(tmp_path: Path, intent: str) -> None:
+    """R16: an intent id the Store already holds, in any state, is one id for two orders: before_send refuses it
+    (nothing is recorded, nothing can be sent) and the next reconcile returns a reconcile_mismatch (HALT), once."""
     store = _finished_three(tmp_path)
+    led0 = _restart(store)
+    place(led0, "live", now=at(30))  # still live in the Store at the next restart
     led = _restart(store)
-    with pytest.raises(PlaceRefused):
+    with pytest.raises(IntentReused):
         place(led, intent, now=at(100))
     assert [e.data["intent"] for e in store.events("order_create_pending")].count(intent) == 1
+    p = reconcile(led, at(110), {M: (bo("live"),)}, positions={yes(): 1.0})
+    assert [c for c, _ in p] == ["reconcile_mismatch"] and intent in p[0][1]
+    assert reconcile(led, at(120), {M: (bo("live"),)}, positions={yes(): 1.0}) == []
 
 
 # --- 2. HALT absorption -----------------------------------------------------------------------------------

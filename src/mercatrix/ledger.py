@@ -88,6 +88,11 @@ class PlaceRefused(ValueError):
     order in PENDING_CANCEL (R23, no new place while a cancel is pending)."""
 
 
+class IntentReused(PlaceRefused):
+    """R16: the intent id is already in the Store or this run (any state): one id for two orders. Nothing is
+    recorded or sent, and the next reconcile returns a reconcile_mismatch problem, so the agent HALTs."""
+
+
 def fill_id(intent: IntentId, cumulative_filled: Shares) -> str:
     """R19 (Q4), R128: the stable fill id when Prism gives none: sha256(IntentId, cumulative filled
     micro-shares). A second read or a restart makes the same id for the same fill."""
@@ -184,6 +189,7 @@ class OrderLedger:
         self._reported: set[tuple[CauseTag, IntentId]] = set()  # each problem is reported once
         self._missing_now: set[IntentId] = set()  # live orders not shown in the read being applied
         self._used: set[IntentId] = set()  # every intent id ever sent (Store create events): never sent again (R24)
+        self._queued: list[Problem] = []  # problems found outside a read (R16 reuse), returned by the next reconcile
         self._rebuild()
 
     def _rebuild(self) -> None:
@@ -314,7 +320,9 @@ class OrderLedger:
         """Appends order_create_pending, then holds the order as PENDING_CREATE. A place with a reprice id
         ends that market's Reprice (E7): its tags are dropped."""
         if intent in self._orders or intent in self._used:
-            raise PlaceRefused(f"intent {intent} was sent before (R24: never retried blind)")
+            self._report(self._queued, "reconcile_mismatch", intent,
+                         f"intent {intent} is already in the Store: one id, two orders (R16); not sent")
+            raise IntentReused(f"intent {intent} was sent before (R16, R24: never sent twice)")
         if any(o.market == market and o.state == OrderState.PENDING_CANCEL for o in self._orders.values()):
             raise PlaceRefused(f"market {market} has an order in PENDING_CANCEL (R23)")
         self.store.append(StoreEvent("order_create_pending", now, {
@@ -438,7 +446,8 @@ class OrderLedger:
                 shown[x.intent] = (m, x)
         listed = {x.intent: x for x in portfolio.open_intents}
         self._pos = dict(portfolio.positions)
-        problems: list[Problem] = []
+        problems: list[Problem] = self._queued
+        self._queued = []
         missing: list[OwnOrder] = []
         seen: list[IntentId] = []
         for o in list(self._orders.values()):
