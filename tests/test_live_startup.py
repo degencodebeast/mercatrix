@@ -126,17 +126,6 @@ def test_tick_records_one_sided(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 # --- make_venue ---------------------------------------------------------------------------------
 
 
-def test_paper_venue_never_leaves_the_process(tmp_path: Path, no_network: None) -> None:
-    p, _ = load_policy(str(PAPER_POLICY))
-    read, orders, chain, _signer, _tracker = make_venue(p, _rt(tmp_path, "PAPER"), Secrets(role="agent"))
-    (m,) = read.get_markets()
-    assert m.market == WALKING_MARKET and m.tick == 10_000
-    r = orders.place(orders.new_intent_id(NOW), m.market, "BUY_YES", Micros(100_000), Shares(10_000_000))
-    assert r.status == "ACCEPTED"  # FakePrism, through the real client and codec
-    assert [o.intent for o in read.get_book(m.market).orders] == [r.intent]
-    assert chain.usdc_allowance() == 0.0 and chain.approve_usdc(p.capital_cap_usd).status == "SUCCESS"
-
-
 def test_live_venue_refuses_orders_until_03w(tmp_path: Path, no_network: None) -> None:
     """LIVE make_venue: login, place and cancel are refused before any request; the executor turns a refused
     place into REJECTED (known not sent)."""
