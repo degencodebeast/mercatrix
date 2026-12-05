@@ -364,6 +364,25 @@ def _main(
     if any(o.state == OrderState.PENDING_CANCEL for o in v.own):  # R23: no place while any cancel is pending
         return _decision(v, DecisionKind.HOLD, CANCEL_PENDING, "a cancel is pending on this market", f, u, delta,
                          None)
+    if v.repricing != "ready" and live:
+        # H1 (R66, R12, R10): live orders first. A side with no legal new price (band, would_cross) or a moved
+        # price is cancelled (Reprice cancel phase); the place phase follows only if a legal price exists then.
+        tick = v.market.tick
+        for o in live:
+            name = "bid" if o.side == "BUY_YES" else "ask"
+            new = None if q is None else (q.bid if o.side == "BUY_YES" else q.ask)
+            if new is None or needs_reprice(o, new, f.fair, delta, p, tick):
+                tag = min(x.intent for x in live)  # R23: the lowest IntentId tags every cancelled order
+                old = _mc(yes_price(o.side, o.price))
+                if new is None:
+                    cause = "outside the tick band" if name in sides.band_dropped else "would cross"
+                    moved = f"{name} {old}: no legal price at F {_c(f.fair)} ({cause}); cancel only"
+                else:
+                    moved = f"F {_c(o.fair_at_quote)} -> {_c(f.fair)}; {old} -> {_mc(new)}"
+                return dataclasses.replace(
+                    _decision(v, DecisionKind.REPRICE, "reprice_cancel", moved, f, u, delta, None),
+                    reprice_id=tag, reprice_phase="cancel",
+                )
     if q is None:
         if crossed and not sides.band_dropped:
             return None  # the would_cross Hold(s) are this market's record
@@ -374,17 +393,6 @@ def _main(
         return _decision(v, DecisionKind.REPRICE, "reprice_place", why, f, u, delta, q, reprice_phase="place")
     if not live:
         return _decision(v, DecisionKind.QUOTE, "quote", why, f, u, delta, q)
-    tick = v.market.tick
-    for o in live:
-        new = q.bid if o.side == "BUY_YES" else q.ask
-        if new is None or needs_reprice(o, new, f.fair, delta, p, tick):
-            tag = min(x.intent for x in live)  # R23: the lowest IntentId tags every cancelled order
-            old = _mc(yes_price(o.side, o.price))
-            moved = f"F {_c(o.fair_at_quote)} -> {_c(f.fair)}; {old} -> {_mc(new) if new is not None else 'none'}"
-            return dataclasses.replace(
-                _decision(v, DecisionKind.REPRICE, "reprice_cancel", moved, f, u, delta, None),
-                reprice_id=tag, reprice_phase="cancel",
-            )
     # a side with no live order (dropped earlier by would_cross or the band) comes back when legal
     live_sides = {o.side for o in live}
     bid = q.bid if "BUY_YES" not in live_sides else None
