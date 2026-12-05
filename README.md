@@ -172,7 +172,7 @@ Builder steps (nothing here sends a transaction):
 
 | What | Value | Source |
 |---|---|---|
-| Worst-case Decision record size | 1007 B (HCS limit 1024 B) | commit `02a5bf4`; the size tests assert < 1024 B |
+| Worst-case Decision record size | under 1024 B (the HCS message limit) | `test_worst_hold_escape_heavy_under_1024` (`tests/test_records.py`), `test_record_size_worst_case_refs` (`tests/test_pricer.py`) |
 | `kit init` then `kit start`, 3 ticks, recorded feeds | under 1 s on a laptop | `test_paper_init_to_start_three_ticks` prints it |
 | Ack and cancel latency on Prism, HCS record count | pending the live run | <!-- TODO(13): from the live run's records --> |
 
@@ -191,11 +191,11 @@ The first design put the full UAID in every Decision record. The full UAID is 12
 | LLM authority | Decides direction and size | Stop only, never trade |
 | HCS writes | Fire and forget | Receipt checked; a failed `config` write halts (`hcs_config_failed`) |
 
-Source: their public repository (github.com/Fbiondo00/PolyAgents), read on 2026-12-04. No code was copied.
+Source: our research notes on their public repository (github.com/Fbiondo00/PolyAgents), 2026-12-04, not re-checked. No code was copied.
 
 ## Who pays
 
-Venues pay makers to quote today. Examples: Polymarket liquidity rewards (https://docs.polymarket.com/programs/liquidity-rewards), Kalshi incentive programs (https://kalshi.com/incentives/coverage) and Prism limit-order mining (https://docs.prism.market/protocol/liquidity-mining-limit-order-mining). Mercatrix is for the Venue team that wants committed quotes it can audit. No one pays for it yet.
+Venues pay makers to quote today (research notes, 2026-12-04, not re-checked). Examples: Polymarket liquidity rewards (https://docs.polymarket.com/programs/liquidity-rewards), Kalshi incentive programs (https://kalshi.com/incentives/coverage) and Prism limit-order mining (https://docs.prism.market/protocol/liquidity-mining-limit-order-mining). Mercatrix is for the Venue team that wants committed quotes it can audit. No one pays for it yet.
 
 ## What is not proven
 
