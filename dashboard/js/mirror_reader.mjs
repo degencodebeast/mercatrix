@@ -22,11 +22,18 @@ export function decodeMessage(m) {
   return { seq: Number(m.sequence_number), consensus: String(m.consensus_timestamp), rec };
 }
 
-// Walk `links.next` from the first page. Returns records in ascending sequence order, the number of pages,
-// how many messages were not Mercatrix JSON, and `truncated` when the walk stopped early (page cap or a repeated link).
-export async function readTopic({ fetchFn, base, topicId, limit = 100, maxPages = MAX_PAGES }) {
+// Read the topic. Three shapes:
+//  - default: ascending from message 1 (small topics, tests);
+//  - afterSeq: ascending from `sequencenumber=gt:N` (one cheap call per poll);
+//  - fromNewest: descending from the newest message until `maxRecords` are held, returned ascending (first load).
+// Returns records ascending, the number of pages, how many messages were not Mercatrix JSON, and `truncated` when
+// the walk stopped early (page cap or a repeated link). On an ascending walk the records read so far are the OLDEST
+// of the gap, so the caller continues from the last one it got: the newest is never dropped, only read later.
+export async function readTopic({ fetchFn, base, topicId, limit = 100, maxPages = MAX_PAGES, afterSeq, fromNewest = false, maxRecords = Infinity }) {
   const root = base.replace(/\/+$/, "");
-  let url = `${root}/api/v1/topics/${topicId}/messages?limit=${limit}&order=asc`;
+  const order = fromNewest ? "desc" : "asc";
+  const since = afterSeq !== undefined && !fromNewest ? `&sequencenumber=gt:${afterSeq}` : "";
+  let url = `${root}/api/v1/topics/${topicId}/messages?limit=${limit}&order=${order}${since}`;
   const seen = new Set();
   const records = [];
   let skipped = 0;
@@ -48,7 +55,12 @@ export async function readTopic({ fetchFn, base, topicId, limit = 100, maxPages 
       else records.push(d);
     }
     const next = body.links?.next;
+    if (fromNewest && records.length >= maxRecords) break;
     url = next ? new URL(next, root).toString() : null;
+  }
+  if (fromNewest) {
+    records.reverse();
+    return { records: records.slice(-maxRecords), pages, skipped, truncated };
   }
   return { records, pages, skipped, truncated };
 }

@@ -181,30 +181,75 @@ export function pipelineFor(rec, seq) {
 
 // --- markets and /status ---------------------------------------------------------------------------------
 
+// The bare payload before the agent's first tick is {"state": "starting"}. A real status has `trading_state`.
 export function isStarting(status) {
-  return status !== null && typeof status === "object" && status.state === "starting" && status.market === undefined;
+  return status !== null && typeof status === "object" && status.state === "starting" && status.trading_state === undefined;
+}
+
+export const STATUS_STALE_MS = 30_000; // 3 ticks at the default 10 s tick [I]
+const FUTURE_SKEW_MS = 5_000;
+const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16);
+
+// M1 (R76): is this /status too old to show as live? A missing, unparsable or future `at` counts as stale.
+export function staleness(status, nowMs) {
+  const at = typeof status?.at === "string" ? Date.parse(status.at) : NaN;
+  if (!Number.isFinite(at)) return { stale: true, asOfMs: null, asOf: null, reason: "no valid time in /status" };
+  if (at - nowMs > FUTURE_SKEW_MS) return { stale: true, asOfMs: at, asOf: hhmm(at), reason: "status time is in the future" };
+  if (nowMs - at >= STATUS_STALE_MS) return { stale: true, asOfMs: at, asOf: hhmm(at), reason: "status is older than 30 s" };
+  return { stale: false, asOfMs: at, asOf: hhmm(at), reason: "" };
 }
 
 // What the header says about the agent's pulse. `startedAt` is the config record time, else when this page first
 // saw "starting". After STARTING_WARN_MS without a first tick: a warning, so an agent that never ticks is visible.
-export function pulse(status, startedAtMs, nowMs, statusStaleMs = STARTING_WARN_MS) {
+export function pulse(status, startedAtMs, nowMs) {
   if (status === null) return { kind: "nodata", text: "no status from the agent yet" };
   if (isStarting(status)) {
-    const since = new Date(startedAtMs).toISOString().slice(11, 16);
+    const since = hhmm(startedAtMs);
     const late = nowMs - startedAtMs >= STARTING_WARN_MS;
     return late
       ? { kind: "warn", text: `agent not ticking: starting since ${since} UTC and no first tick`, since }
       : { kind: "starting", text: `starting since ${since} UTC`, since };
   }
-  const age = nowMs - Date.parse(status.at);
-  if (Number.isFinite(age) && age >= statusStaleMs) {
-    return { kind: "warn", text: `agent not ticking: last status ${Math.round(age / 60000)} min ago` };
+  const st = staleness(status, nowMs);
+  if (st.stale) {
+    return { kind: "warn", text: st.asOf ? `Agent not ticking since ${st.asOf} UTC` : "Agent not ticking: /status has no valid time", since: st.asOf };
   }
   return { kind: "ok", text: "agent ticking" };
 }
 
+const STATE_LINE = {
+  ACTIVE: "Quoting inside the limits.",
+  REDUCING: "No new risk. Only cutting what is open.",
+  HALTED: "Stopped. Every market is pulled. An operator must act.",
+};
+
+// The Trading state readout. Stale data never shows the last state (M1).
+export function stateReadout(status, starting, nowMs) {
+  if (starting) return { word: "STARTING", line: "no data yet: the agent has not ticked", accent: false, flap: false };
+  if (!status || !status.trading_state) return { word: "UNKNOWN", line: "no status from the agent", accent: true, flap: false };
+  const st = staleness(status, nowMs);
+  if (st.stale) {
+    return { word: "UNKNOWN (stale)", line: st.asOf ? `Last status as of ${st.asOf} UTC. The agent is not ticking.` : "The status has no valid time.", accent: true, flap: false };
+  }
+  return { word: status.trading_state, line: STATE_LINE[status.trading_state] ?? "", accent: status.trading_state !== "ACTIVE", flap: true, cause: status.cause ?? "none" };
+}
+
+// L1: the hash names the view. A bad escape (/board#%) never throws.
+export function parseHash(hash) {
+  let raw = String(hash ?? "").replace(/^#/, "");
+  try { raw = decodeURIComponent(raw); } catch { /* keep the raw text */ }
+  const [name, ...rest] = raw.split("=");
+  const arg = rest.length ? rest.join("=") : null;
+  if (name === "receipt") {
+    const n = Number(arg);
+    return { view: "board", arg, receipt: Number.isInteger(n) && n > 0 ? n : null };
+  }
+  const view = ["try", "rules", "audit"].includes(name) ? name : "board";
+  return { view, arg: name === "rules" ? arg : null, receipt: null };
+}
+
 // One row per market: /status gives the live book facts, the latest decision record of the run gives the choice.
-export function boardRows(status, decisions) {
+export function boardRows(status, decisions, st = { stale: false, asOf: null }) {
   const live = status && !isStarting(status) && Array.isArray(status.markets) ? status.markets : [];
   const lastBy = new Map();
   for (const d of decisions) lastBy.set(d.rec.m, d);
@@ -228,6 +273,8 @@ export function boardRows(status, decisions) {
       foreign: foreign.map(([p, usd, seed]) => ({ price: microsToCents(p), usd, seed })),
       last,
       hasStatus: m !== null,
+      stale: m !== null && st.stale,
+      asOf: st.asOf,
     };
   });
 }

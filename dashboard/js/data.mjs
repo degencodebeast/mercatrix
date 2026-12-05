@@ -9,16 +9,47 @@ async function getJson(fetchFn, url) {
   return res.json();
 }
 
-export async function loadAll(cfg, fetchFn = fetch) {
+export const MAX_HELD = 5000; // records kept in memory in LIVE
+const FIRST_LOAD_MAX = 2000;
+
+// The LIVE read state, held between polls: the records seen and the last sequence number.
+export function createCache({ pollMaxPages = 50, limit = 100, maxHeld = MAX_HELD } = {}) {
+  return { rows: [], lastSeq: null, behind: false, pollMaxPages, limit, maxHeld };
+}
+
+// Merge fresh rows (ascending) into held rows; keep the newest `max`, plus the latest config and identity rows
+// (the run join needs them however old they are).
+export function mergeRows(held, fresh, max) {
+  const have = new Set(held.map((r) => r.seq));
+  const all = [...held, ...fresh.filter((r) => !have.has(r.seq))].sort((a, b) => a.seq - b.seq);
+  if (all.length <= max) return all;
+  const keep = new Set(all.slice(-max).map((r) => r.seq));
+  for (const k of ["config", "identity"]) {
+    const last = [...all].reverse().find((r) => r.rec.k === k);
+    if (last) keep.add(last.seq);
+  }
+  return all.filter((r) => keep.has(r.seq));
+}
+
+export async function loadAll(cfg, fetchFn = fetch, cache = createCache()) {
   const api = (cfg.API_BASE_URL ?? "").replace(/\/+$/, "");
-  const out = { mode: cfg.MODE, rows: [], status: null, starting: false, errors: [], truncated: false, records_source: "" };
+  const out = { mode: cfg.MODE, rows: [], status: null, starting: false, errors: [], truncated: false, behind: false, records_source: "" };
   const records = async () => {
     if (cfg.MODE === "LIVE") {
       if (!cfg.HCS_TOPIC_ID) throw new Error("LIVE needs HCS_TOPIC_ID in config.js");
-      const r = await readTopic({ fetchFn, base: cfg.MIRROR_BASE_URL, topicId: cfg.HCS_TOPIC_ID });
-      out.truncated = r.truncated;
+      const first = cache.lastSeq === null;
+      const r = await readTopic({
+        fetchFn, base: cfg.MIRROR_BASE_URL, topicId: cfg.HCS_TOPIC_ID, limit: cache.limit,
+        ...(first ? { fromNewest: true, maxRecords: FIRST_LOAD_MAX } : { afterSeq: cache.lastSeq, maxPages: cache.pollMaxPages }),
+      });
+      cache.rows = mergeRows(cache.rows, r.records, cache.maxHeld);
+      if (r.records.length) cache.lastSeq = Math.max(cache.lastSeq ?? 0, r.records.at(-1).seq);
+      else if (first) cache.lastSeq = 0;
+      cache.behind = !first && r.truncated;
+      out.truncated = false; // a cut poll is not data loss: the next poll continues from lastSeq
+      out.behind = cache.behind;
       out.records_source = "mirror node";
-      return r.records;
+      return cache.rows;
     }
     out.records_source = "GET /records";
     return (await getJson(fetchFn, `${api}/records`)).map((x) => ({ seq: x.seq, rec: x.rec }));
