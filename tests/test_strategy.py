@@ -1,0 +1,529 @@
+"""decide() (ticket 9): pure; Refuse / Quote / Reprice / Hold, never Pull or Take (R62-R67, R119, R10, R12,
+R23, R60). Seam 2 of spec 6: no fakes needed beyond plain values."""
+
+from __future__ import annotations
+
+import ast
+import dataclasses
+import json
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from conftest import PAPER_POLICY
+from hypothesis import given
+from hypothesis import strategies as st
+from identity_fakes import FakeRuleReader, recorded
+
+from mercatrix import strategy as strategy_mod
+from mercatrix.domain import (
+    MICROS_PER_UNIT,
+    BookOrder,
+    Decision,
+    DecisionKind,
+    FairPrice,
+    IdentityResult,
+    IntentId,
+    MarketId,
+    MarketView,
+    MatchClass,
+    Micros,
+    OrderState,
+    OwnOrder,
+    PrismMarket,
+    Prob,
+    RefKey,
+    RepriceState,
+    Side,
+    TextHash,
+    Usd,
+)
+from mercatrix.feeds.keys import dated_key
+from mercatrix.identity import rules as rules_mod
+from mercatrix.policy import Policy, load_policy
+from mercatrix.pricer import PriceBook
+from mercatrix.records import decode, encode
+from mercatrix.strategy import (
+    MercatrixStrategy,
+    decide_take,
+    half_spread,
+    needs_reprice,
+    quote_prices,
+)
+
+P, _ = load_policy(str(PAPER_POLICY))
+NOW = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
+M = MarketId("m-btc")
+TICK = Micros(10_000)
+TARGET = datetime(2026, 12, 16, 18, 0, tzinfo=UTC)
+DERIBIT = dated_key(RefKey("deribit", "BTC-18DEC26-60000-C", "60000"), TARGET)
+DIP = RefKey("polymarket", "will-bitcoin-dip-to-60k-in-december-2026", None)
+HBAR = dated_key(RefKey("price_model:HBAR", "HBAR-USD", "0.25"), TARGET)
+DIP_CLAUSE = "observation single_reading vs any_time_in_period (other event)"
+SEED = "0.0.10942344"
+OTHER = "0.0.555"
+STRAT = MercatrixStrategy()
+
+PRISM = PrismMarket(M, "BTC >= 60k on Dec 16", "rules", TARGET, TICK)
+
+
+def usable(key: RefKey = DERIBIT, match: MatchClass = MatchClass.ADJUSTABLE) -> IdentityResult:
+    return IdentityResult(M, key, match, ("basis",), None, None, TextHash("a" * 64), TextHash("b" * 64))
+
+
+def rejected() -> IdentityResult:
+    return IdentityResult(M, DIP, MatchClass.DIFFERENT, (DIP_CLAUSE,), None, None, None, None)
+
+
+def fair(f: float, u: float = 0.005, sigma: float = 0.0, at: datetime = NOW, src: RefKey = DERIBIT) -> FairPrice:
+    return FairPrice(M, Prob(f), Prob(u), sigma, (src,), at)
+
+
+def border(intent: str, side: Side, yes_cents: float, owner: str = OTHER, remaining: float = 5.0) -> BookOrder:
+    """A foreign order at a YES price: a BUY_NO carries the NO price (1 - YES)."""
+    yes = round(yes_cents * 10_000)
+    price = Micros(yes if side == "BUY_YES" else MICROS_PER_UNIT - yes)
+    return BookOrder(IntentId(intent), owner, side, price, Usd(remaining), Usd(0.0), Usd(remaining), None)
+
+
+def own(intent: str, side: Side, yes_cents: float, fair_at_quote: float, state: OrderState = OrderState.OPEN
+        ) -> OwnOrder:
+    yes = round(yes_cents * 10_000)
+    price = Micros(yes if side == "BUY_YES" else MICROS_PER_UNIT - yes)
+    return OwnOrder(IntentId(intent), None, M, side, price, Usd(1.0), Usd(0.0), state, 0, NOW - timedelta(minutes=5),
+                    NOW - timedelta(minutes=5), None, None, Prob(fair_at_quote), None, 0)
+
+
+def view(
+    f: FairPrice | None,
+    identity: Sequence[IdentityResult] = (usable(),),
+    foreign: Sequence[tuple[BookOrder, datetime]] = (),
+    own_orders: Sequence[OwnOrder] = (),
+    repricing: RepriceState = "none",
+    reprice_id: str | None = None,
+    history: PriceBook | None = None,
+    inventory: float = 0.0,
+    market: PrismMarket = PRISM,
+) -> MarketView:
+    return MarketView(market, tuple(identity), f, repricing, IntentId(reprice_id) if reprice_id else None,
+                      tuple(own_orders), Usd(inventory), tuple(foreign), frozenset(P.seed_accounts), history, NOW)
+
+
+def kinds(ds: Sequence[Decision]) -> list[tuple[DecisionKind, str]]:
+    return [(d.kind, d.code) for d in ds]
+
+
+def history(*points: tuple[timedelta, float]) -> PriceBook:
+    b = PriceBook()
+    for ago, f in points:
+        b.update(fair(f, at=NOW - ago))
+    return b
+
+
+def record(d: Decision) -> dict[str, object]:
+    return decode(encode(d, "f" * 64, "uaid:paper:t", {"t": NOW, "ri": "01a21f39"})).fields
+
+
+# --- R62: pure -------------------------------------------------------------------------------
+
+
+def test_decide_is_pure() -> None:
+    """Same MarketView twice -> same Decisions; the view is not changed; the module has no clock, randomness,
+    network or file access (ADR 0001)."""
+    hist = history((timedelta(minutes=40), 0.70), (timedelta(0), 0.20))
+    v = view(fair(0.20), (usable(), rejected()),
+             foreign=[(border("i-seed", "BUY_YES", 52, owner=SEED), NOW - timedelta(minutes=30))],
+             own_orders=[own("i-own", "BUY_YES", 15, 0.22)], history=hist)
+    snapshot = repr(v)
+    first = STRAT.decide(v, P)
+    assert first == STRAT.decide(v, P) == MercatrixStrategy().decide(v, P)
+    assert repr(v) == snapshot
+    src = Path(strategy_mod.__file__).read_text()
+    tree = ast.parse(src)
+    imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    imported |= {(n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert not imported & {"time", "random", "secrets", "socket", "httpx", "urllib", "os", "uuid", "requests"}
+    calls = {n.func.attr for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+    assert not calls & {"now", "utcnow", "today", "time", "monotonic"}
+    names = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    assert "open" not in names
+    assert not any("prism_orders" in m for m in imported | {(n.module or "") for n in ast.walk(tree)
+                                                           if isinstance(n, ast.ImportFrom)})
+
+
+# --- R60: Rejected reference is not a Refuse ---------------------------------------------------
+
+
+def test_rejected_reference_still_quoted() -> None:
+    """Scene 3 at the decide() seam: Deribit ADJUSTABLE + dip-to-60k DIFFERENT -> Quote with the clause."""
+    out = STRAT.decide(view(fair(0.40), (usable(), rejected())), P)
+    assert kinds(out) == [(DecisionKind.QUOTE, "quote")]
+    d = out[0]
+    assert d.clause == DIP_CLAUSE and d.match == MatchClass.ADJUSTABLE
+    assert d.quote is not None and d.quote.bid == 380_000 and d.quote.ask == 420_000
+
+
+def test_refuse_when_no_usable_reference() -> None:
+    out = STRAT.decide(view(fair(0.40), (rejected(),)), P)
+    assert kinds(out) == [(DecisionKind.REFUSE, "rejected_reference")]
+    assert out[0].clause == DIP_CLAUSE and out[0].quote is None and out[0].fair is None
+    gate = IdentityResult(M, None, MatchClass.DIFFERENT, ("no_llm_key",), None, None, None, None)
+    out = STRAT.decide(view(None, (gate,)), P)
+    assert kinds(out) == [(DecisionKind.REFUSE, "no_llm_key")] and out[0].clause == "no_llm_key"
+    assert kinds(STRAT.decide(view(None, ()), P)) == [(DecisionKind.REFUSE, "no_reference")]
+
+
+def test_no_fair_price_holds() -> None:
+    assert kinds(STRAT.decide(view(None), P)) == [(DecisionKind.HOLD, "no_fair_price")]
+
+
+# --- R63: new markets get an identity check and a Quote ----------------------------------------
+
+
+def test_new_market_quoted_at_decide() -> None:
+    """A market with no orders and no history, whose Identity check passes, is quoted."""
+    out = STRAT.decide(view(fair(0.55), history=PriceBook()), P)
+    assert kinds(out) == [(DecisionKind.QUOTE, "quote")]
+
+
+# --- R67: half-spread ---------------------------------------------------------------------------
+
+
+def test_half_spread_formula() -> None:
+    p = dataclasses.replace(P, a_u=1.5, b_sigma=2.0, t_cancel_s=64.0, delta_min=Prob(0.02))
+    f = fair(0.5, u=0.03, sigma=0.004)
+    assert half_spread(f, p, Prob(0.007)) == pytest.approx(1.5 * 0.03 + 2.0 * 0.004 * 8.0 + 0.007)
+    assert half_spread(fair(0.5, u=0.001, sigma=0.0), p, Prob(0.0)) == 0.02  # floor delta_min
+    q = quote_prices(f, half_spread(f, p, Prob(0.0)), Usd(0.0), p, TICK)
+    assert q is not None and q.bid is not None and q.ask is not None
+    assert q.bid < q.ask and q.bid <= (0.5 - 0.109) * MICROS_PER_UNIT and q.ask >= (0.5 + 0.109) * MICROS_PER_UNIT
+    assert (q.bid, q.ask, q.size) == (390_000, 610_000, p.unit_usd)
+
+
+def test_inventory_skew_psi() -> None:
+    p = dataclasses.replace(P, psi=0.05)
+    q = quote_prices(fair(0.5), Prob(0.02), Usd(1.0), p, TICK)  # long 1 USD: center 45c
+    assert q is not None and (q.bid, q.ask) == (430_000, 470_000)
+
+
+# --- R12, story 43: tick band -------------------------------------------------------------------
+
+
+def test_outside_tick_band() -> None:
+    low = STRAT.decide(view(fair(0.03)), P)
+    assert kinds(low) == [(DecisionKind.QUOTE, "quote")]
+    assert low[0].quote is not None and low[0].quote.bid is None and low[0].quote.ask == 50_000
+    assert "bid outside tick band" in low[0].reason
+    high = STRAT.decide(view(fair(0.97)), P)
+    assert high[0].quote is not None and high[0].quote.ask is None and high[0].quote.bid == 950_000
+    wide = STRAT.decide(view(fair(0.5, u=0.5)), P)  # bid 0c and ask 100c: both outside [tick, 1 - tick]
+    assert kinds(wide) == [(DecisionKind.HOLD, "outside_tick_band")]
+    assert wide[0].quote is None
+
+
+def test_price_bounds_never_clamped() -> None:
+    q = quote_prices(fair(0.06), Prob(0.055), Usd(0.0), P, TICK)  # bid 0.5c -> floor 0 -> dropped, not 1c
+    assert q is not None and q.bid is None and q.ask == 120_000
+
+
+def test_bad_tick_holds() -> None:
+    bad = dataclasses.replace(PRISM, tick=Micros(0))
+    assert kinds(STRAT.decide(view(fair(0.5), market=bad), P)) == [(DecisionKind.HOLD, "bad_tick")]
+    odd = dataclasses.replace(PRISM, tick=Micros(30_000))
+    assert kinds(STRAT.decide(view(fair(0.5), market=odd), P)) == [(DecisionKind.HOLD, "bad_tick")]
+
+
+# --- R10 in decide: would_cross ---------------------------------------------------------------
+
+
+def test_would_cross_holds_one_side() -> None:
+    """Our ask would cross a resting 52c bid: its own Hold; the bid side still quotes."""
+    v = view(fair(0.50), foreign=[(border("i-b", "BUY_YES", 52, remaining=0.5), NOW)])
+    out = STRAT.decide(v, P)
+    assert kinds(out) == [(DecisionKind.HOLD, "would_cross"), (DecisionKind.QUOTE, "quote")]
+    assert "ask 52c would cross resting bid 52c" == out[0].reason
+    assert out[1].quote is not None and out[1].quote.ask is None and out[1].quote.bid == 480_000
+    # touching a resting ask (BUY_NO at 52c NO = YES ask 48c) also counts
+    v2 = view(fair(0.50), foreign=[(border("i-a", "BUY_NO", 48), NOW)])
+    out2 = STRAT.decide(v2, P)
+    assert kinds(out2) == [(DecisionKind.HOLD, "would_cross"), (DecisionKind.QUOTE, "quote")]
+    assert out2[1].quote is not None and out2[1].quote.bid is None and out2[1].quote.ask == 520_000
+
+
+def test_both_sides_cross_only_cross_holds() -> None:
+    v = view(fair(0.50), foreign=[(border("i-b", "BUY_YES", 53), NOW), (border("i-a", "BUY_NO", 47), NOW)])
+    assert kinds(STRAT.decide(v, P)) == [(DecisionKind.HOLD, "would_cross")] * 2
+
+
+# --- R64: venue_seed ----------------------------------------------------------------------------
+
+
+def test_venue_seed_never_taken() -> None:
+    """Scene 4: a Seed bid 52c with F 20c passes edge - u > 20c -> Hold venue_seed with tk, tkn, sp, sxg; plus
+    the would_cross ask Hold; never a Take."""
+    first_seen = NOW - timedelta(minutes=30)
+    hist = history((timedelta(minutes=45), 0.60), (timedelta(minutes=30), 0.58), (timedelta(0), 0.20))
+    seed = border("i-seed", "BUY_YES", 52, owner=SEED, remaining=4.0)
+    v = view(fair(0.20, u=0.01), foreign=[(seed, first_seen)], history=hist)
+    out = STRAT.decide(v, P)
+    assert kinds(out) == [(DecisionKind.HOLD, "venue_seed"), (DecisionKind.HOLD, "would_cross"),
+                          (DecisionKind.QUOTE, "quote")]
+    assert all(d.kind != DecisionKind.TAKE for d in out)
+    d = out[0]
+    assert d.take is not None and d.quote is None
+    sp = d.take.staleness
+    assert (d.take.target, d.take.side, d.take.price, d.take.size) == ("i-seed", "BUY_NO", 480_000, 1.0)
+    assert (sp.age_source, sp.age, sp.fair_at_first_seen, sp.fair_now) == ("first_seen", timedelta(minutes=30),
+                                                                          0.58, 0.20)
+    assert sp.result == "proven" and sp.size_x_gap_usd == pytest.approx(4.0 * 0.32)
+    r = record(d)
+    assert r["k"] == "hold" and r["code"] == "venue_seed"
+    assert r["tk"] == {"id": "i-seed", "age": 1800, "ff": 58.0, "p": 48.0}
+    assert (r["tkn"], r["sp"], r["sxg"]) == ("first_seen", "proven", 1.28)
+    assert "never taken" in str(r["why"])
+
+
+def test_seed_order_older_than_history() -> None:
+    """E5: 7-day-old Seed bid, empty history -> Hold venue_seed, sp unknown_seen_before_start, no fabricated F."""
+    seed = border("i-old", "BUY_YES", 52, owner=SEED, remaining=2.0)
+    for hist in (PriceBook(), None, history((timedelta(0), 0.20))):
+        v = view(fair(0.20), foreign=[(seed, NOW - timedelta(days=7))], history=hist)
+        d = decide_take(v, P)
+        assert d is not None and d.code == "venue_seed" and d.take is not None
+        sp = d.take.staleness
+        assert sp.result == "unknown_seen_before_start" and sp.fair_at_first_seen is None
+        assert sp.age == timedelta(days=7) and sp.size_x_gap_usd == pytest.approx(2.0 * 0.32)
+        r = record(d)
+        assert r["sp"] == "unknown_seen_before_start" and r["tk"]["ff"] is None  # type: ignore[index]
+        assert r["tk"]["age"] == 7 * 86400  # type: ignore[index]
+
+
+def test_seed_age_from_uuid7(monkeypatch: pytest.MonkeyPatch) -> None:
+    born = NOW - timedelta(hours=3)
+    monkeypatch.setattr(strategy_mod, "uuid7_time", lambda intent, now: born)
+    seed = border("i-u7", "BUY_YES", 52, owner=SEED)
+    d = decide_take(view(fair(0.20), foreign=[(seed, NOW - timedelta(minutes=2))],
+                         history=history((timedelta(minutes=2), 0.2))), P)
+    assert d is not None and d.take is not None
+    assert d.take.staleness.age_source == "uuid7" and d.take.staleness.age == timedelta(hours=3)
+    assert d.take.staleness.result == "unknown_seen_before_start"  # born before our history
+
+
+# --- R65: Take candidates hold ------------------------------------------------------------------
+
+
+def test_take_needs_staleness() -> None:
+    """A big gap alone is no Take proof: too young, or F never moved past the order -> check_mapping."""
+    o = border("i-x", "BUY_YES", 60)
+    young = view(fair(0.20), foreign=[(o, NOW - timedelta(minutes=5))],
+                 history=history((timedelta(minutes=6), 0.70), (timedelta(0), 0.20)))
+    d = decide_take(young, P)
+    assert d is not None and d.code == "check_mapping" and d.take is not None
+    assert d.take.staleness.result == "not_proven"
+    never_right = view(fair(0.20), foreign=[(o, NOW - timedelta(minutes=30))],
+                       history=history((timedelta(minutes=40), 0.30), (timedelta(0), 0.20)))
+    d2 = decide_take(never_right, P)
+    assert d2 is not None and d2.code == "check_mapping" and d2.take is not None
+    assert d2.take.staleness.result == "not_proven" and d2.take.staleness.fair_at_first_seen == 0.30
+    small = view(fair(0.20, u=0.05), foreign=[(border("i-s", "BUY_YES", 44), NOW - timedelta(hours=1))])
+    assert decide_take(small, P) is None  # edge 24c - u 5c = 19c: not a candidate
+    assert decide_take(view(None, foreign=[(o, NOW)]), P) is None
+
+
+def test_take_candidate_holds() -> None:
+    """A proven non-Seed candidate logs Hold take_path_off with its proof; never a Take, even with take_live."""
+    ask = border("i-ask", "BUY_NO", 10, remaining=3.0)  # a YES ask at 10c, F now 45c
+    v = view(fair(0.45), foreign=[(ask, NOW - timedelta(minutes=20))],
+             history=history((timedelta(minutes=25), 0.08), (timedelta(0), 0.45)))
+    for p in (P, dataclasses.replace(P, take_live=True)):
+        out = STRAT.decide(v, p)
+        assert all(d.kind != DecisionKind.TAKE for d in out)
+        d = out[0]
+        assert d.code == "take_path_off" and d.kind == DecisionKind.HOLD and d.take is not None
+        assert d.take.side == "BUY_YES" and d.take.price == 100_000 and d.take.size == 1.0
+        assert d.take.staleness.result == "proven" and d.take.staleness.size_x_gap_usd == pytest.approx(3.0 * 0.35)
+        r = record(d)
+        assert (r["sp"], r["sxg"], r["tkn"]) == ("proven", 1.05, "first_seen")
+
+
+def test_take_slot_priority() -> None:
+    """Scene 4 priority: non-Seed proven (take_path_off) > non-Seed unproven (check_mapping) > venue_seed."""
+    hist = history((timedelta(minutes=40), 0.70), (timedelta(0), 0.20))
+    seed = (border("i-seed", "BUY_YES", 90, owner=SEED, remaining=9.0), NOW - timedelta(minutes=30))
+    unproven = (border("i-young", "BUY_YES", 60), NOW - timedelta(minutes=2))
+    proven = (border("i-stale", "BUY_YES", 55, remaining=0.5), NOW - timedelta(minutes=30))
+    assert decide_take(view(fair(0.20), foreign=[seed], history=hist), P).code == "venue_seed"  # type: ignore[union-attr]
+    d = decide_take(view(fair(0.20), foreign=[seed, unproven], history=hist), P)
+    assert d is not None and d.code == "check_mapping" and d.take is not None and d.take.target == "i-young"
+    d = decide_take(view(fair(0.20), foreign=[seed, unproven, proven], history=hist), P)
+    assert d is not None and d.code == "take_path_off" and d.take is not None and d.take.target == "i-stale"
+    # same rank: the larger size x gap first
+    big = (border("i-big", "BUY_YES", 90, owner=SEED, remaining=9.0), NOW)
+    small = (border("i-small", "BUY_YES", 90, owner=SEED, remaining=1.0), NOW)
+    assert decide_take(view(fair(0.2), foreign=[small, big]), P).take.target == "i-big"  # type: ignore[union-attr]
+
+
+def test_check_mapping_no_llm_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R65: check_mapping reruns classify() on the cached reads in the MarketView; the RuleReader gets 0 calls."""
+    reader = FakeRuleReader()
+
+    def no_read(*a: object, **k: object) -> None:
+        raise AssertionError("no rule read in decide()")
+
+    monkeypatch.setattr(rules_mod.RuleBook, "get_or_read", no_read)
+    venue, ref = recorded("prism_btc_dec16", "meta"), recorded("deribit_dec18")
+    cls, _ = rules_mod.classify(venue, ref, P.max_gap_h)
+    cached = IdentityResult(M, DERIBIT, cls, ("basis",), venue, ref, None, None)
+    o = (border("i-x", "BUY_YES", 70), NOW - timedelta(minutes=1))
+    d = decide_take(view(fair(0.20), (cached,), foreign=[o]), P)
+    assert d is not None and d.code == "check_mapping"
+    assert d.reason.startswith("mapping recheck: 1 cached reads, class unchanged")
+    stored_same = dataclasses.replace(cached, match=MatchClass.SAME)  # the cached class no longer holds
+    d2 = decide_take(view(fair(0.20), (stored_same,), foreign=[o]), P)
+    assert d2 is not None and d2.reason.startswith("mapping recheck: 1 of 1 reads changed class")
+    assert d2.clause is not None and d2.clause != DIP_CLAUSE
+    assert reader.calls == []
+
+
+# --- R23, R66: Reprice ---------------------------------------------------------------------------
+
+
+def test_hysteresis_adverse_fast() -> None:
+    """F moves 1c TOWARD our bid (adverse, < delta/2): reprice at once. 1c away: rest."""
+    bid = own("i-1", "BUY_YES", 38, fair_at_quote=0.40)
+    assert needs_reprice(bid, Micros(370_000), Prob(0.39), Prob(0.02), P, TICK)
+    assert not needs_reprice(bid, Micros(390_000), Prob(0.41), Prob(0.02), P, TICK)
+    ask = own("i-2", "BUY_NO", 42, fair_at_quote=0.40)
+    assert needs_reprice(ask, Micros(430_000), Prob(0.41), Prob(0.02), P, TICK)
+    assert not needs_reprice(ask, Micros(410_000), Prob(0.39), Prob(0.02), P, TICK)
+    # beyond delta/2 either way
+    assert needs_reprice(bid, Micros(400_000), Prob(0.42), Prob(0.02), P, TICK)
+    # through decide(): the adverse move gives the Reprice cancel phase tagged with the lowest IntentId
+    v = view(fair(0.39), own_orders=[own("i-9", "BUY_NO", 42, 0.40), bid])
+    out = STRAT.decide(v, P)
+    assert kinds(out) == [(DecisionKind.REPRICE, "reprice_cancel")]
+    assert (out[0].reprice_phase, out[0].reprice_id, out[0].quote) == ("cancel", "i-1", None)
+    away = STRAT.decide(view(fair(0.41), own_orders=[bid]), P)  # 1c away from the bid: it rests
+    assert kinds(away) == [(DecisionKind.HOLD, "resting")]
+    # the same 1c move is toward a resting ask: that side is adverse, so the market reprices
+    both = STRAT.decide(view(fair(0.41), own_orders=[own("i-9", "BUY_NO", 42, 0.40), bid]), P)
+    assert kinds(both) == [(DecisionKind.REPRICE, "reprice_cancel")]
+
+
+def test_no_subtick_reprice() -> None:
+    bid = own("i-1", "BUY_YES", 38, fair_at_quote=0.40)
+    assert not needs_reprice(bid, Micros(380_000), Prob(0.30), Prob(0.02), P, TICK)  # same rounded price
+    assert not needs_reprice(bid, Micros(375_000), Prob(0.30), Prob(0.02), P, TICK)  # half a tick
+    two_ticks = dataclasses.replace(P, reprice_min_ticks=2)
+    assert not needs_reprice(bid, Micros(370_000), Prob(0.30), Prob(0.02), two_ticks, TICK)
+    assert needs_reprice(bid, Micros(360_000), Prob(0.30), Prob(0.02), two_ticks, TICK)
+    # F moved 4 mills: our 38c bid stays 38c -> Hold resting, no Reprice
+    out = STRAT.decide(view(fair(0.404), own_orders=[bid, own("i-2", "BUY_NO", 42, 0.40)]), P)
+    assert kinds(out) == [(DecisionKind.HOLD, "resting")]
+
+
+def test_reprice_phases() -> None:
+    pending = view(fair(0.30), own_orders=[own("i-1", "BUY_YES", 38, 0.40, OrderState.PENDING_CANCEL)],
+                   repricing="cancel_pending", reprice_id="i-1")
+    assert kinds(STRAT.decide(pending, P)) == [(DecisionKind.HOLD, "repricing")]
+    ready = STRAT.decide(view(fair(0.30), repricing="ready", reprice_id="i-1"), P)
+    assert kinds(ready) == [(DecisionKind.REPRICE, "reprice_place")]
+    d = ready[0]
+    assert (d.reprice_phase, d.reprice_id) == ("place", "i-1")
+    assert d.quote is not None and (d.quote.bid, d.quote.ask) == (280_000, 320_000)
+    ready_none = STRAT.decide(view(fair(0.5, u=0.5), repricing="ready", reprice_id="i-1"), P)
+    assert kinds(ready_none) == [(DecisionKind.HOLD, "outside_tick_band")]
+    assert ready_none[0].reprice_id is None
+    other_cancel = view(fair(0.30), own_orders=[own("i-1", "BUY_YES", 28, 0.30, OrderState.PENDING_CANCEL)])
+    assert kinds(STRAT.decide(other_cancel, P)) == [(DecisionKind.HOLD, "cancel_pending")]
+
+
+def test_reprice_when_side_leaves() -> None:
+    """Our resting ask now would cross a new foreign bid: the ask side is gone -> Reprice cancel."""
+    v = view(fair(0.50), foreign=[(border("i-f", "BUY_YES", 53), NOW)],
+             own_orders=[own("i-1", "BUY_YES", 48, 0.50), own("i-2", "BUY_NO", 52, 0.50)])
+    out = STRAT.decide(v, P)
+    assert kinds(out) == [(DecisionKind.HOLD, "would_cross"), (DecisionKind.REPRICE, "reprice_cancel")]
+
+
+# --- R119: hedge line -----------------------------------------------------------------------------
+
+
+def test_hedge_skipped_logged() -> None:
+    hbar = view(fair(0.40, src=HBAR), (usable(HBAR),), inventory=0.6)
+    out = STRAT.decide(hbar, P)
+    assert out and all(d.reason.endswith("Hedge: skipped, below minimum (USD 2)") for d in out)
+    assert str(record(out[0])["why"]).endswith("Hedge: skipped, below minimum (USD 2)")
+    long_reason = view(fair(0.40, src=HBAR), (usable(HBAR),),
+                       foreign=[(border("i-s", "BUY_YES", 90, owner=SEED), NOW)])
+    for d in STRAT.decide(long_reason, P):  # a long why is cut before the hedge line, never the line
+        assert str(record(d)["why"]).endswith("Hedge: skipped, below minimum (USD 2)")
+    assert all("Hedge" not in d.reason for d in STRAT.decide(view(fair(0.40)), P))
+    big = dataclasses.replace(P, hedge_min_usd=Usd(0.5))
+    assert STRAT.decide(hbar, big)[0].reason.endswith("Hedge: skipped, no hedge venue")
+
+
+# --- money properties (Hypothesis) --------------------------------------------------------------
+
+orders = st.tuples(st.sampled_from(["BUY_YES", "BUY_NO"]), st.integers(1, 99), st.sampled_from([SEED, OTHER]),
+                   st.floats(0.01, 50.0), st.integers(0, 3 * 86400))
+
+
+@given(
+    f=st.floats(0.0, 1.0), u=st.floats(0.0, 0.6), sigma=st.floats(0.0, 0.01), inv=st.floats(-1.0, 1.0),
+    tick=st.sampled_from([1_000, 10_000, 50_000]), book=st.lists(orders, max_size=5),
+    psi=st.sampled_from([0.0, 0.03]),
+)
+def test_decide_money_properties(
+    f: float, u: float, sigma: float, inv: float, tick: int, book: list[tuple[str, int, str, float, int]],
+    psi: float,
+) -> None:
+    """Never Take or Pull; at most one take-slot Hold; every quote side is on the grid inside [tick, 1 - tick],
+    at least delta from the skewed center, bid < ask, and never crosses or touches a foreign order."""
+    p: Policy = dataclasses.replace(P, psi=psi)
+    foreign = [(border(f"i{i}", side, c, owner=who, remaining=size), NOW - timedelta(seconds=age))  # type: ignore[arg-type]
+               for i, (side, c, who, size, age) in enumerate(book)]
+    market = dataclasses.replace(PRISM, tick=Micros(tick))
+    fp = fair(f, u=u, sigma=sigma)
+    out = STRAT.decide(view(fp, foreign=foreign, inventory=inv, market=market, history=history((timedelta(0), f))),
+                       p)
+    assert out and all(d.kind not in (DecisionKind.TAKE, DecisionKind.PULL) for d in out)
+    assert sum(d.code in ("venue_seed", "take_path_off", "check_mapping") for d in out) <= 1
+    bids = [o.price for o, _ in foreign if o.side == "BUY_YES"]
+    asks = [MICROS_PER_UNIT - o.price for o, _ in foreign if o.side == "BUY_NO"]
+    for d in out:
+        if d.take is not None:
+            assert d.kind == DecisionKind.HOLD and d.quote is None
+        if d.quote is None:
+            continue
+        assert d.delta is not None and d.delta >= p.delta_min
+        center = f - psi * inv
+        for side, x in (("bid", d.quote.bid), ("ask", d.quote.ask)):
+            if x is None:
+                continue
+            assert x % tick == 0 and tick <= x <= MICROS_PER_UNIT - tick
+            if side == "bid":
+                assert x <= round((center - d.delta) * MICROS_PER_UNIT) and f >= 0.05
+                assert not asks or x < min(asks)
+            else:
+                assert x >= round((center + d.delta) * MICROS_PER_UNIT) and f <= 0.95
+                assert not bids or x > max(bids)
+        if d.quote.bid is not None and d.quote.ask is not None:
+            assert d.quote.bid < d.quote.ask
+
+
+@given(st.integers(1, 99), st.floats(0.0, 1.0), st.floats(0.0, 1.0), st.floats(0.005, 0.3),
+       st.sampled_from(["BUY_YES", "BUY_NO"]))
+def test_needs_reprice_never_subtick(old_c: int, f0: float, f1: float, delta: float, side: str) -> None:
+    """Money property (R66): a new price within one tick of the old one never reprices, whatever F does."""
+    o = own("i-1", side, old_c, f0)  # type: ignore[arg-type]
+    old_yes = old_c * 10_000
+    for new in (old_yes, old_yes + 9_999, old_yes - 9_999):
+        assert not needs_reprice(o, Micros(new), Prob(f1), Prob(delta), P, TICK)
+
+
+def test_strategy_no_stub_and_factory() -> None:
+    assert not hasattr(strategy_mod, "STUB")
+    assert isinstance(strategy_mod.make_strategy(P), MercatrixStrategy)
+    assert json.dumps(record(STRAT.decide(view(fair(0.4)), P)[0]))  # encodable

@@ -1,64 +1,418 @@
-"""The one strategy. Pure: no I/O, no clock, no import of prism_orders. Lane 2, ticket 9."""
+"""The one strategy. Pure (ADR 0001, R62): no I/O, no clock, no randomness, no import of prism_orders.
+Lane 2, ticket 9.
+
+decide() gives, per market: Refuse (no SAME/ADJUSTABLE reference left, R60), Quote, Reprice (cancel phase,
+then place phase when the ledger says `ready`, R23, R66), or Hold (repricing, would_cross,
+outside_tick_band, venue_seed, take_path_off, check_mapping, ...). Never Pull (the RiskGate owns Pulls)
+and never Take (the Take path is below the cut line, R65). A Seed account's order is never taken (R64).
+
+Take-slot priority (scene 4): Take > non-Seed Hold > venue_seed Hold; one take-slot Decision per market.
+HBAR and SAUCE Decisions carry the hedge line in `why` (R119).
+"""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import dataclasses
+from collections.abc import Sequence
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Literal
 
 from mercatrix.domain import (
+    LIVE_STATES,
+    MICROS_PER_UNIT,
+    BookOrder,
     Decision,
     DecisionKind,
     FairPrice,
+    IdentityResult,
     MarketView,
+    MatchClass,
     Micros,
+    OrderState,
     OwnOrder,
     Prob,
     QuotePair,
+    Side,
+    StalenessProof,
     Strategy,
+    TakeOrder,
     Usd,
 )
+from mercatrix.identity.check import refuse_code
+from mercatrix.identity.rules import classify
+from mercatrix.pricer import u_at_age
+from mercatrix.records import WHY_MAX_BYTES, cut_bytes
+from mercatrix.venue.prism_wire import uuid7_time
 
 if TYPE_CHECKING:
     from mercatrix.policy import Policy
 
-STUB = True
+BAND_LO = Prob(0.05)  # R12, story 43: F below 5c -> no bid; above 95c -> no ask
+BAND_HI = Prob(0.95)
+_USABLE = (MatchClass.SAME, MatchClass.ADJUSTABLE)
+
+# Hold and Refuse codes this module makes (Refuse codes come from identity.check.refuse_code).
+NO_FAIR = "no_fair_price"
+OUTSIDE_TICK_BAND = "outside_tick_band"
+WOULD_CROSS = "would_cross"
+REPRICING = "repricing"
+CANCEL_PENDING = "cancel_pending"
+RESTING = "resting"
+VENUE_SEED = "venue_seed"
+TAKE_PATH_OFF = "take_path_off"
+CHECK_MAPPING = "check_mapping"
+BAD_TICK = "bad_tick"
 
 
-class MercatrixStrategy:
-    """Stub: Hold every market."""
+# --- unit helpers (the only places that read an order's price or size) -----------------------
 
-    def decide(self, v: MarketView, p: Policy) -> list[Decision]:
-        f = v.fair
-        return [
-            Decision(
-                market=v.market.market,
-                kind=DecisionKind.HOLD,
-                code="stub",
-                reason="strategy stub",
-                clause=None,
-                match=v.identity[0].match if v.identity else None,
-                fair=f.fair if f else None,
-                u=f.u if f else None,
-                delta=None,
-                quote=None,
-                take=None,
-            )
-        ]
+
+def yes_price(side: Side, price: Micros) -> Micros:
+    """An order's YES price. Order prices are paid for the side bought: BUY_NO at p offers YES at 1 - p."""
+    return price if side == "BUY_YES" else Micros(MICROS_PER_UNIT - price)
+
+
+def order_usd(o: BookOrder) -> Usd:
+    """USD size left on a foreign order (for size x gap and the Take size)."""
+    return Usd(float(o.remaining))
+
+
+def _c(x: float) -> str:
+    """A probability as cents, for reasons."""
+    return f"{x * 100:.1f}c"
+
+
+def _mc(m: Micros) -> str:
+    return f"{m / 10_000:g}c"
+
+
+# --- pricing rules ----------------------------------------------------------------------------
 
 
 def half_spread(f: FairPrice, p: Policy, event_add: Prob) -> Prob:
-    return p.delta_min
+    """R67: delta = max(delta_min, a*u + b*sigma_F*sqrt(T_cancel) + event_add)."""
+    return Prob(max(p.delta_min, p.a_u * f.u + p.b_sigma * f.sigma_f * p.t_cancel_s**0.5 + event_add))
+
+
+def _floor_tick(x: float, tick: int) -> int:
+    return (round(x * MICROS_PER_UNIT) // tick) * tick
+
+
+def _ceil_tick(x: float, tick: int) -> int:
+    return -((-round(x * MICROS_PER_UNIT)) // tick) * tick
+
+
+@dataclasses.dataclass(frozen=True)
+class _Sides:
+    bid: Micros | None
+    ask: Micros | None
+    band_dropped: tuple[str, ...]  # "bid" / "ask" dropped by the tick band (R12)
+
+
+def _band_sides(f: FairPrice, delta: Prob, q: Usd, p: Policy, tick: Micros) -> _Sides:
+    """Rounded prices away from F (bid down, ask up), each inside [tick, 1 - tick] or dropped, never clamped.
+    F below BAND_LO has no bid; F above BAND_HI has no ask (R12)."""
+    center = f.fair - p.psi * q
+    bid = _floor_tick(center - delta, tick)
+    ask = _ceil_tick(center + delta, tick)
+    if bid >= ask:
+        ask = bid + tick  # only when 2*delta is below one micro: widen, never narrow
+    lo, hi = tick, MICROS_PER_UNIT - tick
+    dropped: list[str] = []
+    b: Micros | None = Micros(bid)
+    a: Micros | None = Micros(ask)
+    if not lo <= bid <= hi or f.fair < BAND_LO:
+        b = None
+        dropped.append("bid")
+    if not lo <= ask <= hi or f.fair > BAND_HI:
+        a = None
+        dropped.append("ask")
+    return _Sides(b, a, tuple(dropped))
 
 
 def quote_prices(f: FairPrice, delta: Prob, q: Usd, p: Policy, tick: Micros) -> QuotePair | None:
-    return None
+    """The Quote around F (no book check): one side or two, or None when both leave the tick band."""
+    s = _band_sides(f, delta, q, p, tick)
+    if s.bid is None and s.ask is None:
+        return None
+    return QuotePair(bid=s.bid, ask=s.ask, size=p.unit_usd)
 
 
 def needs_reprice(own: OwnOrder, new_price: Micros, f_now: Prob, delta: Prob, p: Policy, tick: Micros) -> bool:
-    return False
+    """R66: the rounded price moves by at least reprice_min_ticks ticks AND (|dF| > delta/2, or F moved toward
+    our order by at least reprice_toward_min). `new_price` is the new YES price of that side. Compared in
+    whole micros, so no float edge decides."""
+    old = yes_price(own.side, own.price)
+    if abs(new_price - old) < p.reprice_min_ticks * tick:
+        return False
+    d_f = round(f_now * MICROS_PER_UNIT) - round(own.fair_at_quote * MICROS_PER_UNIT)
+    if 2 * abs(d_f) > round(delta * MICROS_PER_UNIT):
+        return True
+    toward = -d_f if own.side == "BUY_YES" else d_f  # F falling toward our bid, rising toward our ask
+    return toward >= round(p.reprice_toward_min * MICROS_PER_UNIT)
+
+
+# --- take slot (R64, R65) -------------------------------------------------------------------
+
+
+def _staleness(v: MarketView, o: BookOrder, first_seen: datetime, gap: float, p: Policy) -> StalenessProof:
+    """Age from the UUIDv7 id when it parses, else from our first sight. F at first seen comes only from
+    our own history; an order older than that history is `unknown_seen_before_start` (E5), never proven."""
+    f = v.fair
+    assert f is not None
+    born = uuid7_time(o.intent, v.now)
+    src: Literal["uuid7", "first_seen"] = "uuid7" if born is not None else "first_seen"
+    order_t = born if born is not None else first_seen
+    age = v.now - order_t
+    hist = v.fair_history
+    since = hist.since(v.market.market) if hist is not None else None
+    ff: Prob | None = None
+    if since is not None and order_t >= since:
+        past = hist.at(v.market.market, first_seen) if hist is not None else None
+        ff = past.fair if past is not None else None
+    yp = yes_price(o.side, o.price) / MICROS_PER_UNIT
+    result: Literal["proven", "not_proven", "unknown_seen_before_start"]
+    if ff is None:
+        result = "unknown_seen_before_start"
+    else:
+        # the order was on the right side of F when first seen, and F has moved past it since
+        moved = (ff >= yp > f.fair) if o.side == "BUY_YES" else (ff <= yp < f.fair)
+        result = "proven" if moved and age >= p.take_min_order_age else "not_proven"
+    return StalenessProof(
+        first_seen=first_seen,
+        age_source=src,
+        age=max(age, timedelta(0)),
+        fair_at_first_seen=ff,
+        fair_now=f.fair,
+        order_price=o.price,
+        result=result,
+        size_x_gap_usd=Usd(order_usd(o) * gap),
+    )
+
+
+def _mapping_recheck(identity: Sequence[IdentityResult], p: Policy) -> tuple[str, str | None]:
+    """R65: classify() again on the cached reads in the MarketView. No LLM call."""
+    changed: list[str] = []
+    n = 0
+    for r in identity:
+        if r.match not in _USABLE or r.venue_read is None or r.ref_read is None:
+            continue
+        n += 1
+        cls, why = classify(r.venue_read, r.ref_read, p.max_gap_h)
+        if cls != r.match:
+            changed.append(why[0] if why else cls.value)
+    if changed:
+        return f"mapping recheck: {len(changed)} of {n} reads changed class", changed[0]
+    return f"mapping recheck: {n} cached reads, class unchanged", None
 
 
 def decide_take(v: MarketView, p: Policy) -> Decision | None:
+    """The take-slot Decision for one market, or None. Candidate: edge - u > take_edge_minus_u. Always a
+    Hold here: venue_seed (Seed account, R64), take_path_off (proven stale, Take path off, R65) or
+    check_mapping (a big gap without a staleness proof, R65)."""
+    f = v.fair
+    if f is None or refuse_code(v.identity) is not None:
+        return None
+    u = u_at_age(f, (v.now - f.at).total_seconds(), p)
+    best: tuple[int, float, str, Decision] | None = None
+    for o, first_seen in v.foreign:
+        yp = yes_price(o.side, o.price) / MICROS_PER_UNIT
+        gap = yp - f.fair if o.side == "BUY_YES" else f.fair - yp  # how far the order is on our good side
+        if gap - u <= p.take_edge_minus_u:
+            continue
+        sp = _staleness(v, o, first_seen, gap, p)
+        our_side: Side = "BUY_NO" if o.side == "BUY_YES" else "BUY_YES"
+        take = TakeOrder(target=o.intent, side=our_side, price=Micros(MICROS_PER_UNIT - o.price),
+                         size=Usd(min(order_usd(o), p.unit_usd)), staleness=sp)
+        clause: str | None = None
+        if o.owner in v.seed_accounts:
+            rank, code = 0, VENUE_SEED
+            why = f"Seed order {_mc(yes_price(o.side, o.price))} vs F {_c(f.fair)}: never taken"
+        elif sp.result == "proven":
+            rank, code = 2, TAKE_PATH_OFF
+            why = f"stale order {_mc(yes_price(o.side, o.price))} vs F {_c(f.fair)}: Take path off"
+        else:
+            rank, code = 1, CHECK_MAPPING
+            why, clause = _mapping_recheck(v.identity, p)
+        why = f"{why}; gap {_c(gap)} u {_c(u)}; size x gap USD {sp.size_x_gap_usd:.2f}"
+        d = _decision(v, DecisionKind.HOLD, code, why, f, u, None, None, clause=clause, take=take)
+        key = (rank, sp.size_x_gap_usd, str(o.intent))
+        if best is None or key[:2] > best[:2] or (key[:2] == best[:2] and key[2] < best[2]):
+            best = (*key, d)
+    return best[3] if best is not None else None
+
+
+# --- decide ---------------------------------------------------------------------------------
+
+
+def _uses_price_model(identity: Sequence[IdentityResult]) -> bool:
+    return any(r.match in _USABLE and r.ref is not None and r.ref.venue.startswith("price_model:")
+               for r in identity)
+
+
+def _hedge_line(v: MarketView, p: Policy) -> str | None:
+    """R119 (spec 7.1): no hedge is built. HBAR and SAUCE (Price model) records say so."""
+    if not _uses_price_model(v.identity):
+        return None
+    if abs(v.inventory) < p.hedge_min_usd:
+        return f"Hedge: skipped, below minimum (USD {p.hedge_min_usd:g})"
+    return "Hedge: skipped, no hedge venue"
+
+
+def _match(identity: Sequence[IdentityResult]) -> MatchClass | None:
+    classes = {r.match for r in identity if r.ref is not None}
+    for c in (MatchClass.SAME, MatchClass.ADJUSTABLE, MatchClass.DIFFERENT):
+        if c in classes:
+            return c
+    return identity[0].match if identity else None
+
+
+def _rejected_clause(identity: Sequence[IdentityResult]) -> str | None:
+    """The first Rejected reference's clause (R60): shown on the market's records."""
+    for r in identity:
+        if r.match == MatchClass.DIFFERENT and r.ref is not None and r.reasons:
+            return r.reasons[0]
     return None
+
+
+def _decision(
+    v: MarketView,
+    kind: DecisionKind,
+    code: str,
+    why: str,
+    f: FairPrice | None,
+    u: Prob | None,
+    delta: Prob | None,
+    quote: QuotePair | None,
+    clause: str | None = None,
+    take: TakeOrder | None = None,
+    reprice_phase: Literal["cancel", "place"] | None = None,
+) -> Decision:
+    return Decision(
+        market=v.market.market,
+        kind=kind,
+        code=code,
+        reason=why,
+        clause=clause if clause is not None else _rejected_clause(v.identity),
+        match=_match(v.identity),
+        fair=f.fair if f is not None else None,
+        u=u,
+        delta=delta,
+        quote=quote,
+        take=take,
+        reprice_id=v.reprice_id if reprice_phase is not None else None,
+        reprice_phase=reprice_phase,
+    )
+
+
+def _with_hedge(d: Decision, hedge: str | None) -> Decision:
+    if hedge is None:
+        return d
+    room = WHY_MAX_BYTES - len(hedge.encode()) - 2
+    return dataclasses.replace(d, reason=f"{cut_bytes(d.reason, room)}; {hedge}")
+
+
+def _cross_holds(
+    v: MarketView, sides: _Sides, f: FairPrice, u: Prob, delta: Prob
+) -> tuple[Micros | None, Micros | None, list[Decision]]:
+    """R10 in decide: a side that would cross or touch a foreign resting order (YES prices) becomes its own
+    Hold `would_cross`; the other side stays (scene 4). The executor checks the book again before send."""
+    bids = [yes_price(o.side, o.price) for o, _ in v.foreign if o.side == "BUY_YES"]
+    asks = [yes_price(o.side, o.price) for o, _ in v.foreign if o.side == "BUY_NO"]
+    bid, ask = sides.bid, sides.ask
+    holds: list[Decision] = []
+    if bid is not None and asks and bid >= min(asks):
+        holds.append(_decision(v, DecisionKind.HOLD, WOULD_CROSS,
+                               f"bid {_mc(bid)} would cross resting ask {_mc(min(asks))}", f, u, delta, None))
+        bid = None
+    if ask is not None and bids and ask <= max(bids):
+        holds.append(_decision(v, DecisionKind.HOLD, WOULD_CROSS,
+                               f"ask {_mc(ask)} would cross resting bid {_mc(max(bids))}", f, u, delta, None))
+        ask = None
+    return bid, ask, holds
+
+
+def _quote_why(f: FairPrice, u: Prob, delta: Prob, q: QuotePair, band: tuple[str, ...]) -> str:
+    sides = " ".join(f"{n} {_mc(x)}" for n, x in (("bid", q.bid), ("ask", q.ask)) if x is not None)
+    why = f"F {_c(f.fair)} u {_c(u)} delta {_c(delta)}; {sides}"
+    if band:
+        why += f"; {'/'.join(band)} outside tick band"
+    return why
+
+
+def _main(
+    v: MarketView, p: Policy, f: FairPrice, u: Prob, delta: Prob, q: QuotePair | None, sides: _Sides,
+    crossed: bool,
+) -> Decision | None:
+    """Quote, Reprice or Hold for the market's own orders (R23, R66)."""
+    live = [o for o in v.own if o.state in LIVE_STATES]
+    if v.repricing == "cancel_pending":
+        return _decision(v, DecisionKind.HOLD, REPRICING, "Reprice: waiting for the cancel", f, u, delta, None)
+    if v.repricing != "ready" and any(o.state == OrderState.PENDING_CANCEL for o in v.own):
+        return _decision(v, DecisionKind.HOLD, CANCEL_PENDING, "a cancel is pending on this market", f, u, delta,
+                         None)
+    if q is None:
+        if crossed and not sides.band_dropped:
+            return None  # the would_cross Hold(s) are this market's record
+        return _decision(v, DecisionKind.HOLD, OUTSIDE_TICK_BAND,
+                         f"F {_c(f.fair)}: no quote side inside the tick band", f, u, delta, None)
+    why = _quote_why(f, u, delta, q, sides.band_dropped)
+    if v.repricing == "ready":
+        return _decision(v, DecisionKind.REPRICE, "reprice_place", why, f, u, delta, q, reprice_phase="place")
+    if not live:
+        return _decision(v, DecisionKind.QUOTE, "quote", why, f, u, delta, q)
+    tick = v.market.tick
+    for o in live:
+        new = q.bid if o.side == "BUY_YES" else q.ask
+        if new is None or needs_reprice(o, new, f.fair, delta, p, tick):
+            tag = min(x.intent for x in live)  # R23: the lowest IntentId tags every cancelled order
+            old = _mc(yes_price(o.side, o.price))
+            moved = f"F {_c(o.fair_at_quote)} -> {_c(f.fair)}; {old} -> {_mc(new) if new is not None else 'none'}"
+            return dataclasses.replace(
+                _decision(v, DecisionKind.REPRICE, "reprice_cancel", moved, f, u, delta, None),
+                reprice_id=tag, reprice_phase="cancel",
+            )
+    return _decision(v, DecisionKind.HOLD, RESTING, f"quote rests; {why}", f, u, delta, None)
+
+
+class MercatrixStrategy:
+    """The real strategy: pure over (MarketView, Policy)."""
+
+    def decide(self, v: MarketView, p: Policy) -> list[Decision]:
+        hedge = _hedge_line(v, p)
+        return [_with_hedge(d, hedge) for d in _decide(v, p)]
+
+
+def _decide(v: MarketView, p: Policy) -> list[Decision]:
+    code = refuse_code(v.identity)
+    if code is not None:
+        clause = _rejected_clause(v.identity) or code
+        return [_decision(v, DecisionKind.REFUSE, code, f"no usable reference: {code}", None, None, None, None,
+                          clause=clause)]
+    f = v.fair
+    if f is None:
+        return [_decision(v, DecisionKind.HOLD, NO_FAIR, "references checked, no usable quote yet", None, None,
+                          None, None)]
+    u = u_at_age(f, (v.now - f.at).total_seconds(), p)
+    fa = dataclasses.replace(f, u=u)
+    out: list[Decision] = []
+    take = decide_take(v, p)
+    if take is not None:
+        out.append(take)
+    tick = v.market.tick
+    if tick <= 0 or MICROS_PER_UNIT % tick != 0:
+        out.append(_decision(v, DecisionKind.HOLD, BAD_TICK, f"venue tick {tick} is not a legal grid", f, u, None,
+                             None))
+        return out
+    delta = half_spread(fa, p, Prob(0.0))
+    sides = _band_sides(fa, delta, v.inventory, p, tick)
+    bid, ask, holds = _cross_holds(v, sides, f, u, delta)
+    out += holds
+    q = QuotePair(bid=bid, ask=ask, size=p.unit_usd) if bid is not None or ask is not None else None
+    main = _main(v, p, fa, u, delta, q, sides, bool(holds))
+    if main is not None:
+        out.append(main)
+    return out
 
 
 def make_strategy(p: Policy) -> Strategy:

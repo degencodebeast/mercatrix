@@ -3,7 +3,7 @@ Polymarket "dip to 60k in December" is a Rejected reference with its clause (R60
 
 agent.build() with every real module; fakes only at external I/O ports: feeds over recorded-shape
 HTTP fixtures (httpx MockTransport), the RuleReader port over recorded P3 reads. Skips itself while
-a module it needs is still a stub (the strategy, ticket 9).
+a module it needs is still a stub (the RiskGate, ticket 4a: its stub drops every Quote).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from identity_fakes import walking_dated_key, walking_reader
 from test_feeds_make import router as feed_router
 
 from mercatrix import agent as agent_mod
-from mercatrix import strategy as strategy_mod
+from mercatrix import risk as risk_mod
 from mercatrix.domain import DecisionKind, Usd
 from mercatrix.feeds import hub as feeds_hub
 from mercatrix.feeds.keys import key_text
@@ -33,7 +33,7 @@ from mercatrix.walking_path import WALKING_MARKET
 DIP_CLAUSE = "observation single_reading vs any_time_in_period (other event)"
 
 
-@pytest.mark.skipif(strategy_mod.STUB, reason="strategy stub (ticket 9)")
+@pytest.mark.skipif(getattr(risk_mod, "STUB", False), reason="risk stub drops every Quote (ticket 4a)")
 def test_scene_3_rejected_reference_with_clause(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None
 ) -> None:
