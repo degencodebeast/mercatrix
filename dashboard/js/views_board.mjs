@@ -43,6 +43,8 @@ function boardRow(ctx, row, selected) {
     : row.ourBid !== null || row.ourAsk !== null ? flapOf(`${row.ourBid !== null ? `B ${row.ourBid}` : ""}${row.ourBid !== null && row.ourAsk !== null ? " " : ""}${row.ourAsk !== null ? `A ${row.ourAsk}` : ""}`, "s")
     : row.hasStatus ? h("span", { class: "nodata" }, "no order") : noData;
   const more = ctx.run.decisions.filter((x) => x.rec.m === row.market).length - 1;
+  const live = (node) => (row.stale ? h("span", { class: "stale" }, node) : node);
+  const asOfTxt = row.stale ? ` as of ${row.asOf ?? "unknown"}` : "";
   const el = h("div", {
     class: "board-row", role: "button", tabindex: "0", "aria-pressed": selected ? "true" : "false",
     "aria-label": `${name}: ${kind}`,
@@ -51,13 +53,13 @@ function boardRow(ctx, row, selected) {
   },
     h("div", { class: "cell" }, flapOf(ticker(row.title, row.market), "s"), h("span", { class: "sub", title: name }, name)),
     h("div", { class: "cell" },
-      row.venueBid !== null ? h("span", {}, flapOf(`${row.venueBid}c`, "s"), row.seed ? h("span", { class: "seedtag" }, "seed") : null) : (row.hasStatus ? h("span", { class: "nodata" }, "no bid") : noData),
-      h("span", { class: "sub" }, row.hasStatus ? `ask ${row.venueAsk !== null ? `${row.venueAsk}c` : "none"}` : "")),
+      row.venueBid !== null ? live(h("span", {}, flapOf(`${row.venueBid}c`, "s"), row.seed ? h("span", { class: "seedtag" }, "seed") : null)) : (row.hasStatus ? h("span", { class: "nodata" }, "no bid") : noData),
+      h("span", { class: "sub" }, row.hasStatus ? `ask ${row.venueAsk !== null ? `${row.venueAsk}c` : "none"}${asOfTxt}` : "")),
     h("div", { class: "cell" },
-      row.fair !== null ? flapOf(`${row.fair}c`, "s") : h("span", { class: "nodata" }, "no fair price"),
-      h("span", { class: "sub" }, row.fair !== null && row.u !== null ? `give or take ${cents(row.u)}` : "")),
-    h("div", { class: "cell" }, ours,
-      h("span", { class: "sub" }, row.ourBid !== null || row.ourAsk !== null ? [h("span", { class: "m-off" }), "off-chain signed order"] : "")),
+      row.fair !== null ? live(flapOf(`${row.fair}c`, "s")) : h("span", { class: "nodata" }, "no fair price"),
+      h("span", { class: "sub" }, row.fair !== null && row.u !== null ? `give or take ${cents(row.u)}${asOfTxt}` : "")),
+    h("div", { class: "cell" }, live(ours),
+      h("span", { class: "sub" }, row.ourBid !== null || row.ourAsk !== null ? [h("span", { class: "m-off" }), `off-chain signed order${asOfTxt}`] : "")),
     h("div", { class: "cell" }, flapOf(kind, "s", rec ? ACCENT_KINDS.has(rec.k) : false),
       h("span", { class: "sub" }, rec ? `${rec.code ?? ""}${more > 0 ? `  +${more} earlier` : ""}` : "")),
     h("div", { class: "cell" }, d ? flapOf(fmtTime(rec.t), "xs") : null),
@@ -73,6 +75,9 @@ export function renderBoard(ctx) {
     h("span", {}, h("span", { class: "m-off" }), "off-chain"),
     h("span", {}, h("span", { class: "m-hcs" }), "HCS record"),
     h("span", {}, "marks are shapes, not colours")));
+  if (ctx.stale.stale && ctx.data.status) {
+    root.append(h("div", { class: "banner" }, `The live columns below are greyed: they are from the last status${ctx.stale.asOf ? ` as of ${ctx.stale.asOf} UTC` : ""} and are not current.`));
+  }
   if (ctx.data.starting) {
     root.append(h("div", { class: "banner" }, "The agent has not made its first tick. Nothing below is a live price."));
   }
@@ -93,9 +98,10 @@ export function renderBoard(ctx) {
 
   root.append(h("section", { class: "sec", "aria-label": "Decision ladders" },
     h("div", { class: "sec-head" }, h("h2", {}, "Decision ladder per market"), h("span", { class: "small" }, "F dashed, shaded band is the give-or-take, thick rails are our orders, dots are other orders (ring = seed)")),
-    h("div", { class: "ladders" }, ctx.rows.map((r) => h("div", { class: "ladder" },
+    h("div", { class: "ladders" }, ctx.rows.map((r) => h("div", { class: `ladder${r.stale ? " stale" : ""}` },
       h("h3", {}, ticker(r.title, r.market), h("span", { class: "small" }, r.title ?? shortMarket(r.market)), r.pulled ? h("span", { class: "pulled-badge" }, "PULLED") : null,
         r.last ? h("span", { class: ACCENT_KINDS.has(r.last.rec.k) ? "accent" : "" }, kindWord(r.last.rec.k)) : null),
+      r.stale ? h("p", { class: "small accent" }, `As of ${r.asOf ?? "unknown time"} UTC, not current`) : null,
       r.hasStatus || r.fair !== null ? ladderSvg(r) : h("p", { class: "small" }, "No price data for this market yet."))))));
 
   if (ctx.selRec) {

@@ -1,28 +1,24 @@
 // /board: header on every view, then the view the hash names. Polls the agent every 10 s (the default tick).
 import { h, flap, link } from "./dom.mjs";
-import { loadAll } from "./data.mjs";
-import { splitRun, boardRows, pulse, ROLE_SENTENCE, ACCENT_KINDS, shortMarket } from "./model.mjs";
+import { loadAll, createCache } from "./data.mjs";
+import { splitRun, boardRows, pulse, staleness, stateReadout, parseHash, ROLE_SENTENCE } from "./model.mjs";
 import { renderBoard } from "./views_board.mjs";
 import { renderTry, renderRules, renderAudit } from "./views_panels.mjs";
 
 const cfg = window.MX_CONFIG;
 const POLL_MS = 10_000;
-const STATE_LINE = {
-  ACTIVE: "Quoting inside the limits.",
-  REDUCING: "No new risk. Only cutting what is open.",
-  HALTED: "Stopped. Every market is pulled. An operator must act.",
-};
-
 let data = null;
 let view = "board";
 let hashArg = null;
+let wantSeq = null;
+let polling = false;
+const cache = createCache();
 
-function parseHash() {
-  const raw = decodeURIComponent(location.hash.replace(/^#/, ""));
-  const [name, ...rest] = raw.split("=");
-  view = ["try", "rules", "audit"].includes(name) ? name : "board";
-  hashArg = name === "receipt" || name === "rules" ? rest.join("=") : null;
-  if (name === "receipt") view = "board";
+function readHash() {
+  const p = parseHash(location.hash);
+  view = p.view;
+  hashArg = p.view === "rules" ? p.arg : null;
+  wantSeq = p.receipt;
 }
 
 function firstSeenStarting() {
@@ -37,13 +33,13 @@ function firstSeenStarting() {
 
 function context() {
   const run = splitRun(data.rows);
-  const rows = boardRows(data.status, run.decisions);
+  const st = data.status ? staleness(data.status, Date.now()) : { stale: false, asOf: null };
+  const rows = boardRows(data.status, run.decisions, st);
   let selRec = null;
   if (view === "board" && run.decisions.length) {
-    const want = /^receipt=/.test(decodeURIComponent(location.hash.replace(/^#/, ""))) ? Number(hashArg) : null;
-    selRec = run.decisions.find((d) => d.seq === want) ?? run.decisions[run.decisions.length - 1];
+    selRec = run.decisions.find((d) => d.seq === wantSeq) ?? run.decisions[run.decisions.length - 1];
   }
-  return { cfg, data, run, rows, selRec };
+  return { cfg, data, run, rows, selRec, stale: st };
 }
 
 function header(ctx) {
@@ -58,19 +54,19 @@ function header(ctx) {
     h("span", { class: "tag" }, "NOT_PROVEN_EDGE"),
     h("span", { class: "tag dashed" }, live ? "read from the mirror node" : "local PAPER log, not on Hedera"),
   ];
-  let stateEl;
-  if (d.starting) stateEl = [h("span", { class: "label" }, "Trading state"), h("span", { style: "font-size:21px;font-weight:700" }, "STARTING"), h("span", { class: "small" }, "no data yet: the agent has not ticked")];
-  else if (status?.trading_state) {
-    const ts = status.trading_state;
-    stateEl = [h("span", { class: "label" }, "Trading state"), flap(ts, { size: "m", accent: ts !== "ACTIVE" }),
-      h("span", {}, STATE_LINE[ts] ?? ""), h("span", { class: "small" }, `cause: ${status.cause ?? "none"}`)];
-  } else stateEl = [h("span", { class: "label" }, "Trading state"), h("span", { class: "small" }, "unknown: no status from the agent")];
+  const ro = stateReadout(d.starting ? null : status, d.starting, Date.now());
+  const stale = ctx.stale.stale && status !== null;
+  const stateEl = [h("span", { class: "label" }, "Trading state"),
+    ro.flap ? flap(ro.word, { size: "m", accent: ro.accent }) : h("span", { class: ro.accent ? "accent" : "", style: "font-size:21px;font-weight:700" }, ro.word),
+    h("span", { class: ro.flap ? "" : "small" }, ro.line), ro.flap ? h("span", { class: "small" }, `cause: ${ro.cause}`) : null];
+  const asOf = stale ? ` as of ${ctx.stale.asOf ?? "unknown time"}` : "";
   const facts = status && !d.starting ? [
     ["capital", `USD ${status.capital_used_usd} of ${status.capital_cap_usd}`], ["breaker trips", status.breaker_trips],
     ["open orders", status.open_orders], ["last HCS record", status.last_hcs_sequence ?? "none"], ["LLM spend", `USD ${status.llm_spent_usd}`],
   ] : [];
   const nav = [["board", "Board", "#board"], ["try", "Judge try", "#try"], ["rules", "Rule diff", "#rules"], ["audit", "Audit", "#audit"]];
-  return h("header", { class: "hdr" },
+  const top = stale ? h("div", { class: "banner loud", role: "alert", id: "stale-banner" }, p.text, ". Every live value below is from the last status and is not current.") : null;
+  return h("header", { class: "hdr" }, top,
     h("div", { class: "hdr-row" },
       h("a", { class: "wordmark", href: "/" }, "MERCATRIX"), ...labels,
       h("span", { class: "small", style: "margin-left:auto" }, "UTC ", h("b", { id: "clock", class: "mono" }, new Date().toISOString().slice(11, 19))),
@@ -80,9 +76,9 @@ function header(ctx) {
     h("nav", { class: "nav", "aria-label": "Views" }, nav.map(([id, text, href]) => h("a", { href, ...(view === id ? { "aria-current": "page" } : {}) }, text))),
     h("div", { class: "state-row", role: "status", "aria-label": "Trading state" }, ...stateEl,
       h("span", { class: `pulse${p.kind === "warn" ? " warn" : ""}`, id: "pulse" }, p.text)),
-    facts.length ? h("div", { class: "facts" }, facts.map(([k, v]) => h("span", {}, `${k} `, h("b", {}, String(v))))) : null,
+    facts.length ? h("div", { class: `facts${stale ? " stale" : ""}` }, facts.map(([k, v]) => h("span", {}, `${k} `, h("b", {}, String(v)), asOf))) : null,
     d.errors.length ? h("div", { class: "banner" }, d.errors.map((e) => h("div", {}, `Read problem: ${e}`))) : null,
-    d.truncated ? h("div", { class: "banner" }, "The mirror-node read stopped early (page cap). Counts may be low.") : null,
+    d.behind ? h("div", { class: "banner" }, "Catching up on records from the mirror node. The newest may arrive on the next poll.") : null,
     run.config ? null : h("div", { class: "banner" }, "No config record yet. No run is shown."));
 }
 
@@ -102,13 +98,16 @@ async function render() {
 }
 
 async function refresh(first) {
-  try { data = await loadAll(cfg); } catch (e) { data = { mode: cfg.MODE, rows: [], status: null, starting: false, errors: [String(e.message ?? e)], truncated: false }; }
+  if (polling) return; // one poll in flight at a time: an old poll never overwrites newer data
+  polling = true;
+  try { data = await loadAll(cfg, fetch, cache); } catch (e) { data = { mode: cfg.MODE, rows: [], status: null, starting: false, errors: [String(e.message ?? e)], truncated: false, behind: false }; }
+  finally { polling = false; }
   if (first || view === "board" || view === "audit") await render();
   document.documentElement.setAttribute("data-ready", "1");
 }
 
-parseHash();
-window.addEventListener("hashchange", async () => { parseHash(); if (data) await render(); });
+readHash();
+window.addEventListener("hashchange", async () => { readHash(); if (data) await render(); });
 setInterval(() => { const c = document.getElementById("clock"); if (c) c.textContent = new Date().toISOString().slice(11, 19); }, 1000);
 setInterval(() => refresh(false), POLL_MS);
 refresh(true);

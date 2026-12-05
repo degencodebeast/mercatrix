@@ -43,7 +43,7 @@ def runtime(jsonl: Path, store: Path):
     )
 
 
-def run_agent(jsonl: Path, store: Path, ticks: int) -> bool:
+def run_agent(jsonl: Path, store: Path, ticks: int, start_offset_s: float = 0) -> bool:
     """Run `ticks` Agent ticks in PAPER on a fake clock over the recorded feed transport. While the RiskGate is
     still a stub (it drops every Quote), the run uses the pass-through test gate of test_e2e_tick_real_parts,
     so the real strategy's Decision reaches the log; it says so, and returns True. Lifts by itself at 4a."""
@@ -62,7 +62,7 @@ def run_agent(jsonl: Path, store: Path, ticks: int) -> bool:
     if pass_through:
         print(PASS_THROUGH)
         ag.risk = ApproveAll(ag.policy, ag.store)
-    state = {"now": datetime.now(UTC).replace(microsecond=0), "waits": 0}  # real now: the page judges status age
+    state = {"now": datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=start_offset_s), "waits": 0}  # real now: the page judges status age
 
     def wait(seconds: float) -> bool:
         state["now"] += timedelta(seconds=seconds)
@@ -79,6 +79,73 @@ def run_agent(jsonl: Path, store: Path, ticks: int) -> bool:
     if close:
         close()
     return pass_through
+
+
+SYNTH = "synthetic records and status appended for views (HBAR market, cut clause, cancel line)"
+HBAR = "hbar-synthetic-0001"
+
+
+def _last_status(store: Path) -> dict:
+    from mercatrix.store import SqliteStore
+
+    st = SqliteStore(str(store))
+    try:
+        return dict(list(st.events("status"))[-1].data)
+    finally:
+        st.close()
+
+
+def fresh_status(store: Path) -> None:
+    """The page calls a /status older than 30 s stale (M1). Before each shot, append the last status again at the
+    real now, so a slow run does not turn the board stale by accident."""
+    from mercatrix.store import SqliteStore, StoreEvent
+
+    now = datetime.now(UTC)
+    data = _last_status(store)
+    data["at"] = now.isoformat(timespec="seconds").replace("+00:00", "Z")
+    st = SqliteStore(str(store))
+    try:
+        st.append(StoreEvent("status", now, data))
+    finally:
+        st.close()
+
+
+def add_synthetic(jsonl: Path, store: Path) -> dict[str, int]:
+    """Recorded-case stand-ins, labelled on screen (L18): a second market (HBAR) with a quote, a reprice and a
+    would_cross hold, a state record, a hold with a CUT clause (R130) and a Refuse that carries cancels (R134).
+    Records go through the real encoder and the PAPER log writer. Returns the seq of the cut-clause and cancel records."""
+    from mercatrix.hcslog import JsonlLog, read_paper_log
+    from mercatrix.records import decode, encode_fields
+    from mercatrix.store import SqliteStore, StoreEvent
+
+    data = _last_status(store)
+    cfg = next(decode(raw).fields for _, raw in read_paper_log(str(jsonl)) if decode(raw).fields["k"] == "config")
+    base = {"v": 1, "ph": cfg["ph"][:8], "ri": cfg["ri"], "id": cfg["id"]}
+    now = datetime.now(UTC).replace(microsecond=0)
+    btc = data["markets"][0]["market"]
+    log = JsonlLog(str(jsonl), data["uaid"])
+
+    def put(offset: int, **f: object) -> int:
+        t = (now - timedelta(seconds=offset)).isoformat().replace("+00:00", "Z")
+        return log.submit(encode_fields({**base, "t": t, **f}), 1.0).sequence
+
+    cut = "observation single_reading vs any_time_in_period (other event); data source chainlink vs binance 1m cand..."
+    put(90, k="quote", m=HBAR, code="quote", f=7.5, u=1.5, d=2.0, b=5.5, a=9.5, s=1.0, mc="ADJUSTABLE", why="F 7.5c u 1.5c delta 2.0c; bid 5.5c ask 9.5c")
+    put(70, k="reprice", m=HBAR, code="reprice_cancel", rid="r1", rph="cancel", f=8.0, u=1.5, why="cancelled bid 5.5c, ask 9.5c; fair moved")
+    put(60, k="reprice", m=HBAR, code="reprice_place", rid="r1", rph="place", f=8.0, u=1.5, d=2.0, b=6.0, a=10.0, s=1.0, why="F 8.0c u 1.5c delta 2.0c; bid 6.0c ask 10.0c")
+    put(50, k="state", fr="ACTIVE", to="REDUCING", cz="stale_reference", who="risk", why="deribit price older than 120 s")
+    put(40, k="hold", m=HBAR, code="would_cross", f=8.0, u=1.5, why="ask 10.0c would cross a resting bid")
+    cut_seq = put(30, k="hold", m=btc, code="check_mapping", mc="ADJUSTABLE", cl=cut, f=1.1, u=3.0, ref=["deribit:7489d66e7b9f"], rh=["437a0fc3", "b337f24a"], why="rules may have changed; re-check")
+    cancel_seq = put(20, k="refuse", m=btc, code="different", mc="DIFFERENT", rid="r2", rph="cancel", cl="Close on Dec 16 vs touch any time in December", rj=["polymarket:698a764a9523"], rn=1, rh=["437a0fc3", "54d06fa6"], why="cancelled bid 28c; reference rules settle on a different event")
+    hb = {"market": HBAR, "title": "Will HBAR be at or above $0.30 on December 16, 2026?", "last_kind": "hold", "last_code": "would_cross",
+          "fair": 0.08, "u": 0.015, "our_bid": 60000, "our_ask": 100000, "best_bid": 250000, "best_ask": None, "foreign": [[250000, 2.0, True]], "pulled": False}
+    data["markets"] = [data["markets"][0], hb]
+    st = SqliteStore(str(store))
+    try:
+        st.append(StoreEvent("status", datetime.now(UTC), data))
+    finally:
+        st.close()
+    return {"cut": cut_seq, "cancel": cancel_seq}
 
 
 def serve(jsonl: Path, store: Path, port: int, banner: str | None = None):
@@ -165,30 +232,55 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as tmp:
             jsonl, store = Path(tmp) / "r.jsonl", Path(tmp) / "s.db"
             pass_through = run_agent(jsonl, store, a.ticks)
-            banner = PASS_THROUGH if pass_through else None
+            seqs = add_synthetic(jsonl, store)
+            banner = (PASS_THROUGH + " | " if pass_through else "") + SYNTH
             server, thread = serve(jsonl, store, a.port, banner)
             recs = json.load(urllib.request.urlopen(base + "/records", timeout=5))
+            fresh_status(store)
             status = json.load(urllib.request.urlopen(base + "/status", timeout=5))
             cfg = [r["rec"] for r in recs if r["rec"].get("k") == "config"]
             decisions = [r for r in recs if r["rec"].get("k") in {"quote", "reprice", "hold", "refuse", "pull", "take"}]
             print(f"records: {len(recs)}, config: {len(cfg)}, decisions: {len(decisions)}, status policy_hash: {str(status.get('policy_hash'))[:8]}")
-            if not cfg or not decisions:
-                failures.append("no config or decision records")
+            if not cfg or len(decisions) < 3:
+                failures.append("no config or too few decision records")
             ri = cfg[-1]["ri"] if cfg else "?"
-            market = decisions[-1]["rec"]["m"] if decisions else "?"
-            seq = decisions[-1]["seq"] if decisions else 0
-            wide, tall = "1440,900", "1440,2600"
-            home = shoot(base, "/", "home", out, wide)
+            market = next((r["rec"]["m"] for r in decisions if r["rec"]["m"] != HBAR), "?")
+            hbar_seq = next((r["seq"] for r in decisions if r["rec"]["m"] == HBAR and r["rec"]["k"] == "hold"), 0)
+            wide, tall = "1440,900", "1440,2900"
+
+            def go(route: str, name: str, size: str) -> str:
+                fresh_status(store)
+                return shoot(base, route, name, out, size)
+
+            home = go("/", "home", wide)
             check(home, "home", [">PAPER<", "Enter the live board", "The market maker that reads the rules before it quotes.", "Judge path"], failures)
-            board = shoot(base, f"/board#receipt={seq}", "board", out, tall)
+            board = go(f"/board#receipt={hbar_seq}", "board", tall)
             check(board, "board", [">PAPER<", "EXPERIMENTAL", "NOT_PROVEN_EDGE", "reads the rules of each new market", f">{ri}<", "<tr><td>",
-                                   "Decision ladder per market", "Decision receipt", "Pipeline", "Timeline", "Trading state"], failures)
+                                   "Decision ladder per market", "Decision receipt", "Pipeline", "Timeline: HBAR", 'aria-label="ACTIVE"', "Quoting inside the limits"], failures)
+            if board.count('class="ladder') < 2:
+                failures.append("board: the ladder grid shows fewer than 2 ladders")
             if pass_through and PASS_THROUGH not in board:
                 failures.append("risk pass-through label not shown in the page")
-            check(shoot(base, "/board#try", "try", out, wide), "try", ["Judge try", "TEST INPUT", "Planted text 1"], failures)
-            check(shoot(base, f"/board#rules={market}", "rules", out, wide), "rules", ["Rule diff", "Venue rule text"], failures)
-            audit = shoot(base, "/board#audit", "audit", out, wide)
-            check(audit, "audit", ["HCS audit", "MATCH", "No edge is proven", "Verify a record's short id"], failures)
+            cut = go(f"/board#receipt={seqs['cut']}", "receipt-cut-clause", tall)
+            check(cut, "receipt-cut-clause", ["cut preview, not the whole rule", "Full clause in the rule diff"], failures)
+            cancel = go(f"/board#receipt={seqs['cancel']}", "receipt-cancel", tall)
+            check(cancel, "receipt-cancel", ["Refuse, cancelled bid 28c"], failures)
+            check(go("/board#try", "try", wide), "try", ["Judge try", "TEST INPUT", "Planted text 1"], failures)
+            check(go(f"/board#rules={market}", "rules", wide), "rules", ["Rule diff", "Venue rule text"], failures)
+            audit = go("/board#audit", "audit", wide)
+            check(audit, "audit", ["HCS audit", ">MATCH<", "No edge is proven", "Verify a record's short id"], failures)
+            if ">MISMATCH<" in audit or ">CHANGED<" in audit:
+                failures.append("audit: the policy-hash badge is not an exact MATCH")
+            stop(server, thread)
+            server = None
+        with tempfile.TemporaryDirectory() as tmp:  # a stale /status: the agent ran 10 minutes ago and stopped (M1)
+            jsonl, store = Path(tmp) / "r.jsonl", Path(tmp) / "s.db"
+            run_agent(jsonl, store, a.ticks, start_offset_s=600)
+            server, thread = serve(jsonl, store, a.port, PASS_THROUGH if pass_through else None)
+            stale = shoot(base, "/board", "stale", out, wide)
+            check(stale, "stale", ["Agent not ticking since", "UNKNOWN (stale)", " as of "], failures)
+            if "Quoting inside the limits" in stale or 'aria-label="ACTIVE"' in stale:
+                failures.append("stale: the board shows ACTIVE or 'Quoting inside the limits' from stale data")
             stop(server, thread)
             server = None
         with tempfile.TemporaryDirectory() as tmp:  # an agent that has not ticked: /status says "starting"
@@ -196,7 +288,7 @@ def main() -> int:
             jsonl.write_text("")
             from mercatrix.store import SqliteStore
             SqliteStore(str(store)).close()
-            server, thread = serve(jsonl, store, a.port, banner)
+            server, thread = serve(jsonl, store, a.port, PASS_THROUGH if pass_through else None)
             starting = shoot(base, "/board", "starting", out, wide)
             check(starting, "starting", ["starting since", "STARTING"], failures)
     except Exception as e:  # noqa: BLE001

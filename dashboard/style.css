@@ -171,3 +171,10 @@ footer.site { margin: 40px 0 24px; padding-top: 10px; border-top: 1px solid var(
 .home .pipe-mini { display: flex; flex-wrap: wrap; gap: 6px 4px; align-items: stretch; }
 .home .pipe-mini div { border: 1px solid var(--ink); padding: 4px 8px; font-size: 13px; font-weight: 600; }
 .home .pipe-mini small { display: block; font-size: 10.5px; letter-spacing: 0.08em; color: var(--ink2); }
+
+/* stale: nothing looks live (R76) */
+.stale { opacity: 0.4; filter: grayscale(1); }
+.facts.stale b { text-decoration: line-through; }
+.ladder.stale svg { opacity: 0.4; filter: grayscale(1); }
+.ladder.stale { opacity: 1; filter: none; }
+.banner.loud { border-color: var(--board); }

@@ -83,7 +83,7 @@ export function timelineSvg(points, venue, onPick) {
   stepLine("a", true);
   if (typeof venue?.venueBid === "number") {
     g.push(s("line", { x1: L, x2: R, y1: y(venue.venueBid), y2: y(venue.venueBid), "stroke-width": 1.5, style: `stroke:${INK2}` }));
-    g.push(s("text", { x: R + 8, y: y(venue.venueBid) + 4 }, `venue best bid ${cents(venue.venueBid)}${venue.seed ? " (seed)" : ""}`));
+    g.push(s("text", { x: R + 8, y: y(venue.venueBid) + 4 }, `venue best bid ${cents(venue.venueBid)}${venue.seed ? " (seed)" : ""}${venue.stale ? ` as of ${venue.asOf}` : ""}`));
   }
   g.push(s("text", { x: R + 8, y: B - 2 }, `venue best ask: ${typeof venue?.venueAsk === "number" ? cents(venue.venueAsk) : "none"}`));
   points.forEach((p, i) => {
