@@ -1,5 +1,6 @@
 """Executor: the ONLY importer of venue.prism_orders outside ops, kit and venue (R7). Turns approved Decisions into
-orders. Lane 1, ticket 3 (the Store-built stop check and `stop`: ticket 4a).
+orders. Lane 1, ticket 3; ticket 4a: the Store-built stop check (R40), block-then-sweep `stop` (R39), and the
+cancel phase on any kind (a Refuse or Hold that carries R134 cancels, F1).
 
 Before EACH maker send, in this order (R10, R11, R12, R13, R17, R40):
 1. size checks for the whole Decision: USD size > 0 and >= the venue minimum (USD 1 [E MacroMetadata]);
@@ -18,11 +19,12 @@ unknown, stop, failed book read, ledger refusal) stops the pair and cancels the 
 from __future__ import annotations
 
 import dataclasses
+import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from mercatrix.domain import (
     MICROS_PER_UNIT,
@@ -38,6 +40,7 @@ from mercatrix.domain import (
     QuotePair,
     Shares,
     Side,
+    StateChange,
     SubmitResult,
     Usd,
     to_micro_shares,
@@ -49,11 +52,10 @@ from mercatrix.risk import stop_pending
 from mercatrix.venue.prism_orders import OrderNotSent, PrismOrders
 
 if TYPE_CHECKING:
-    from mercatrix.hcslog import RecordLog
     from mercatrix.ledger import OrderLedger
     from mercatrix.policy import Policy
     from mercatrix.risk import RiskGate
-    from mercatrix.store import Store
+    from mercatrix.store import Store, StoreEvent
     from mercatrix.venue.prism_read import PrismRead
 
 MIN_ORDER_USD = Usd(1.0)  # Prism MacroMetadata.min_order_size_usd [E research 01]
@@ -106,7 +108,7 @@ class Executor:
     def apply(self, d: Decision) -> list[SubmitResult]:
         if d.kind == DecisionKind.QUOTE or (d.kind == DecisionKind.REPRICE and d.reprice_phase == "place"):
             return self._quote(d)
-        if d.kind == DecisionKind.REPRICE and d.reprice_phase == "cancel":
+        if d.reprice_phase == "cancel":  # a Reprice cancel phase, or a Refuse/Hold carrying R134 cancels (F1)
             ids = self.ledger.cancel_all_ids(d.market)
             tag = d.reprice_id or (min(ids) if ids else None)
             self._cancel(ids, tag)
@@ -385,11 +387,40 @@ def _cancel_one(ex: Executor, intent: IntentId, market: MarketId | None) -> None
 
 
 def stop(
-    risk: RiskGate, read: PrismRead, ex: Executor, log: RecordLog, evm_address: str, cause: CauseTag, detail: str
+    risk: RiskGate,
+    read: PrismRead,
+    ex: Executor,
+    record: Callable[[StateChange], None],
+    evm_address: str,
+    cause: CauseTag,
+    detail: str,
+    who: Literal["gate", "operator-cli", "stop-endpoint"] = "gate",
+    now: datetime | None = None,
+    extra: Sequence[StoreEvent] = (),
 ) -> int:
-    """Block-then-sweep (ticket 4a). Today: halts the gate, sends nothing, returns 0."""
-    risk.halt(cause, detail)
-    return 0
+    """R39 block-then-sweep. 1. HALTED is persisted first (with `extra`, e.g. the request_applied, in one
+    transaction); from then on the gate holds every new order. 2. The `state` record goes out on its own thread, so a
+    slow or hung HCS write never delays the sweep. 3. Queued executor HALTs are drained (gate 03 F2: halt_pending hands
+    over to the gate with no gap). 4. The sweep: the startup cancel-all-and-wait (R27, the same cancel_intents path).
+    Returns the own resting count left. Already HALTED: no second state record, the sweep still runs."""
+    change = risk.halt(cause, detail, who, now, extra)
+    sender: threading.Thread | None = None
+    if change is not None:
+        sender = threading.Thread(target=_record_quietly, args=(record, change), name="state-record", daemon=True)
+        sender.start()
+    for c, d in ex.take_halts():
+        risk.halt(c, d, now=now)
+    left = cancel_all_and_wait(read, ex, evm_address, ex.policy.gone_after_missed_reads, ex.policy.cancel_all_timeout_s)
+    if sender is not None:
+        sender.join(timeout=ex.policy.net_timeout_s)
+    return left
+
+
+def _record_quietly(record: Callable[[StateChange], None], change: StateChange) -> None:
+    try:
+        record(change)
+    except Exception:  # noqa: BLE001 - the HALT is already in the Store; a failed record never stops the sweep
+        return
 
 
 def make_executor(p: Policy, orders: PrismOrders, read: PrismRead, ledger: OrderLedger, store: Store) -> Executor:

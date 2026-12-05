@@ -3,8 +3,9 @@
 build() reaches every part through a `make_*` factory, looked up on its module at call time, and the
 tick calls the lane 2 functions (identity_check, ref_requests, fair_price, recheck) through their
 modules too. Replacing a stub (or swapping a factory in a test) changes the agent with no edit here.
-Ticket 1b wrote the tick order (R109, spec 7.1) and the basic run loop (R124). Ticket 4a adds the
-signals, requests and the sweep; ticket 4b preflight, the loss fold and the policy commit rule.
+Ticket 1b wrote the tick order (R109, spec 7.1) and the basic run loop (R124). Ticket 4a added the
+signals (R114), the stop and rearm requests (R104), the block-then-sweep stop (R39) and the shutdown (R42);
+ticket 4b preflight, the loss fold and the policy commit rule.
 
 Entry point (R125, ADR 0008): `python -m mercatrix.agent`.
 """
@@ -15,6 +16,7 @@ import argparse
 import dataclasses
 import enum
 import os
+import signal
 import sys
 import threading
 import time
@@ -31,6 +33,7 @@ from mercatrix import hcslog as hcslog_mod
 from mercatrix import ledger as ledger_mod
 from mercatrix import llm as llm_mod
 from mercatrix import policy as policy_mod
+from mercatrix import preflight as preflight_mod
 from mercatrix import pricer as pricer_mod
 from mercatrix import review as review_mod
 from mercatrix import risk as risk_mod
@@ -41,15 +44,19 @@ from mercatrix.domain import (
     LIVE_STATES,
     MICROS_PER_UNIT,
     Book,
+    CauseTag,
     Decision,
     DecisionKind,
+    FairPrice,
     IdentityResult,
     IntentId,
     LedgerView,
     MarketId,
     MarketStatus,
     MarketView,
+    MatchClass,
     Micros,
+    PreflightReport,
     PrismMarket,
     RefQuote,
     RepriceState,
@@ -71,7 +78,7 @@ from mercatrix.policy import Policy
 from mercatrix.pricer import PriceBook
 from mercatrix.records import RecordFields, encode, iso_utc, run_ref
 from mercatrix.review import Reviewer
-from mercatrix.risk import RiskGate
+from mercatrix.risk import RearmRefused, RiskGate
 from mercatrix.runtime import RuntimeConfig
 from mercatrix.secrets import Secrets
 from mercatrix.store import Store, StoreEvent
@@ -83,6 +90,10 @@ from mercatrix.venue.signer import AllowlistSigner
 # The veto is offered only these (R68: Take and the first placement, a Quote or a Reprice place; Q-10-6). The
 # reviewer's needs_review decides the rest: never a Reprice cancel (R71); a Pull or a stop never gets here.
 REVIEWED_KINDS = review_mod.REVIEWED_KINDS
+# R31: the references that price a market (their staleness Pulls it).
+PRICING_MATCHES = frozenset({MatchClass.SAME, MatchClass.ADJUSTABLE, MatchClass.NO_REFERENCE})
+# R104: the stop request's source names the cause and who (web /stop or the CLI).
+STOP_SOURCES = {"web": ("stop_endpoint", "stop-endpoint"), "cli": ("operator_stop", "operator-cli")}
 # Decisions the executor acts on; Hold and Refuse send nothing.
 ACTING_KINDS = frozenset({DecisionKind.QUOTE, DecisionKind.REPRICE, DecisionKind.PULL, DecisionKind.TAKE})
 
@@ -136,6 +147,9 @@ class Agent:
         self.clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # stamps ticks and records only
         self.mono: Callable[[], float] = time.monotonic  # the run-loop schedule
         self.wait: Callable[[float], bool] = self._stop.wait  # returns True once a stop is asked
+        # R38 (rearm): the preflight report; ticket 4b builds the real checks behind preflight.preflight
+        self.preflight: Callable[[], PreflightReport] = lambda: preflight_mod.preflight(
+            policy, policy_hash_hex, rt.policy_path, chain, log, store, signer)
 
     # --- lifecycle ----------------------------------------------------------------------------
 
@@ -159,14 +173,99 @@ class Agent:
                 self._submit(change, {"ri": self.ri})
 
     def apply_requests(self, now: datetime) -> list[StateChange]:
-        """Ticket 4a: stop, rearm and cash-adjust requests (R104). None applied yet."""
-        return []
+        """R104: the unapplied stop and rearm requests (no `request_applied` with their request_id), oldest first
+        (Store time; a stop before a rearm at the same time). Each effect and its `request_applied` go in one Store
+        transaction; a crash between them writes neither, so the request is applied on the next tick.
+        - stop: newer than the last applied rearm -> block-then-sweep (R39); already HALTED -> applied, no second
+          stop; older than the last applied rearm -> applied, no effect (R40).
+        - rearm: older than any stop_request -> applied and refused; else the gate's rearm rules (R38).
+        Returns the state changes the tick still has to record (the stop sends its own record, R39)."""
+        done = {str(e.data.get("request_id")) for e in self.store.events("request_applied")}
+        stops = list(self.store.events("stop_request"))
+        rearms = list(self.store.events("rearm"))
+        last_rearm = max((e.at for e in rearms), default=None)
+        newest_stop = max((e.at for e in stops), default=None)
+        todo = sorted(
+            ((e.at, 0 if e.kind == "stop_request" else 1, i, e)
+             for i, e in enumerate([*stops, *self.store.events("rearm_request")])
+             if str(e.data.get("request_id")) not in done),
+            key=lambda x: x[:3],
+        )
+        changes: list[StateChange] = []
+        for _, _, _, e in todo:
+            rid = str(e.data.get("request_id"))
+
+            def applied(result: str, rid: str = rid, kind: str = e.kind) -> StoreEvent:
+                return StoreEvent("request_applied", now, {"request_id": rid, "request": kind, "result": result})
+
+            if e.kind == "stop_request":
+                if last_rearm is not None and e.at < last_rearm:
+                    self.store.append(applied("ignored: older than the last rearm"))
+                elif self.risk.state()[0] == TradingState.HALTED:
+                    self.store.append(applied("already HALTED: no second stop"))
+                else:
+                    cause, who = STOP_SOURCES.get(str(e.data.get("source")), STOP_SOURCES["cli"])
+                    why = str(e.data.get("reason") or "stop requested")
+                    self.stop(cause, f"{why} (request {rid})", who, now, [applied("applied")])  # type: ignore[arg-type]
+                continue
+            if newest_stop is not None and e.at < newest_stop:
+                self.store.append(applied("refused: older than a stop request"))
+                continue
+            change = self._rearm(e, now, applied)
+            if change is not None:
+                changes.append(change)
+                last_rearm = now
+        return changes
+
+    def _rearm(self, e: StoreEvent, now: datetime, applied: Callable[[str], StoreEvent]) -> StateChange | None:
+        portfolio = self.read.get_portfolio(self.rt.evm_address or "")
+        try:
+            if not portfolio.read_ok:
+                raise RearmRefused("own orders unknown: the portfolio read failed")
+            return self.risk.rearm(str(e.data.get("ack") or e.data.get("request_id")), self.preflight(),
+                                   self.risk.loss_view(self.prices, now), len(portfolio.open_intents), now,
+                                   [applied("applied")])
+        except RearmRefused as x:
+            self.store.append(applied(f"refused: {x}"))
+            return None
+
+    def stop(self, cause: CauseTag, detail: str, who: Literal["gate", "operator-cli", "stop-endpoint"] = "gate",
+             now: datetime | None = None, extra: Sequence[StoreEvent] = ()) -> int:
+        """R39 block-then-sweep (executor.stop). Returns the own resting count left."""
+        return executor_mod.stop(self.risk, self.read, self.ex, self._record_state, self.rt.evm_address or "", cause,
+                                 detail, who, now or self.clock(), extra)
 
     def shutdown(self, sweep: bool, reason: str) -> None:
-        """Ticket 4a: block, sweep, `state` record (R114)."""
+        """R42, R114: the `state` record of the exit, then the sweep (the startup cancel-all, R27). Orders still
+        resting after it, or every own order when sweep is False: a `leave_orders` Store event and a `state` record
+        with cause leave_orders that lists them. A restart restores the state from before the exit."""
+        now = self.clock()
+        if not sweep:
+            self._leave(now, reason)
+            return
+        change = self.risk.exit_change("shutdown", f"{reason}: sweep own orders", now)
+        sender = threading.Thread(target=self._record_state, args=(change,), name="state-record", daemon=True)
+        sender.start()
+        left = executor_mod.cancel_all_and_wait(self.read, self.ex, self.rt.evm_address or "",
+                                                self.policy.gone_after_missed_reads, self.policy.cancel_all_timeout_s)
+        self.ex.take_halts()  # the process ends HALTED; nothing more is sent
+        sender.join(timeout=self.policy.net_timeout_s)
+        if left:
+            self._leave(now, f"{reason}: {left} own orders still resting after the sweep")
+
+    def _leave(self, now: datetime, why: str) -> None:
+        p = self.read.get_portfolio(self.rt.evm_address or "")
+        ids = sorted({str(o.intent) for o in p.open_intents} if p.read_ok
+                     else {str(i) for i in self.ledger.cancel_all_ids()})
+        ev = StoreEvent("leave_orders", now, {"intents": ids, "reason": why})
+        change = self.risk.exit_change("leave_orders", f"{why}; left: {', '.join(ids) or 'none'}", now, [ev])
+        self._record_state(change)
+
+    def _record_state(self, change: StateChange) -> None:
+        self._submit(change, {"ri": self.ri})
 
     def stop_loop(self) -> None:
-        """Ends run() at the next wait. Ticket 4a calls it from the SIGTERM handler."""
+        """Ends run() at the next wait (the SIGTERM and SIGINT handler calls it, R114)."""
         self._stop.set()
 
     def run(self) -> None:
@@ -208,19 +307,25 @@ class Agent:
         if due:
             self.ex.resend_cancels(due)
 
+        fairs: dict[MarketId, FairPrice | None] = {}
         for m in markets:
             quotes = self._quotes(ids[m.market])
             f = pricer_mod.fair_price(m.market, ids[m.market], quotes, self.prices.latest(m.market), now,
                                       self.policy)  # R133: the pricer constants come from the Policy
             if f is not None:
                 self.prices.update(f)
+            fairs[m.market] = f  # 09 item 1: no finite F this tick -> decide() sees None, never PriceBook.latest
 
         view = self.ledger.view()
         decisions: list[Decision] = []
         for m in markets:
-            decisions += self.strategy.decide(self._market_view(m, ids[m.market], view, now), self.policy)
+            decisions += self.strategy.decide(self._market_view(m, ids[m.market], view, now, fairs[m.market]),
+                                              self.policy)
         loss = self.risk.loss_view(self.prices, now)  # R96: the RiskGate owns the loss fold
-        verdict = self.risk.check(decisions, view, self.feeds, loss, now)
+        refs = {m.market: [r.ref for r in ids[m.market] if r.ref is not None and r.match in PRICING_MATCHES]
+                for m in markets}
+        verdict = self.risk.check(decisions, view, self.feeds, loss, now, refs=refs)
+        changes += self.risk.take_changes()  # a loss stop, REDUCING or a stale-episode escalation (R31, R32)
 
         final: list[tuple[Decision, dict[str, str] | None]] = []
         for d in verdict.approved:
@@ -336,7 +441,7 @@ class Agent:
         return out
 
     def _market_view(
-        self, m: PrismMarket, ids: Sequence[IdentityResult], view: LedgerView, now: datetime
+        self, m: PrismMarket, ids: Sequence[IdentityResult], view: LedgerView, now: datetime, fair: FairPrice | None
     ) -> MarketView:
         own = tuple(o for o in view.orders if o.market == m.market)
         live = frozenset(o.intent for o in own if o.state in LIVE_STATES)
@@ -347,7 +452,7 @@ class Agent:
         return MarketView(
             market=m,
             identity=tuple(ids),
-            fair=self.prices.latest(m.market),
+            fair=fair,
             repricing=repricing,
             reprice_id=reprice_id,
             own=own,
@@ -419,7 +524,7 @@ class Agent:
             mode=self.policy.mode,
             trading_state=state,
             cause=cause,
-            breaker_trips=0,  # ticket 4a: the RiskGate breaker count
+            breaker_trips=self.risk.breaker_trips(),
             capital_used_usd=view.exposure(),
             capital_cap_usd=self.policy.capital_cap_usd,
             open_orders=len(live),
@@ -551,8 +656,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"mercatrix agent: start refused: {e}", file=sys.stderr)
         return 2
     ag = build(rt, secrets, args.commit_policy)
+
+    def on_signal(signum: int, frame: object) -> None:
+        ag.stop_loop()  # R114: the loop ends after the current tick; the sweep runs below, on the main thread
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
     ag.startup(args.commit_policy)
     ag.run()
+    ag.shutdown(True, "shutdown")
     return 0
 
 

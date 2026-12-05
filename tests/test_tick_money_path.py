@@ -128,9 +128,9 @@ def test_tick_takes_loss_from_risk(tmp_path: Path, monkeypatch: pytest.MonkeyPat
             return marker
 
         def check(self, decisions: Sequence[Decision], ledger: LedgerView, feeds: FeedHub, loss: LossView,
-                  now: datetime) -> GateVerdict:
+                  now: datetime, refs: Any = None) -> GateVerdict:
             seen["check"].append(loss)
-            return super().check(decisions, ledger, feeds, loss, now)
+            return super().check(decisions, ledger, feeds, loss, now, refs)
 
     ag.risk = SpyRisk(ag.policy, ag.store)
     ag.tick(NOW)
