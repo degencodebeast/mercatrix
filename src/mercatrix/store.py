@@ -35,6 +35,7 @@ class StoreEvent:
     kind: EventKind
     at: datetime
     data: dict[str, object]  # no secrets, no key text, no JWT
+    seq: int | None = None  # Store position (row id), set by events(); None on a new event. R104 orders by it.
 
 
 class Store(Protocol):
@@ -109,14 +110,16 @@ class SqliteStore:
     def events(self, kind: EventKind, since: datetime | None = None) -> Iterable[StoreEvent]:
         """Events of one kind in Store order (seq)."""
         if since is None:
-            rows = self._con.execute("SELECT kind, at, data FROM events WHERE kind = ? ORDER BY seq", (kind,))
+            rows = self._con.execute("SELECT kind, at, data, seq FROM events WHERE kind = ? ORDER BY seq", (kind,))
         else:
             rows = self._con.execute(
-                "SELECT kind, at, data FROM events WHERE kind = ? AND at >= ? ORDER BY seq", (kind, _at_text(since))
+                "SELECT kind, at, data, seq FROM events WHERE kind = ? AND at >= ? ORDER BY seq",
+                (kind, _at_text(since)),
             )
         return [
-            StoreEvent(kind=k, at=datetime.strptime(a, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC), data=json.loads(d))
-            for k, a, d in rows.fetchall()
+            StoreEvent(kind=k, at=datetime.strptime(a, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC), data=json.loads(d),
+                       seq=n)
+            for k, a, d, n in rows.fetchall()
         ]
 
     def close(self) -> None:

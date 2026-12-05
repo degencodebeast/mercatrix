@@ -343,7 +343,7 @@ class LedgerMachine(RuleBasedStateMachine):
     def rearm_request(self, older: bool) -> None:
         self.req_n += 1
         rid = f"r-{self.req_n}"
-        at = self.now - timedelta(seconds=5) if older else self.now
+        at = self.now - timedelta(seconds=5) if older else self.now  # an earlier `at` must not change the order (seq)
         self.store.append(StoreEvent("rearm_request", at, {"request_id": rid, "ack": "yes"}))
         self.requests.append(rid)
 

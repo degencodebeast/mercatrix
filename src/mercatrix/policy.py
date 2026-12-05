@@ -130,7 +130,7 @@ POLICY_RULES: dict[str, Rule] = {
     "max_gap_h": _POS,
     "max_ref_spread": _PROB,
     "stale_reference_s": _POS,
-    "ewma_sigma0": _POS,
+    "ewma_sigma0": Rule(0.0, False, 10.0),  # 0 < x <= 10 [I] (controller, spec 7.10)
     "ewma_half_life_s": _POS,
     "ewma_floor": _POS,  # and <= ewma_sigma0 (checked across fields)
     "cancel_resend_after_s": _POS,

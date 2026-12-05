@@ -417,13 +417,18 @@ class RiskGate:
 
 
 def stop_pending(store: Store) -> bool:
-    """R40: a `stop_request` newer than the last applied rearm (a `rearm` event). The executor asks this before EACH
-    send, so a stop written between two legs blocks the second leg. A tie counts as a stop (fail closed)."""
+    """R40: a `stop_request` later in the Store than the last applied rearm (a `rearm` event), by Store seq, never by
+    `at` (Q-04a-1 B). The executor asks this before EACH send, so a stop written between two legs blocks the second
+    leg. An event without a seq counts as a stop (fail closed)."""
     stops = list(store.events("stop_request"))
     if not stops:
         return False
     rearms = list(store.events("rearm"))
-    return not rearms or max(e.at for e in stops) >= max(e.at for e in rearms)
+    if not rearms:
+        return True
+    if any(e.seq is None for e in [*stops, *rearms]):
+        return True
+    return max(e.seq or 0 for e in stops) > max(e.seq or 0 for e in rearms)
 
 
 def cash_ledger(store: Store) -> CashLedger | None:

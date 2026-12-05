@@ -512,33 +512,29 @@ def apply_request_events(
     stop: Callable[[CauseTag, str, Who, Sequence[StoreEvent]], None],
     rearm: Callable[[StoreEvent, datetime, Callable[[str], StoreEvent]], StateChange | None],
 ) -> list[StateChange]:
-    """R104: the unapplied stop and rearm requests (no `request_applied` with their request_id), oldest first
-    (Store time; a stop before a rearm at the same time). Each effect and its `request_applied` go in one Store
+    """R104: the unapplied stop and rearm requests (no `request_applied` with their request_id), in Store sequence
+    across both kinds (StoreEvent.seq; never by `at`, whose clocks differ per writer, Q-04a-1 B). Each effect and its `request_applied` go in one Store
     transaction (the `extra` of stop and the applied event rearm writes); a crash between them writes neither, so the
     request is applied on the next tick.
-    - stop: older than the last applied rearm -> applied, no effect (R40); already HALTED -> applied, no second
-      stop; else stop(...) with the request_applied event.
-    - rearm: older than any stop_request, or at the same time -> applied and refused; else rearm(...) (it writes its
-      own result)."""
+    - stop: before the last applied rearm in the Store -> applied, no effect (R40); already HALTED -> applied, no
+      second stop; else stop(...) with the request_applied event.
+    - rearm: before any stop_request in the Store -> applied and refused; else rearm(...) (it writes its own
+      result)."""
     done = {str(e.data.get("request_id")) for e in store.events("request_applied")}
     stops = list(store.events("stop_request"))
-    last_rearm = max((e.at for e in store.events("rearm")), default=None)
-    newest_stop = max((e.at for e in stops), default=None)
-    todo = sorted(
-        ((e.at, 0 if e.kind == "stop_request" else 1, i, e)
-         for i, e in enumerate([*stops, *store.events("rearm_request")])
-         if str(e.data.get("request_id")) not in done),
-        key=lambda x: x[:3],
-    )
+    last_rearm = max((_seq(e) for e in store.events("rearm")), default=None)
+    newest_stop = max((_seq(e) for e in stops), default=None)
+    todo = sorted((e for e in [*stops, *store.events("rearm_request")] if str(e.data.get("request_id")) not in done),
+                  key=_seq)
     changes: list[StateChange] = []
-    for _, _, _, e in todo:
+    for e in todo:
         rid = str(e.data.get("request_id"))
 
         def applied(result: str, rid: str = rid, kind: str = e.kind) -> StoreEvent:
             return StoreEvent("request_applied", now, {"request_id": rid, "request": kind, "result": result})
 
         if e.kind == "stop_request":
-            if last_rearm is not None and e.at < last_rearm:
+            if last_rearm is not None and _seq(e) < last_rearm:
                 store.append(applied("ignored: older than the last rearm"))
             elif risk.state()[0] == TradingState.HALTED:
                 store.append(applied("already HALTED: no second stop"))
@@ -547,14 +543,21 @@ def apply_request_events(
                 why = str(e.data.get("reason") or "stop requested")
                 stop(cause, f"{why} (request {rid})", who, [applied("applied")])
             continue
-        if newest_stop is not None and e.at <= newest_stop:  # a tie refuses: fail closed (no seq across kinds)
+        if newest_stop is not None and _seq(e) < newest_stop:
             store.append(applied("refused: older than a stop request"))
             continue
         change = rearm(e, now, applied)
         if change is not None:
             changes.append(change)
-            last_rearm = now
+            last_rearm = max(_seq(x) for x in store.events("rearm"))
     return changes
+
+
+def _seq(e: StoreEvent) -> int:
+    """R104: the Store position. A request read back without one cannot be ordered: fail, never guess by `at`."""
+    if e.seq is None:
+        raise ValueError(f"Store event {e.kind} has no seq")
+    return e.seq
 
 
 def _some(c: StateChange | None) -> list[StateChange]:
