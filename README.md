@@ -217,7 +217,7 @@ Roadmap: other venues: not built.
 ## AI use
 
 <!-- TODO(13/builder): the share of the work for each tool, written by the builder. -->
-- Claude Code wrote most of the code and the tests, under the builder's spec and review. Share: pending the builder.
+- Claude Code wrote code and tests under the builder's spec and review. Share: pending the builder.
 - Claude Design made the dashboard design. Share: pending the builder.
 - GLM: pending the builder (state if used, and its share).
 - At run time the agent calls Anthropic Claude for the rule read, the veto review, the judge-try and `/ask`.
