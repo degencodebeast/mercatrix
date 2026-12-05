@@ -1,0 +1,5 @@
+{
+  "cleanUrls": true,
+  "buildCommand": "node build-config.mjs",
+  "outputDirectory": "."
+}
