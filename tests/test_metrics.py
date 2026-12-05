@@ -14,7 +14,6 @@ from conftest import PAPER_POLICY, REPO_ROOT
 
 from mercatrix import metrics
 from mercatrix.domain import (
-    CauseTag,
     Decision,
     DecisionKind,
     MarketId,
@@ -79,7 +78,7 @@ def test_metrics_one_sided_halt_and_restart_end_uptime() -> None:
         _rec(_dec(DecisionKind.QUOTE, "m1", 400_000, 460_000), 0),
         _rec(_dec(DecisionKind.QUOTE, "m1", 400_000, None), 2),  # one-sided: not two-sided uptime
         _rec(_dec(DecisionKind.QUOTE, "m1", 400_000, 460_000), 3),
-        _rec(StateChange(TradingState.ACTIVE, TradingState.HALTED, CauseTag("manual_stop"), "operator-cli",
+        _rec(StateChange(TradingState.ACTIVE, TradingState.HALTED, "operator_stop", "operator-cli",
                          "stop", _at(5)), 5),  # account-wide: every market off
         _rec(_dec(DecisionKind.HOLD, "m1"), 6),  # a Hold does not turn quotes back on
     ]
@@ -105,7 +104,8 @@ def test_metrics_empty() -> None:
 
 def _run_cli(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, "-m", "mercatrix.metrics", *args],  # noqa: S603 - fixed argv
-                          capture_output=True, text=True, cwd=REPO_ROOT, check=True)
+                          capture_output=True, text=True, cwd=REPO_ROOT, check=True,
+                          env={"PYTHONPATH": str(REPO_ROOT / "src"), "PATH": ""})
 
 
 def test_metrics_cli_jsonl(tmp_path: Path) -> None:

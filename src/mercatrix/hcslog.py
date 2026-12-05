@@ -3,8 +3,12 @@ Both write the bytes of mercatrix.records.encode. Lane 1."""
 
 from __future__ import annotations
 
+import hashlib
+import json
+import logging
 import os
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, cast
 
@@ -13,6 +17,7 @@ from mercatrix.records import (
     ConfigRecord,
     IdentityRecord,
     RecordTooLarge,
+    UnknownRecordKind,
     config_summary,
     decode,
     encode,
@@ -23,7 +28,8 @@ if TYPE_CHECKING:
     from mercatrix.policy import Policy
     from mercatrix.venue.chain import Chain
 
-STUB = True
+STUB = False
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -38,9 +44,6 @@ class RecordLog(Protocol):
     def submit(self, record: bytes, timeout_s: float) -> HcsReceipt: ...
     def latest_config_hash(self) -> str | None: ...
     def last_sequence(self) -> int | None: ...
-
-
-_NOT_SENT = HcsReceipt(sequence=0, status="FAILED")
 
 
 _LINE_HEAD = b'{"seq":'
@@ -71,7 +74,122 @@ def read_paper_log(path: str) -> list[tuple[int, bytes]]:
     return out
 
 
-class JsonlLog:
+_BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def base58(data: bytes) -> str:
+    """Bitcoin-alphabet Base58, as HCS-14 asks for the AID hash. Leading zero bytes become leading '1'."""
+    n = int.from_bytes(data, "big")
+    out = ""
+    while n:
+        n, r = divmod(n, 58)
+        out = _BASE58[r] + out
+    return "1" * (len(data) - len(data.lstrip(b"\x00"))) + out
+
+
+# HCS-14 canonical agent data (the six hashed fields). No registry applies to a self-run agent, so "self".
+UAID_REGISTRY = "self"
+UAID_NAME = "mercatrix"
+UAID_VERSION = "1.0.0"
+UAID_PROTOCOL = "hybrid"
+UAID_SKILLS = (9, 10)  # HCS-14 core skills: 9 Market Intelligence, 10 Transaction Analytics
+
+
+def compute_uaid(account_id: str, network: Literal["mainnet", "testnet"]) -> str:
+    """R48: the HCS-14 `uaid:aid` Agent ID. id = Base58(SHA-384(canonical JSON of the six fields, sorted keys));
+    parameters in the standard order uid, registry, proto, nativeId. nativeId is the CAIP-10 agent account.
+    scripts/recompute_uaid.py computes the same value with the standard library alone."""
+    native = f"hedera:{network}:{account_id}"
+    canonical = json.dumps(
+        {"registry": UAID_REGISTRY, "name": UAID_NAME, "version": UAID_VERSION, "protocol": UAID_PROTOCOL,
+         "nativeId": native, "skills": sorted(UAID_SKILLS)},
+        sort_keys=True, separators=(",", ":"),
+    )
+    digest = hashlib.sha384(canonical.encode("utf-8")).digest()
+    return f"uaid:aid:{base58(digest)};uid=0;registry={UAID_REGISTRY};proto={UAID_PROTOCOL};nativeId={native}"
+
+
+def _checked_fields(record: bytes) -> dict[str, object]:
+    """The HCS checks both logs share: a known kind (UnknownRecordKind) and a size under 1024 (RecordTooLarge)."""
+    fields = decode(record).fields
+    if len(record) >= MAX_RECORD_BYTES:
+        raise RecordTooLarge(f"record encodes to {len(record)} bytes (limit < {MAX_RECORD_BYTES})")
+    return fields
+
+
+def _cent(v: object) -> int | None:
+    return round(v) if isinstance(v, int | float) else None
+
+
+class _HoldGate:
+    """R50: a Hold is logged on a change of (reason code, prices rounded to the cent, Trading state), or once the
+    Policy interval has passed since the last logged Hold of that market. The free-text reason is not in the key.
+    Any other record of the market ends the run of Holds, so the next Hold logs. Off when `every` is None."""
+
+    def __init__(self, every: timedelta | None) -> None:
+        self._every = every
+        self._last: dict[str, tuple[tuple[object, ...], datetime]] = {}
+
+    def skip(self, f: dict[str, object]) -> bool:
+        m = f.get("m")
+        if self._every is None or f.get("k") != "hold" or not isinstance(m, str):
+            return False
+        prev = self._last.get(m)
+        return prev is not None and prev[0] == self._key(f) and self._time(f) - prev[1] < self._every
+
+    def note(self, f: dict[str, object]) -> None:
+        """Call after a record was written (or sent)."""
+        m = f.get("m")
+        if self._every is None or not isinstance(m, str):
+            return
+        if f.get("k") == "hold":
+            self._last[m] = (self._key(f), self._time(f))
+        else:
+            self._last.pop(m, None)
+
+    @staticmethod
+    def _key(f: dict[str, object]) -> tuple[object, ...]:
+        return (f.get("code"), _cent(f.get("f")), _cent(f.get("b")), _cent(f.get("a")), f.get("st"))
+
+    @staticmethod
+    def _time(f: dict[str, object]) -> datetime:
+        return datetime.fromisoformat(str(f["t"]))
+
+
+class _LogBase:
+    """What both logs share: the run's `uaid` (given once, Q-01b-1), the `config` then `identity` rule (R47)
+    and the Hold filter (R50). A subclass writes the bytes in `submit`."""
+
+    uaid: str
+
+    def __init__(self, uaid: str, hold_every: timedelta | None) -> None:
+        self.uaid = uaid
+        self._run: tuple[str, str] | None = None  # (policy hash, run id) once this log wrote its config record
+        self._gate = _HoldGate(hold_every)
+
+    def submit(self, record: bytes, timeout_s: float) -> HcsReceipt:
+        raise NotImplementedError
+
+    def commit_policy(self, p: Policy, policy_hash_hex: str, run_id: str) -> HcsReceipt:
+        """The `config` record (R112): full Policy hash, `run`, `ri`, summary, `id` of this log's uaid."""
+        rec = encode(ConfigRecord(policy_hash_hex, run_id, config_summary(p)), policy_hash_hex, self.uaid, {})
+        receipt = self.submit(rec, p.net_timeout_s)
+        if receipt.status == "SUCCESS":
+            self._run = (policy_hash_hex, run_id)
+        return receipt
+
+    def commit_identity(self, uaid: str) -> HcsReceipt:
+        """The `identity` record, after `config` (R47). Raises if no config record was written."""
+        if self._run is None:
+            raise RuntimeError("identity record before the config record (R47)")
+        h, run_id = self._run
+        return self.submit(encode(IdentityRecord(uaid), h, self.uaid, {"ri": run_ref(run_id)}), _IDENTITY_TIMEOUT_S)
+
+
+_IDENTITY_TIMEOUT_S = 8.0
+
+
+class JsonlLog(_LogBase):
     """PAPER (R102): one JSONL line per record, `{"seq":N,"rec":<record bytes>}`, with a local sequence
     that continues across restarts. The record bytes are the HCS message bytes, verbatim, and pass the
     same kind and size checks. No HCS write: this class holds no chain.
@@ -79,10 +197,9 @@ class JsonlLog:
     `uaid` is the run's agent id (PAPER: `uaid:paper:<run_id>`), given once at construction (Q-01b-1);
     the `config` record's `id` is its short ref (R48). Readers use read_paper_log and need no uaid."""
 
-    def __init__(self, path: str, uaid: str) -> None:
+    def __init__(self, path: str, uaid: str, hold_every: timedelta | None = None) -> None:
+        super().__init__(uaid, hold_every)
         self.path = path
-        self.uaid = uaid
-        self._run: tuple[str, str] | None = None  # (policy hash, run id) of this log's config record
         lines = read_paper_log(path)  # raises on a malformed complete line, before the file is touched
         self._cut_torn_tail()
         self._seq = lines[-1][0] if lines else 0
@@ -102,31 +219,18 @@ class JsonlLog:
         if keep < len(raw):
             os.truncate(self.path, keep)
 
-    def commit_policy(self, p: Policy, policy_hash_hex: str, run_id: str) -> HcsReceipt:
-        """The `config` record (R112): full Policy hash, `run`, `ri`, summary, `id` of this log's uaid."""
-        rec = encode(ConfigRecord(policy_hash_hex, run_id, config_summary(p)), policy_hash_hex, self.uaid, {})
-        receipt = self.submit(rec, p.net_timeout_s)
-        self._run = (policy_hash_hex, run_id)
-        return receipt
-
-    def commit_identity(self, uaid: str) -> HcsReceipt:
-        """The `identity` record, after `config` (R47). Raises if no config record was written."""
-        if self._run is None:
-            raise RuntimeError("identity record before the config record (R47)")
-        h, run_id = self._run
-        return self.submit(encode(IdentityRecord(uaid), h, self.uaid, {"ri": run_ref(run_id)}), 8.0)
-
     def submit(self, record: bytes, timeout_s: float) -> HcsReceipt:
         """Raises UnknownRecordKind or RecordTooLarge (the HCS checks) before it writes."""
-        fields = decode(record).fields
-        if len(record) >= MAX_RECORD_BYTES:
-            raise RecordTooLarge(f"record encodes to {len(record)} bytes (limit < {MAX_RECORD_BYTES})")
+        fields = _checked_fields(record)
+        if self._gate.skip(fields):
+            return HcsReceipt(sequence=self._seq, status="SUCCESS")
         seq = self._seq + 1
         with open(self.path, "ab") as fh:
             fh.write(_LINE_HEAD + str(seq).encode() + _LINE_MID + record + b"}\n")
             fh.flush()
             os.fsync(fh.fileno())
         self._seq = seq
+        self._gate.note(fields)
         if fields.get("k") == "config":
             self._config_hash = cast(str, fields["ph"])
         return HcsReceipt(sequence=seq, status="SUCCESS")
@@ -138,28 +242,83 @@ class JsonlLog:
         return self._seq or None
 
 
-class HcsLog:
-    """LIVE: owner of the topic writes. Stub: writes nothing."""
+class HcsLog(_LogBase):
+    """LIVE (R49): the topic owner writes through the Chain port. Every submit reads the receipt status. A FAILED
+    or UNKNOWN receipt is logged and counted (`failed`, `unknown`), returned with sequence 0, never raised and
+    never retried: a lost record must not block a cancel, and an unknown write may have landed. An exception
+    from the chain counts as UNKNOWN. A SUCCESS receipt with no sequence number is also UNKNOWN."""
 
-    def __init__(self, topic_id: str, chain: Chain, uaid: str) -> None:
+    def __init__(self, topic_id: str, chain: Chain, uaid: str, hold_every: timedelta | None = None) -> None:
+        super().__init__(uaid, hold_every)
         self.topic_id = topic_id
         self.chain = chain
-        self.uaid = uaid
-
-    def commit_policy(self, p: Policy, policy_hash_hex: str, run_id: str) -> HcsReceipt:
-        return _NOT_SENT
-
-    def commit_identity(self, uaid: str) -> HcsReceipt:
-        return _NOT_SENT
+        self.failed = 0
+        self.unknown = 0
+        self._seq: int | None = None
+        self._config_hash: str | None = None
+        self._loaded = False
 
     def submit(self, record: bytes, timeout_s: float) -> HcsReceipt:
-        return _NOT_SENT
+        """Raises UnknownRecordKind or RecordTooLarge before anything is sent; never for a chain failure."""
+        fields = _checked_fields(record)
+        if self._gate.skip(fields):
+            return HcsReceipt(sequence=self._seq or 0, status="SUCCESS")
+        status: Literal["SUCCESS", "FAILED", "UNKNOWN"]
+        seq: int | None = None
+        try:
+            tx, seq = self.chain.hcs_submit(self.topic_id, record, timeout_s)
+            status = tx.status
+            if status == "SUCCESS" and seq is None:
+                status = "UNKNOWN"
+        except Exception:
+            _LOG.exception("HCS submit raised; the write is UNKNOWN")
+            status = "UNKNOWN"
+        if status == "SUCCESS" and seq is not None:
+            self._seq = seq
+            self._gate.note(fields)
+            if fields.get("k") == "config":
+                self._config_hash = cast(str, fields["ph"])
+            return HcsReceipt(sequence=seq, status="SUCCESS")
+        if status == "FAILED":
+            self.failed += 1
+        else:
+            self.unknown += 1
+            self._gate.note(fields)  # it may have landed: do not repeat a Hold at once
+        _LOG.warning("HCS submit of a %s record: receipt %s (failed=%d unknown=%d)", fields.get("k"), status,
+                     self.failed, self.unknown)
+        return HcsReceipt(sequence=0, status=status)
+
+    def _load(self) -> None:
+        """Once: the topic's last sequence and last `config` hash, for a restart. A mirror failure leaves both unknown."""
+        if self._loaded:
+            return
+        self._loaded = True
+        try:
+            msgs = self.chain.topic_messages(self.topic_id, None)
+        except Exception:
+            _LOG.exception("mirror read of the topic failed; sequence and config hash unknown")
+            return
+        if self._seq is None and msgs:
+            self._seq = len(msgs)
+        if self._config_hash is None:
+            for raw in reversed(msgs):
+                try:
+                    f = decode(raw).fields
+                except (ValueError, UnknownRecordKind):
+                    continue
+                if f.get("k") == "config":
+                    self._config_hash = cast(str, f["ph"])
+                    break
 
     def latest_config_hash(self) -> str | None:
-        return None
+        if self._config_hash is None:
+            self._load()
+        return self._config_hash
 
     def last_sequence(self) -> int | None:
-        return None
+        if self._seq is None:
+            self._load()
+        return self._seq
 
 
 def make_record_log(p: Policy, chain: Chain | None, topic_id: str | None, jsonl_path: str, uaid: str) -> RecordLog:
@@ -167,8 +326,8 @@ def make_record_log(p: Policy, chain: Chain | None, topic_id: str | None, jsonl_
     if p.mode == "LIVE":
         if chain is None or not topic_id:
             raise ValueError("LIVE record log needs a chain and a topic id")
-        return HcsLog(topic_id, chain, uaid)
-    return JsonlLog(jsonl_path, uaid)
+        return HcsLog(topic_id, chain, uaid, p.hold_log_every)
+    return JsonlLog(jsonl_path, uaid, p.hold_log_every)
 
 
 def _record_logs_conform(h: HcsLog, j: JsonlLog) -> list[RecordLog]:  # mypy proves both satisfy RecordLog
