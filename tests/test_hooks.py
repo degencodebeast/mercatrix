@@ -114,3 +114,11 @@ def test_hooks_fail_closed_on_bad_pattern(repo: Path) -> None:
     git(repo, "rm", "-q", "--cached", "clean.md")
     r = commit(repo, "c.txt", b"fine\n", msg="clean message")
     assert r.returncode != 0
+
+
+def test_hooks_match_case_insensitive(repo: Path) -> None:
+    r = commit(repo, "upper.md", f"x {PLANTED.upper()} y\n".encode())
+    assert r.returncode != 0 and "private string" in r.stderr
+    git(repo, "rm", "-q", "--cached", "upper.md")
+    r = commit(repo, "c.txt", b"fine\n", msg=f"note {PLANTED.upper()}")
+    assert r.returncode != 0 and "commit message" in r.stderr
