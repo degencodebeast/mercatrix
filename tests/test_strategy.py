@@ -868,3 +868,20 @@ def test_fed_unproven_side_holds() -> None:
     assert [(d.code, d.reprice_phase, d.reprice_id) for d in with_live] == [("fed_side_unproven", "cancel", "i-f")]
     # a market that is not the Fed market is unchanged
     assert kinds(STRAT.decide(view(fair(0.50)), P)) == [(DecisionKind.QUOTE, "quote")]
+
+
+def test_strategy_imports_no_network_module() -> None:
+    """ADR 0001, R62: strategy.py imports no module that itself imports httpx (or another network client); the shared
+    reference keys come from the pure feeds.keys module."""
+    import importlib.util
+
+    tree = ast.parse(Path(strategy_mod.__file__).read_text())
+    mods = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+    mods |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    for name in sorted(m for m in mods if m.startswith("mercatrix")):
+        spec = importlib.util.find_spec(name)
+        assert spec is not None and spec.origin is not None, name
+        sub = ast.parse(Path(spec.origin).read_text())
+        used = {n.module for n in ast.walk(sub) if isinstance(n, ast.ImportFrom) and n.module}
+        used |= {a.name for n in ast.walk(sub) if isinstance(n, ast.Import) for a in n.names}
+        assert not {u.split(".")[0] for u in used} & {"httpx", "requests", "socket", "urllib", "anthropic"}, name
