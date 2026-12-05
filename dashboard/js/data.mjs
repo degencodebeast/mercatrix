@@ -1,7 +1,22 @@
 // Data loading (R120). PAPER: GET /records + GET /status. LIVE: the mirror node + GET /status.
 // A failed read is reported, never replaced by sample data. `starting` is "no data yet", never a live state.
-import { readTopic } from "./mirror_reader.mjs";
+import { readTopic, readMessage } from "./mirror_reader.mjs";
 import { isStarting } from "./model.mjs";
+
+export const FETCH_TIMEOUT_MS = 10_000;
+
+// Every read ends: after `ms` it fails with a timeout, even if the fetch ignores its abort signal. A hung read must
+// never leave the board looking live (F1).
+export function withTimeout(fetchFn, ms) {
+  return (url, init = {}) => {
+    const ctl = new AbortController();
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => { ctl.abort(); reject(new Error(`timeout after ${ms} ms: ${String(url).replace(/^https?:\/\/[^/]+/, "")}`)); }, ms);
+    });
+    return Promise.race([fetchFn(url, { ...init, signal: ctl.signal }), timeout]).finally(() => clearTimeout(timer));
+  };
+}
 
 async function getJson(fetchFn, url) {
   const res = await fetchFn(url);
@@ -14,7 +29,7 @@ const FIRST_LOAD_MAX = 2000;
 
 // The LIVE read state, held between polls: the records seen and the last sequence number.
 export function createCache({ pollMaxPages = 50, limit = 100, maxHeld = MAX_HELD } = {}) {
-  return { rows: [], lastSeq: null, behind: false, pollMaxPages, limit, maxHeld };
+  return { rows: [], lastSeq: null, behind: false, pollMaxPages, limit, maxHeld, pinned: new Set() };
 }
 
 // Merge fresh rows (ascending) into held rows; keep the newest `max`, plus the latest config and identity rows
@@ -31,7 +46,8 @@ export function mergeRows(held, fresh, max) {
   return all.filter((r) => keep.has(r.seq));
 }
 
-export async function loadAll(cfg, fetchFn = fetch, cache = createCache()) {
+export async function loadAll(cfg, rawFetch = fetch, cache = createCache(), { timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+  const fetchFn = withTimeout(rawFetch, timeoutMs);
   const api = (cfg.API_BASE_URL ?? "").replace(/\/+$/, "");
   const out = { mode: cfg.MODE, rows: [], status: null, starting: false, errors: [], truncated: false, behind: false, records_source: "" };
   const records = async () => {
@@ -61,10 +77,28 @@ export async function loadAll(cfg, fetchFn = fetch, cache = createCache()) {
     if (isStarting(st.value)) out.starting = true;
     else out.status = st.value;
   } else out.errors.push(String(st.reason?.message ?? st.reason));
+  if (cfg.MODE === "LIVE" && cfg.HCS_TOPIC_ID && out.status) await pinRunRecords(cfg, fetchFn, cache, out);
   if (out.status && out.status.mode && out.status.mode !== cfg.MODE) {
     out.errors.push(`mode mismatch: this page is set to ${cfg.MODE} but the agent says ${out.status.mode}`);
   }
   return out;
+}
+
+// F2: the run's `config` and `identity` records are read directly by the sequence numbers /status gives, so a run of
+// any length keeps them. One read per sequence number per cache.
+async function pinRunRecords(cfg, fetchFn, cache, out) {
+  for (const key of ["config_seq", "identity_seq"]) {
+    const seq = out.status[key];
+    if (!Number.isInteger(seq) || cache.pinned.has(seq) || cache.rows.some((r) => r.seq === seq)) continue;
+    try {
+      const d = await readMessage({ fetchFn, base: cfg.MIRROR_BASE_URL, topicId: cfg.HCS_TOPIC_ID, seq });
+      if (d) { cache.rows = mergeRows(cache.rows, [d], cache.maxHeld); cache.pinned.add(seq); }
+      else out.errors.push(`message #${seq} (${key}) is not a record`);
+    } catch (e) {
+      out.errors.push(`${key} ${seq}: ${e.message}`);
+    }
+  }
+  out.rows = cache.rows;
 }
 
 // The topic's newest sequence number = the count of messages (first message is #1). Mirror node only.

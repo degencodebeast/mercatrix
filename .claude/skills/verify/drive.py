@@ -81,6 +81,7 @@ def run_agent(jsonl: Path, store: Path, ticks: int, start_offset_s: float = 0) -
     return pass_through
 
 
+STAND_IN = "[verify stand-in]"
 SYNTH = "synthetic records and status appended for views (HBAR market, cut clause, cancel line)"
 HBAR = "hbar-synthetic-0001"
 
@@ -127,6 +128,7 @@ def add_synthetic(jsonl: Path, store: Path) -> dict[str, int]:
 
     def put(offset: int, **f: object) -> int:
         t = (now - timedelta(seconds=offset)).isoformat().replace("+00:00", "Z")
+        f["why"] = f"{STAND_IN} {f.get('why', '')}".strip()
         return log.submit(encode_fields({**base, "t": t, **f}), 1.0).sequence
 
     cut = "observation single_reading vs any_time_in_period (other event); data source chainlink vs binance 1m cand..."

@@ -1,18 +1,18 @@
 // /board: header on every view, then the view the hash names. Polls the agent every 10 s (the default tick).
 import { h, flap, link } from "./dom.mjs";
-import { loadAll, createCache } from "./data.mjs";
+import { createController } from "./controller.mjs";
 import { splitRun, boardRows, pulse, staleness, stateReadout, parseHash, ROLE_SENTENCE } from "./model.mjs";
 import { renderBoard } from "./views_board.mjs";
 import { renderTry, renderRules, renderAudit } from "./views_panels.mjs";
 
 const cfg = window.MX_CONFIG;
 const POLL_MS = 10_000;
+const STALE_CHECK_MS = 5_000;
 let data = null;
 let view = "board";
 let hashArg = null;
 let wantSeq = null;
-let polling = false;
-const cache = createCache();
+let drawn = false;
 
 function readHash() {
   const p = parseHash(location.hash);
@@ -97,17 +97,23 @@ async function render() {
   app.replaceChildren(hdr, body);
 }
 
-async function refresh(first) {
-  if (polling) return; // one poll in flight at a time: an old poll never overwrites newer data
-  polling = true;
-  try { data = await loadAll(cfg, fetch, cache); } catch (e) { data = { mode: cfg.MODE, rows: [], status: null, starting: false, errors: [String(e.message ?? e)], truncated: false, behind: false }; }
-  finally { polling = false; }
-  if (first || view === "board" || view === "audit") await render();
-  document.documentElement.setAttribute("data-ready", "1");
-}
+const startedAt = (d) => {
+  const t = splitRun(d.rows).config?.rec.t;
+  return t ? Date.parse(t) : firstSeenStarting();
+};
+const ctl = createController({
+  cfg, fetchFn: (url, init) => fetch(url, init), startedAt,
+  render: async (d) => {
+    data = d;
+    if (!drawn || view === "board" || view === "audit") { drawn = true; await render(); }
+    else document.querySelector("#app .hdr")?.replaceWith(header(context())); // try and rules keep their page, the header stays true
+    document.documentElement.setAttribute("data-ready", "1");
+  },
+});
 
 readHash();
 window.addEventListener("hashchange", async () => { readHash(); if (data) await render(); });
 setInterval(() => { const c = document.getElementById("clock"); if (c) c.textContent = new Date().toISOString().slice(11, 19); }, 1000);
-setInterval(() => refresh(false), POLL_MS);
-refresh(true);
+setInterval(() => ctl.refresh(), POLL_MS);
+setInterval(() => ctl.tick(), STALE_CHECK_MS); // F1: re-check staleness whatever the polls do
+ctl.refresh();

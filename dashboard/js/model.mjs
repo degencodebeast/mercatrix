@@ -85,14 +85,11 @@ export function plainReason(rec) {
 // One headline per decision. R134: a Refuse or Hold that carries cancels is ONE line ("Refuse, cancelled bid 28c").
 export function headline(rec) {
   const word = kindWord(rec.k);
-  const why = String(rec.why ?? "");
-  const cancelled = rec.rph === "cancel" || why.startsWith("cancelled ");
-  if (cancelled && why.startsWith("cancelled ")) {
-    const first = why.split(";")[0];
-    return `${word[0]}${word.slice(1).toLowerCase()}, ${first}`;
-  }
+  const nice = `${word[0]}${word.slice(1).toLowerCase()}`;
+  const cancel = /(?:^|\s)(cancelled [^;]*)/.exec(String(rec.why ?? ""));
+  if (cancel && (rec.rph === "cancel" || String(rec.why).startsWith("cancelled "))) return `${nice}, ${cancel[1]}`;
   if (rec.k === "reprice") return `Reprice (${rec.rph === "cancel" ? "cancel step" : "place step"})`;
-  return `${word[0]}${word.slice(1).toLowerCase()}`;
+  return nice;
 }
 
 function sidesText(rec) {

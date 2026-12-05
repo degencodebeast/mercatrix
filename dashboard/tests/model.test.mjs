@@ -47,6 +47,7 @@ test("clausePreview (R130): a clause ending in ... is a cut preview, never the w
 test("headline (R134): a Refuse that carries cancels is ONE line", () => {
   assert.equal(headline({ k: "refuse", why: "cancelled bid 28c; rules differ" }), "Refuse, cancelled bid 28c");
   assert.equal(headline({ k: "hold", why: "cancelled bid 28c, ask 72c; would cross", rph: "cancel" }), "Hold, cancelled bid 28c, ask 72c");
+  assert.equal(headline({ k: "refuse", rph: "cancel", why: "[verify stand-in] cancelled bid 28c; rules differ" }), "Refuse, cancelled bid 28c");
   assert.equal(headline({ k: "quote", why: "F 30c" }), "Quote");
   assert.equal(headline({ k: "reprice", rph: "place", why: "x" }), "Reprice (place step)");
 });

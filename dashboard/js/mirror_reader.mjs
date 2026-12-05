@@ -22,6 +22,13 @@ export function decodeMessage(m) {
   return { seq: Number(m.sequence_number), consensus: String(m.consensus_timestamp), rec };
 }
 
+// One message by its topic sequence number (the run's config and identity records, F2). null if it is not a record.
+export async function readMessage({ fetchFn, base, topicId, seq }) {
+  const res = await fetchFn(`${base.replace(/\/+$/, "")}/api/v1/topics/${topicId}/messages/${seq}`);
+  if (!res.ok) throw new Error(`mirror node: message #${seq}: HTTP ${res.status}`);
+  return decodeMessage(await res.json());
+}
+
 // Read the topic. Three shapes:
 //  - default: ascending from message 1 (small topics, tests);
 //  - afterSeq: ascending from `sequencenumber=gt:N` (one cheap call per poll);
