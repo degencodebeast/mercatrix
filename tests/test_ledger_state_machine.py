@@ -55,7 +55,7 @@ from mercatrix.ledger import (
     signed_size,
 )
 from mercatrix.policy import Policy
-from mercatrix.risk import RearmRefused, RiskGate
+from mercatrix.risk import RearmRefused, RiskGate, cash_ledger
 from mercatrix.store import SqliteStore, StoreEvent
 
 MARKETS = (MarketId("m-a"), MarketId("m-b"))
@@ -98,6 +98,13 @@ class LedgerMachine(RuleBasedStateMachine):
         self.reported: set[tuple[str, IntentId]] = set()
         self.halted = False
         self.after_tick = False
+        self.adjustments: dict[str, int] = {}  # R100: request_id -> micro-USD, the model of the deduped fold
+        self.adj_n = 0
+
+    @initialize()
+    def cash_baseline(self) -> None:
+        """R100: the baseline is written once, at the first start."""
+        self.store.append(StoreEvent("cash_baseline", self.now, {"usdc": 100.0}))
 
     @initialize()
     def first_read(self) -> None:
@@ -385,6 +392,19 @@ class LedgerMachine(RuleBasedStateMachine):
         for c in rearmed:
             assert (c.old, c.new) == (TradingState.HALTED, TradingState.ACTIVE)
 
+    @rule(usd=st.sampled_from([0.5, -0.25, 2.0]), duplicate=st.booleans())
+    def cash_adjust(self, usd: float, duplicate: bool) -> None:
+        """R100: `kit cash-adjust` always appends a request; the same request_id twice counts once."""
+        self.after_tick = False
+        if duplicate and self.adjustments:
+            rid = sorted(self.adjustments)[-1]
+            self.store.append(StoreEvent("cash_adjust_request", self.now, {"request_id": rid, "usd": 99.0}))
+            return  # the first request with that id wins; the second adds nothing
+        self.adj_n += 1
+        rid = f"c-{self.adj_n}"
+        self.adjustments[rid] = round(usd * 1_000_000)
+        self.store.append(StoreEvent("cash_adjust_request", self.now, {"request_id": rid, "usd": usd}))
+
     @rule()
     def breaker_trip(self) -> None:
         before = self.gate.breaker_trips()
@@ -410,6 +430,16 @@ class LedgerMachine(RuleBasedStateMachine):
         self._sweep()
 
     # --- invariants ---------------------------------------------------------------------------
+
+    @invariant()
+    def cash_ledger_is_the_fold(self) -> None:
+        """R100/R107: expected cash = baseline + deduped adjustments - fill costs - fees, also after a restart."""
+        led = cash_ledger(self.store)
+        assert led is not None
+        spent = sum(round(f.shares * f.price / 1_000_000) + usd_micros(f.fee_usd) for f in self.led.fills())
+        want = 100_000_000 + sum(self.adjustments.values()) - spent
+        assert usd_micros(led.expected_usdc) == want
+        assert usd_micros(led.adjustments_usdc) == sum(self.adjustments.values())
 
     @invariant()
     def exposure_within_cap(self) -> None:
