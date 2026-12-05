@@ -17,7 +17,7 @@ from mercatrix.web import get_records, make_app
 def _log_two(path: Path) -> list[bytes]:
     recs = [b'{"k":"config","ph":"' + b"a" * 64 + b'","ri":"2cf85d99","v":1}',
             b'{"k":"hold","m":"m1","ri":"2cf85d99","v":1}']
-    log = JsonlLog(str(path))
+    log = JsonlLog(str(path), "uaid:paper:test")
     for r in recs:
         log.submit(r, 1.0)
     return recs

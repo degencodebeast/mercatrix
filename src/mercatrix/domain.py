@@ -482,6 +482,7 @@ class MarketStatus:
 @dataclass(frozen=True)
 class Status:
     run_id: str
+    ri: str  # R112 (Q-01b-2): only from records.run_ref(run_id); the dashboard joins on it, never derives it
     uaid: str
     at: datetime
     markets: tuple[MarketStatus, ...]

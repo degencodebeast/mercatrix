@@ -135,7 +135,9 @@ class Agent:
 
     def startup(self, commit_policy: bool = False) -> None:
         """Writes the `config` record (R112) before the first tick. Ticket 4b adds preflight, the
-        process lock and the --commit-policy rule (R97); ticket 4a the cancel-all at start."""
+        process lock and the --commit-policy rule (R97); ticket 4a the cancel-all at start. Ticket 5
+        adds the `identity` record after this one (R47)."""
+        self.log.commit_policy(self.policy, self.policy_hash_hex, self.run_id)
 
     def apply_requests(self, now: datetime) -> list[StateChange]:
         """Ticket 4a: stop, rearm and cash-adjust requests (R104). None applied yet."""
@@ -314,6 +316,7 @@ class Agent:
             )
         return Status(
             run_id=self.run_id,
+            ri=self.ri,
             uaid=self.uaid,
             at=now,
             markets=tuple(rows),
@@ -378,6 +381,11 @@ def new_run_id(now: datetime) -> str:
     return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
 
 
+def paper_uaid(run_id: str) -> str:
+    """R112 (Q-01b-1): the PAPER agent id, one per run; never the HCS-14 `uaid:aid:` form."""
+    return f"uaid:paper:{run_id}"
+
+
 def compute_uaid(account_id: str, network: Literal["mainnet", "testnet"]) -> str:
     """R48 (ticket 5). Stub: a marked placeholder, never a real HCS-14 id."""
     return f"uaid:stub;nativeId=hedera:{network}:{account_id}"
@@ -397,9 +405,11 @@ def build(rt: RuntimeConfig, secrets: Secrets, commit_policy: bool = False) -> A
     ledger = ledger_mod.make_ledger(p, store)
     risk = risk_mod.make_risk(p, store)
     ex = executor_mod.make_executor(p, orders, read, ledger, store)
-    log = hcslog_mod.make_record_log(p, chain if p.mode == "LIVE" else None, rt.hcs_topic_id, rt.jsonl_path)
-    uaid = compute_uaid(rt.account_id or "", rt.hedera_network)
     run_id = new_run_id(datetime.now(UTC))
+    uaid = compute_uaid(rt.account_id or "", rt.hedera_network) if p.mode == "LIVE" else paper_uaid(run_id)
+    log = hcslog_mod.make_record_log(
+        p, chain if p.mode == "LIVE" else None, rt.hcs_topic_id, rt.jsonl_path, uaid
+    )
     return Agent(
         p, h, read, feed_hub, rules, prices, tracker, ledger, strat, risk, reviewer, ex, log, store, chain,
         signer, rt, uaid, run_id,

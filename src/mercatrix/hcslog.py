@@ -8,7 +8,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, cast
 
-from mercatrix.records import MAX_RECORD_BYTES, RecordTooLarge, decode
+from mercatrix.records import (
+    MAX_RECORD_BYTES,
+    ConfigRecord,
+    IdentityRecord,
+    RecordTooLarge,
+    config_summary,
+    decode,
+    encode,
+    run_ref,
+)
 
 if TYPE_CHECKING:
     from mercatrix.policy import Policy
@@ -58,10 +67,15 @@ def read_paper_log(path: str) -> list[tuple[int, bytes]]:
 class JsonlLog:
     """PAPER (R102): one JSONL line per record, `{"seq":N,"rec":<record bytes>}`, with a local sequence
     that continues across restarts. The record bytes are the HCS message bytes, verbatim, and pass the
-    same kind and size checks. No HCS write: this class holds no chain."""
+    same kind and size checks. No HCS write: this class holds no chain.
 
-    def __init__(self, path: str) -> None:
+    `uaid` is the run's agent id (PAPER: `uaid:paper:<run_id>`), given once at construction (Q-01b-1);
+    the `config` record's `id` is its short ref (R48). Readers use read_paper_log and need no uaid."""
+
+    def __init__(self, path: str, uaid: str) -> None:
         self.path = path
+        self.uaid = uaid
+        self._run: tuple[str, str] | None = None  # (policy hash, run id) of this log's config record
         lines = read_paper_log(path)
         self._seq = lines[-1][0] if lines else 0
         self._config_hash: str | None = None
@@ -71,10 +85,18 @@ class JsonlLog:
                 self._config_hash = cast(str, fields["ph"])
 
     def commit_policy(self, p: Policy, policy_hash_hex: str, run_id: str) -> HcsReceipt:
-        return _NOT_SENT
+        """The `config` record (R112): full Policy hash, `run`, `ri`, summary, `id` of this log's uaid."""
+        rec = encode(ConfigRecord(policy_hash_hex, run_id, config_summary(p)), policy_hash_hex, self.uaid, {})
+        receipt = self.submit(rec, p.net_timeout_s)
+        self._run = (policy_hash_hex, run_id)
+        return receipt
 
     def commit_identity(self, uaid: str) -> HcsReceipt:
-        return _NOT_SENT
+        """The `identity` record, after `config` (R47). Raises if no config record was written."""
+        if self._run is None:
+            raise RuntimeError("identity record before the config record (R47)")
+        h, run_id = self._run
+        return self.submit(encode(IdentityRecord(uaid), h, self.uaid, {"ri": run_ref(run_id)}), 8.0)
 
     def submit(self, record: bytes, timeout_s: float) -> HcsReceipt:
         """Raises UnknownRecordKind or RecordTooLarge (the HCS checks) before it writes."""
@@ -101,9 +123,10 @@ class JsonlLog:
 class HcsLog:
     """LIVE: owner of the topic writes. Stub: writes nothing."""
 
-    def __init__(self, topic_id: str, chain: Chain) -> None:
+    def __init__(self, topic_id: str, chain: Chain, uaid: str) -> None:
         self.topic_id = topic_id
         self.chain = chain
+        self.uaid = uaid
 
     def commit_policy(self, p: Policy, policy_hash_hex: str, run_id: str) -> HcsReceipt:
         return _NOT_SENT
@@ -121,13 +144,13 @@ class HcsLog:
         return None
 
 
-def make_record_log(p: Policy, chain: Chain | None, topic_id: str | None, jsonl_path: str) -> RecordLog:
-    """HcsLog in LIVE, JsonlLog in PAPER."""
+def make_record_log(p: Policy, chain: Chain | None, topic_id: str | None, jsonl_path: str, uaid: str) -> RecordLog:
+    """HcsLog in LIVE, JsonlLog in PAPER. `uaid` is the run's agent id, once per log (Q-01b-1)."""
     if p.mode == "LIVE":
         if chain is None or not topic_id:
             raise ValueError("LIVE record log needs a chain and a topic id")
-        return HcsLog(topic_id, chain)
-    return JsonlLog(jsonl_path)
+        return HcsLog(topic_id, chain, uaid)
+    return JsonlLog(jsonl_path, uaid)
 
 
 def _record_logs_conform(h: HcsLog, j: JsonlLog) -> list[RecordLog]:  # mypy proves both satisfy RecordLog

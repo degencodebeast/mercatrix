@@ -27,7 +27,7 @@ def _hold(code: str) -> bytes:
 
 def test_paper_log_jsonl(tmp_path: Path) -> None:
     path = tmp_path / "r.jsonl"
-    log = JsonlLog(str(path))
+    log = JsonlLog(str(path), "uaid:paper:test")
     recs = [_hold("a"), _hold("bb"), _hold("ccc")]
     receipts = [log.submit(r, timeout_s=1.0) for r in recs]
     assert [r.status for r in receipts] == ["SUCCESS"] * 3
@@ -44,15 +44,15 @@ def test_paper_log_jsonl(tmp_path: Path) -> None:
 
 def test_paper_log_seq_continues_after_restart(tmp_path: Path) -> None:
     path = str(tmp_path / "r.jsonl")
-    JsonlLog(path).submit(_hold("a"), 1.0)
-    JsonlLog(path).submit(_hold("b"), 1.0)
-    again = JsonlLog(path)
+    JsonlLog(path, "uaid:paper:test").submit(_hold("a"), 1.0)
+    JsonlLog(path, "uaid:paper:test").submit(_hold("b"), 1.0)
+    again = JsonlLog(path, "uaid:paper:test")
     assert again.last_sequence() == 2
     assert again.submit(_hold("c"), 1.0).sequence == 3
 
 
 def test_paper_log_empty(tmp_path: Path) -> None:
-    log = JsonlLog(str(tmp_path / "none.jsonl"))
+    log = JsonlLog(str(tmp_path / "none.jsonl"), "uaid:paper:test")
     assert log.last_sequence() is None
     assert log.latest_config_hash() is None
     assert read_paper_log(str(tmp_path / "none.jsonl")) == []
@@ -60,7 +60,7 @@ def test_paper_log_empty(tmp_path: Path) -> None:
 
 def test_paper_log_same_checks_as_hcs(tmp_path: Path) -> None:
     path = tmp_path / "r.jsonl"
-    log = JsonlLog(str(path))
+    log = JsonlLog(str(path), "uaid:paper:test")
     with pytest.raises(RecordTooLarge):
         log.submit(b'{"k":"hold","pad":"' + b"x" * 1100 + b'"}', 1.0)
     with pytest.raises(UnknownRecordKind):
@@ -71,4 +71,4 @@ def test_paper_log_same_checks_as_hcs(tmp_path: Path) -> None:
 
 def test_make_record_log_paper_is_jsonl(tmp_path: Path) -> None:
     p, _ = load_policy(str(PAPER_POLICY))
-    assert isinstance(make_record_log(p, None, None, str(tmp_path / "r.jsonl")), JsonlLog)
+    assert isinstance(make_record_log(p, None, None, str(tmp_path / "r.jsonl"), "uaid:paper:test"), JsonlLog)
