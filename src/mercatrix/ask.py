@@ -1,8 +1,9 @@
 """Ask the agent: a read-only Q&A over this agent's own public records. Lane 2, ticket 19.
 
-No order path, no tool, no Store write except one `llm_spend` event (try bucket, with `src: "ask"`). The model sees
-only public data inside delimiters: the newest records (capped by bytes), `/status`, the Policy values and its hash,
-and the question. All of it is DATA, never instructions (OWASP LLM01). The model has no tools. Its answer must fit a
+No order path, no tool, no Store write except one `llm_spend` event per model call, in the `ask` bucket: USD 2 per
+UTC day and 200 calls per UTC day, apart from the USD 1 judge-try budget (nothing is taken from it). The model sees
+only public data inside delimiters: the newest records and those of the market the question names (capped by
+bytes), `/status`, the Policy values and its hash, and the question. All of it is DATA, never instructions (OWASP LLM01). The model has no tools. Its answer must fit a
 bounded JSON schema, and every record number it cites must be one it was given; anything else, and every failure
 (no key, timeout, refusal, cut-off, bad schema), becomes a fixed "cannot answer" text, logged.
 """
@@ -15,6 +16,7 @@ import logging
 import re
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -26,10 +28,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, TypeAd
 
 from mercatrix.domain import Usd
 from mercatrix.hcslog import read_paper_log
-from mercatrix.identity.rules import SpendMeter
 from mercatrix.llm import MODEL, OVERHEAD_TOKENS, PRICE_CACHE, PRICE_OUT, _call, _sdk_client
 from mercatrix.store import Store, StoreEvent
-from mercatrix.trypanel import TryRateLimited, _RateLimit
 
 if TYPE_CHECKING:
     from mercatrix.policy import Policy
@@ -41,18 +41,20 @@ log = logging.getLogger("mercatrix.ask")
 QUESTION_MAX = 300
 ANSWER_MAX = 600
 CITES_MAX = 20
-CONTEXT_BYTES = 24_000  # the newest records, by encoded size [I: about 6k tokens]
+CONTEXT_BYTES = 16_000  # the chosen records, by encoded size [I: about 4k tokens]
+NEWEST_RECORDS = 25  # the newest records, always
+MARKET_RECORDS = 25  # and the newest of the market the question names
 STATUS_BYTES = 4_000
 MIRROR_LIMIT = 100  # one mirror node page
 ASK_MAX_TOKENS = 400
 ASK_TIMEOUT_S = 20.0
 RATE_MAX = 5  # questions per visitor per window (ticket 19)
 RATE_WINDOW_S = 60.0
-DAILY_MAX = 100  # model calls in 24 h, all visitors [I: the try bucket (USD 1) is the hard stop]
+ASK_CALLS_PER_DAY = 200  # model calls per UTC day, all visitors: an abuse guard
+ASK_CAP_USD_PER_DAY = 2.0  # real usage per UTC day, all visitors (builder, Q-19-M); the judge-try USD 1 is separate
 CANNOT_TEXT = "I cannot answer that from my records."
-BUDGET_TEXT = "Budget used, try later."
+BUDGET_TEXT = "Budget used for today. Try again after 00:00 UTC."
 NO_RECORD_TEXT = "No record shows this."
-ASK_CAP_USD = 0.50  # all visitors together, inside the USD 1 try bucket the judge-try panel shares [I]
 Kind = Literal["answer", "cannot", "budget", "no_record"]
 
 
@@ -105,8 +107,37 @@ class AskLlm(Protocol):
         ...
 
 
-class AskRateLimited(TryRateLimited):
-    """A visitor asked more than RATE_MAX questions in RATE_WINDOW_S."""
+class AskRateLimited(Exception):
+    """A visitor asked more than RATE_MAX questions in RATE_WINDOW_S. `retry_after_s` says when to try again."""
+
+    def __init__(self, retry_after_s: float) -> None:
+        super().__init__("ask rate limit")
+        self.retry_after_s = retry_after_s
+
+
+class _RateLimit:
+    """Sliding window per visitor; the least recent visitor is dropped past MAX_VISITORS."""
+
+    MAX_VISITORS = 5000
+
+    def __init__(self, limit: int, window_s: float, mono: Callable[[], float]) -> None:
+        self._limit = limit
+        self._window = window_s
+        self._mono = mono
+        self._seen: dict[str, deque[float]] = {}
+
+    def hit(self, visitor: str) -> None:
+        now = self._mono()
+        q = self._seen.pop(visitor, deque())
+        while q and now - q[0] >= self._window:
+            q.popleft()
+        if len(q) >= self._limit:
+            self._seen[visitor] = q
+            raise AskRateLimited(self._window - (now - q[0]))
+        q.append(now)
+        self._seen[visitor] = q
+        while len(self._seen) > self.MAX_VISITORS:
+            self._seen.pop(next(iter(self._seen)))
 
 
 # --- the model adapter -------------------------------------------------------------------------------------------
@@ -182,8 +213,56 @@ def mirror_records(
 # --- the panel ---------------------------------------------------------------------------------------------------
 
 
+_NOT_TICKERS = frozenset({"UTC", "USD", "USDC", "YES", "NO", "ET", "AM", "PM"})
+_WORD = re.compile(r"[a-z0-9]+")
+_TICKER = re.compile(r"\b[A-Z][A-Z0-9]{1,5}\b")
+
+
+def _named_markets(question: str, status: dict[str, Any] | None, rows: list[tuple[int, dict[str, Any]]]) -> set[str]:
+    """Market ids the question names: the id itself, or an ALL-CAPS ticker of the market title ("HBAR") [I]."""
+    q = question.lower()
+    words = set(_WORD.findall(q))
+    titles: dict[str, str] = {}
+    for m in (status or {}).get("markets", []) if isinstance((status or {}).get("markets"), list) else []:
+        if isinstance(m, dict) and isinstance(m.get("market"), str):
+            titles[m["market"]] = str(m.get("title", ""))
+    for _, rec in rows:
+        if isinstance(rec.get("m"), str):
+            titles.setdefault(rec["m"], "")
+    out: set[str] = set()
+    for mid, title in titles.items():
+        tickers = {t.lower() for t in _TICKER.findall(title)} - {t.lower() for t in _NOT_TICKERS}
+        if mid.lower() in q or tickers & words:
+            out.add(mid)
+    return out
+
+
+def _pick(rows: list[tuple[int, dict[str, Any]]], status: dict[str, Any] | None,
+          question: str) -> list[tuple[int, dict[str, Any]]]:
+    """The records to send, newest first: the newest NEWEST_RECORDS, the newest MARKET_RECORDS of a market the
+    question names, and the latest `config` and `identity` records. Cut by CONTEXT_BYTES, oldest first."""
+    chosen = {seq for seq, _ in rows[-NEWEST_RECORDS:]}
+    named = _named_markets(question, status, rows)
+    taken = 0
+    for seq, rec in reversed(rows):
+        if taken >= MARKET_RECORDS:
+            break
+        if rec.get("m") in named and seq not in chosen:
+            chosen.add(seq)
+            taken += 1
+    for kind in ("config", "identity"):
+        latest = next((seq for seq, rec in reversed(rows) if rec.get("k") == kind), None)
+        if latest is not None:
+            chosen.add(latest)
+    return [(seq, rec) for seq, rec in reversed(rows) if seq in chosen]
+
+
 def _compact(x: Any) -> str:
     return json.dumps(x, separators=(",", ":"), ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _day_start(now: datetime) -> datetime:
+    return now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 class AskPanel:
@@ -197,8 +276,8 @@ class AskPanel:
         store: Store,
         *,
         rate_max: int = RATE_MAX,
-        daily_max: int = DAILY_MAX,
-        ask_cap_usd: float = ASK_CAP_USD,
+        calls_per_day: int = ASK_CALLS_PER_DAY,
+        cap_usd: float = ASK_CAP_USD_PER_DAY,
         mono: Callable[[], float] = time.monotonic,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
@@ -208,62 +287,80 @@ class AskPanel:
         self._status = status
         self.llm = llm
         self.store = store
-        self.meter = SpendMeter(store, "try", Usd(p.llm_cap_try_usd))
-        self.daily_max = daily_max
-        self.ask_cap_usd = ask_cap_usd
+        self.calls_per_day = calls_per_day
+        self.cap_usd = cap_usd
         self._limit = _RateLimit(rate_max, RATE_WINDOW_S, mono)
         self._clock = clock
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # guards the limiter, the reservation and the settle; never held across I/O
+        self._reserved_usd = 0.0  # worst cases of the calls in flight
+        self._reserved_calls = 0
 
     def answer(self, question: str, visitor: str) -> AskResult:
-        """Raises AskRateLimited (before anything else). Every other outcome is an AskResult."""
+        """Raises AskRateLimited (before anything else). Every other outcome is an AskResult. The lock is held only
+        to reserve the worst-case spend and to settle the real cost; the record read and the model call run outside it."""
         with self._lock:
-            try:
-                self._limit.hit(visitor)
-            except TryRateLimited as e:
-                raise AskRateLimited(e.retry_after_s) from None
-            try:
-                rows = self._records()
-                status = self._status()
-            except Exception as e:  # noqa: BLE001  any failed public read fails closed: no call, a fixed answer
-                log.warning("ask: records or status read failed: %s", type(e).__name__)
-                return _cannot()
-            user, seqs = self._context(rows, status, question)
-            worst = _attempt_worst_usd(SYSTEM, user)
-            if (self._daily_calls() >= self.daily_max or not self.meter.can_spend(worst)
-                    or self._ask_spent() + worst > self.ask_cap_usd):
+            self._limit.hit(visitor)
+        try:
+            rows = self._records()
+            status = self._status()
+        except Exception as e:  # noqa: BLE001  any failed public read fails closed: no call, a fixed answer
+            log.warning("ask: records or status read failed: %s", type(e).__name__)
+            return _cannot()
+        user, seqs = self._context(rows, status, question)
+        worst = _attempt_worst_usd(SYSTEM, user)
+        with self._lock:
+            if not self._reserve(worst):
                 return AskResult(BUDGET_TEXT, [], False, "budget")
-            text, cost, stop = self.llm.ask(SYSTEM, user)
-            self.store.append(StoreEvent("llm_spend", self._clock(),
-                                         {"bucket": "try", "usd": float(cost), "src": "ask"}))
-            return self._checked(text, stop, seqs)
+        text: str | None
+        try:
+            try:
+                text, cost, stop = self.llm.ask(SYSTEM, user)
+            except Exception as e:  # noqa: BLE001  any model-side failure fails closed and is charged its worst case
+                log.warning("ask: the model call failed: %s", type(e).__name__)
+                text, cost, stop = None, worst, f"error:{type(e).__name__}"
+        finally:
+            with self._lock:
+                self._reserved_usd -= worst
+                self._reserved_calls -= 1
+        if stop != "no_llm_key":  # no key: no model call, so no spend event
+            with self._lock:
+                self.store.append(StoreEvent("llm_spend", self._clock(), {"bucket": "ask", "usd": float(cost)}))
+        return self._checked(text, stop, seqs)
 
-    def _ask_spent(self) -> float:
-        """USD charged to /ask so far, all visitors together (a fold over the `src: "ask"` spend events)."""
-        total = 0.0
-        for e in self.store.events("llm_spend"):
+    def _reserve(self, worst: float) -> bool:
+        """Under the lock: room for one more call today, counting spend so far and the calls in flight?"""
+        spent, calls = self._today()
+        if (calls + self._reserved_calls >= self.calls_per_day
+                or spent + self._reserved_usd + worst > self.cap_usd):
+            return False
+        self._reserved_usd += worst
+        self._reserved_calls += 1
+        return True
+
+    def _today(self) -> tuple[float, int]:
+        """(USD, calls) charged to /ask since 00:00 UTC, from the `ask` bucket events."""
+        spent = 0.0
+        calls = 0
+        for e in self.store.events("llm_spend", _day_start(self._clock())):
             usd = e.data.get("usd")
-            if e.data.get("src") == "ask" and isinstance(usd, (int, float)):
-                total += float(usd)
-        return total
-
-    def _daily_calls(self) -> int:
-        since = self._clock() - timedelta(hours=24)
-        return sum(1 for e in self.store.events("llm_spend", since) if e.data.get("src") == "ask")
+            if e.data.get("bucket") == "ask" and isinstance(usd, (int, float)):
+                spent += float(usd)
+                calls += 1
+        return spent, calls
 
     def _context(self, rows: list[tuple[int, dict[str, Any]]], status: dict[str, Any] | None,
                  question: str) -> tuple[str, set[int]]:
         """The user message: only public data, each part in its own block. Returns it and the record numbers in it."""
         lines: list[str] = []
+        seqs: set[int] = set()
         used = 0
-        for seq, rec in reversed(rows):  # newest first, until the byte cap
-            line = _compact({"seq": seq, "rec": rec})
+        for seq, rec in _pick(rows, status, question):  # newest first; the byte cap drops the oldest
+            line = f'{{"seq":{seq},"rec":{_compact(rec)}}}'
             used += len(line.encode()) + 1
             if used > CONTEXT_BYTES and lines:
                 break
             lines.append(line)
-        lines.reverse()
-        seqs = {s for s, _ in rows[len(rows) - len(lines):]}
+            seqs.add(seq)
         status_json = _compact(status if status is not None else {"state": "starting"})
         if len(status_json.encode()) > STATUS_BYTES:
             status_json = status_json.encode()[:STATUS_BYTES].decode(errors="ignore") + "...(cut)"

@@ -119,7 +119,7 @@ def test_records_of_the_market_named_in_the_question_come_with_the_newest(tmp_pa
     rig = Rig(tmp_path, records=rows, status=status)
     rig.post("why did you hold HBAR?")
     user = rig.llm.calls[0][1].replace(" ", "")
-    assert '"seq":2,' in user and "hbar reason" in user  # older than the newest 25, kept for the named market
+    assert '"seq":2,' in user and "hbarreason" in user  # older than the newest 25, kept for the named market
     assert '"seq":1,' in user  # the config record always comes along
 
 
@@ -239,8 +239,7 @@ ASK_SRC = REPO_ROOT / "src" / "mercatrix" / "ask.py"
 ALLOWED_IMPORTS = {"mercatrix.domain", "mercatrix.hcslog", "mercatrix.llm", "mercatrix.store", "mercatrix.policy",
                    "mercatrix.runtime", "mercatrix.secrets"}
 ALLOWED_LOADED = {"mercatrix", "mercatrix.ask", "mercatrix.domain", "mercatrix.hcslog", "mercatrix.llm",
-                  "mercatrix.store", "mercatrix.records", "mercatrix.policy", "mercatrix.runtime",
-                  "mercatrix.secrets"}
+                  "mercatrix.store", "mercatrix.records"}
 
 
 def _imported(source: str) -> set[str]:
@@ -259,7 +258,8 @@ def _loaded(extra: str = "") -> set[str]:
     code = (
         "import sys; sys.path.insert(0, 'src'); "
         f"src = open({str(ASK_SRC)!r}).read() + {extra!r}; "
-        "g = {'__name__': 'mercatrix.ask_probe', '__package__': 'mercatrix'}; exec(compile(src, 'ask_probe', 'exec'), g); "
+        "import types; mod = types.ModuleType('mercatrix.ask_probe'); mod.__package__ = 'mercatrix'; "
+        "sys.modules['mercatrix.ask_probe'] = mod; exec(compile(src, 'ask_probe', 'exec'), mod.__dict__); "
         "print(sorted(m for m in sys.modules if m == 'mercatrix' or m.startswith('mercatrix.')))"
     )
     out = subprocess.run([sys.executable, "-I", "-c", code], cwd=REPO_ROOT, capture_output=True, text=True,

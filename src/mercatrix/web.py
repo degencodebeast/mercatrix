@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 STOP_HEADER = "x-stop-secret"
 REASON_MAX = 200
 STATUS_RECENT = timedelta(minutes=5)  # the agent writes a status event every tick; look at recent ones first
+WEB_BUCKETS: frozenset[str] = frozenset({"try", "ask"})  # judge-try (USD 1) and ask-the-agent (USD 2 a day)
 WEB_KINDS: frozenset[str] = frozenset({"stop_request", "llm_spend"})  # R73: the only kinds web writes
 
 
@@ -74,8 +75,8 @@ class OwnKindsStore:
         for e in es:
             if e.kind not in WEB_KINDS:
                 raise ValueError(f"web may not write {e.kind}")
-            if e.kind == "llm_spend" and e.data.get("bucket") != "try":
-                raise ValueError("web writes only the try bucket")
+            if e.kind == "llm_spend" and e.data.get("bucket") not in WEB_BUCKETS:
+                raise ValueError("web writes only the try bucket or the ask bucket")
         self._inner.append_many(es)
 
     def events(self, kind: EventKind, since: datetime | None = None) -> Iterable[StoreEvent]:

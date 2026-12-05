@@ -152,8 +152,8 @@ class AskStandIn:
         from mercatrix.domain import Usd
 
         seqs = [int(x) for x in re.findall(r'"seq":(\d+)', user.split("</records>")[0])]
-        text = json.dumps({"answer": f"{STAND_IN} The newest record I can read is #{seqs[-1]}. Open it to see the decision and its reason.",
-                           "cited_seqs": seqs[-1:], "cannot_answer": False})
+        text = json.dumps({"answer": f"{STAND_IN} The newest record I can read is #{seqs[0]}. Open it to see the decision and its reason.",
+                           "cited_seqs": seqs[:1], "cannot_answer": False})
         return text, Usd(0.0), "end_turn"
 
 

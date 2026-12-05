@@ -18,7 +18,8 @@ export function recordLinks(ctx, seqs) {
 }
 
 function answerBox(ctx, a) {
-  if (a.kind === "budget" || a.kind === "no_record") return h("p", { class: "banner" }, a.answer);
+  if (a.kind === "budget") return h("p", { class: "banner" }, a.answer, " ", link("#audit", "HCS audit page"));
+  if (a.kind === "no_record") return h("p", { class: "banner" }, a.answer);
   if (a.kind === "cannot" || a.cannot_answer) return h("p", { class: "banner" }, a.answer);
   const cited = a.cited_seqs ?? [];
   return h("div", { class: "box", style: "margin-top:12px" },
