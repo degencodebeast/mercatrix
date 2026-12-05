@@ -348,7 +348,7 @@ def _main(
     live = [o for o in v.own if o.state in LIVE_STATES]
     if v.repricing == "cancel_pending":
         return _decision(v, DecisionKind.HOLD, REPRICING, "Reprice: waiting for the cancel", f, u, delta, None)
-    if v.repricing != "ready" and any(o.state == OrderState.PENDING_CANCEL for o in v.own):
+    if any(o.state == OrderState.PENDING_CANCEL for o in v.own):  # R23: no place while any cancel is pending
         return _decision(v, DecisionKind.HOLD, CANCEL_PENDING, "a cancel is pending on this market", f, u, delta,
                          None)
     if q is None:
@@ -372,6 +372,14 @@ def _main(
                 _decision(v, DecisionKind.REPRICE, "reprice_cancel", moved, f, u, delta, None),
                 reprice_id=tag, reprice_phase="cancel",
             )
+    # a side with no live order (dropped earlier by would_cross or the band) comes back when legal
+    live_sides = {o.side for o in live}
+    bid = q.bid if "BUY_YES" not in live_sides else None
+    ask = q.ask if "BUY_NO" not in live_sides else None
+    if bid is not None or ask is not None:
+        add = QuotePair(bid=bid, ask=ask, size=q.size)
+        return _decision(v, DecisionKind.QUOTE, "quote", _quote_why(f, u, delta, add, sides.band_dropped), f, u,
+                         delta, add)
     return _decision(v, DecisionKind.HOLD, RESTING, f"quote rests; {why}", f, u, delta, None)
 
 
@@ -390,9 +398,11 @@ def _decide(v: MarketView, p: Policy) -> list[Decision]:
         return [_decision(v, DecisionKind.REFUSE, code, f"no usable reference: {code}", None, None, None, None,
                           clause=clause)]
     f = v.fair
-    if f is None:
-        return [_decision(v, DecisionKind.HOLD, NO_FAIR, "references checked, no usable quote yet", None, None,
-                          None, None)]
+    usable = {r.ref for r in v.identity if r.match in _USABLE and r.ref is not None}
+    if f is None or not f.sources or not set(f.sources) <= usable:
+        # R60: F built from a reference that is not usable now (Rejected since) adds nothing either
+        why = "references checked, no usable quote yet" if f is None else "F came from a reference not usable now"
+        return [_decision(v, DecisionKind.HOLD, NO_FAIR, why, None, None, None, None)]
     u = u_at_age(f, (v.now - f.at).total_seconds(), p)
     fa = dataclasses.replace(f, u=u)
     out: list[Decision] = []

@@ -409,8 +409,9 @@ def test_hysteresis_adverse_fast() -> None:
     out = STRAT.decide(v, P)
     assert kinds(out) == [(DecisionKind.REPRICE, "reprice_cancel")]
     assert (out[0].reprice_phase, out[0].reprice_id, out[0].quote) == ("cancel", "i-1", None)
-    away = STRAT.decide(view(fair(0.41), own_orders=[bid]), P)  # 1c away from the bid: it rests
-    assert kinds(away) == [(DecisionKind.HOLD, "resting")]
+    away = STRAT.decide(view(fair(0.41), own_orders=[bid]), P)  # 1c away from the bid: it rests (no Reprice)
+    assert kinds(away) == [(DecisionKind.QUOTE, "quote")]  # only the missing ask side is added
+    assert away[0].quote is not None and away[0].quote.bid is None and away[0].quote.ask == 430_000
     # the same 1c move is toward a resting ask: that side is adverse, so the market reprices
     both = STRAT.decide(view(fair(0.41), own_orders=[own("i-9", "BUY_NO", 42, 0.40), bid]), P)
     assert kinds(both) == [(DecisionKind.REPRICE, "reprice_cancel")]
@@ -551,3 +552,66 @@ def test_scene_4_shape_at_decide() -> None:
     out = STRAT.decide(view(fair(0.012, u=0.03), (usable(), rejected()), foreign=[(seed, NOW)]), P)
     assert kinds(out) == [(DecisionKind.HOLD, "venue_seed"), (DecisionKind.HOLD, "would_cross"),
                           (DecisionKind.HOLD, "outside_tick_band")]
+
+
+def test_f_from_a_now_rejected_reference_is_not_quoted() -> None:
+    """R60: a reference that is now Rejected adds nothing, also through the last F kept in the PriceBook."""
+    out = STRAT.decide(view(fair(0.80, src=DIP), (usable(), rejected())), P)
+    assert kinds(out) == [(DecisionKind.HOLD, "no_fair_price")]
+    assert out[0].quote is None and out[0].fair is None
+
+
+def test_missing_side_quoted_again() -> None:
+    """R10/R63: a side dropped earlier (would_cross, band) comes back when legal; only the missing side is sent."""
+    out = STRAT.decide(view(fair(0.50), own_orders=[own("i-ask", "BUY_NO", 52, 0.50)]), P)
+    assert kinds(out) == [(DecisionKind.QUOTE, "quote")]
+    q = out[0].quote
+    assert q is not None and (q.bid, q.ask) == (480_000, None)
+    both = STRAT.decide(view(fair(0.50), own_orders=[own("i-ask", "BUY_NO", 52, 0.50),
+                                                     own("i-bid", "BUY_YES", 48, 0.50)]), P)
+    assert kinds(both) == [(DecisionKind.HOLD, "resting")]
+    assert "bid 48c ask 52c" in both[0].reason
+
+
+def test_ready_waits_for_any_pending_cancel() -> None:
+    """R23: no new place on a market while any of its orders is PENDING_CANCEL, also at `ready`."""
+    v = view(fair(0.50), own_orders=[own("i-9", "BUY_YES", 45, 0.50, OrderState.PENDING_CANCEL)],
+             repricing="ready", reprice_id="i-1")
+    assert kinds(STRAT.decide(v, P)) == [(DecisionKind.HOLD, "cancel_pending")]
+
+
+def test_band_edges() -> None:
+    """R12 edges: F exactly 5c keeps the bid, exactly 95c keeps the ask; a price exactly at tick or 1 - tick is
+    legal."""
+    at_lo = quote_prices(fair(0.05), Prob(0.02), Usd(0.0), P, TICK)
+    assert at_lo is not None and at_lo.bid == 30_000
+    at_hi = quote_prices(fair(0.95), Prob(0.02), Usd(0.0), P, TICK)
+    assert at_hi is not None and at_hi.ask == 970_000
+    edge_bid = quote_prices(fair(0.06), Prob(0.05), Usd(0.0), P, TICK)
+    assert edge_bid is not None and edge_bid.bid == 10_000
+    edge_ask = quote_prices(fair(0.94), Prob(0.05), Usd(0.0), P, TICK)
+    assert edge_ask is not None and edge_ask.ask == 990_000
+
+
+def test_tiny_delta_still_bid_below_ask() -> None:
+    q = quote_prices(fair(0.50), Prob(1e-9), Usd(0.0), P, TICK)
+    assert q is not None and (q.bid, q.ask) == (500_000, 510_000)
+
+
+def test_take_age_boundary_and_tie_break() -> None:
+    """Exactly take_min_order_age old is old enough (>=); equal rank and size x gap -> the smaller IntentId."""
+    o = border("i-x", "BUY_YES", 60)
+    hist = history((timedelta(minutes=11), 0.70), (timedelta(0), 0.20))
+    d = decide_take(view(fair(0.20), foreign=[(o, NOW - P.take_min_order_age)], history=hist), P)
+    assert d is not None and d.code == "take_path_off"
+    a = (border("i-b", "BUY_YES", 90, owner=SEED), NOW)
+    b = (border("i-a", "BUY_YES", 90, owner=SEED), NOW)
+    assert decide_take(view(fair(0.2), foreign=[a, b]), P).take.target == "i-a"  # type: ignore[union-attr]
+    assert decide_take(view(fair(0.2), foreign=[b, a]), P).take.target == "i-a"  # type: ignore[union-attr]
+
+
+def test_hedge_line_survives_long_reason() -> None:
+    d = Decision(M, DecisionKind.HOLD, "c", "z" * 300, None, None, None, None, None, None, None)
+    out = strategy_mod._with_hedge(d, "Hedge: skipped, below minimum (USD 2)")
+    assert len(out.reason.encode()) <= 120 and out.reason.endswith("; Hedge: skipped, below minimum (USD 2)")
+    assert str(record(out)["why"]).endswith("Hedge: skipped, below minimum (USD 2)")
