@@ -123,7 +123,7 @@ def test_stub_path_gives_one_fair_price(tmp_path: Path, monkeypatch: pytest.Monk
         reqs = ref_requests(ids)
         ag.feeds.poll(reqs)
         quotes = [q for r in reqs if (q := ag.feeds.latest(r.key)) is not None]
-        f = fair_price(m.market, ids, quotes, None, now)
+        f = fair_price(m.market, ids, quotes, None, now, ag.policy)
         if f is not None:
             fairs.append(f)
     assert len(fairs) == 1

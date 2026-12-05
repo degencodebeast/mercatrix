@@ -133,6 +133,13 @@ def test_policy_defaults() -> None:
     assert p.stale_chainlink_s == 1200.0
     assert p.ewma_sigma0 == 0.7
     assert p.ewma_half_life_s == 3600.0
+    # R133 pricer fields [I: uncalibrated, today's values]
+    assert p.sigma_f_floor == 0.02
+    assert p.u_age_rate_min == 0.02
+    assert p.sigma_f_half_life_s == 3600.0
+    assert p.adjustable_basis_u == 0.01
+    assert p.one_source_u == 0.02
+    assert p.u_weight_floor == 0.005
     assert p.ewma_floor == 0.05
     # the file sets every field (no silent dataclass default), and each is inside the hash
     assert {k for _, k, _ in _every_value_line(PAPER_POLICY.read_text())} == set(Policy.__dataclass_fields__)
@@ -275,3 +282,25 @@ def test_bad_policy_preflight_fails_closed(tmp_path: Path) -> None:
     assert "ewma_sigma0" in out.stderr
     assert "Traceback" not in out.stderr
     assert not (tmp_path / "s.db").exists() and not (tmp_path / "r.jsonl").exists()
+
+
+PRICER_FIELDS = {"sigma_f_floor": "0.03", "u_age_rate_min": "0.04", "sigma_f_half_life_s": "1800.0",
+                 "adjustable_basis_u": "0.015", "one_source_u": "0.025", "u_weight_floor": "0.006"}
+
+
+def test_policy_hash_covers_pricer_fields() -> None:
+    """R133: every pricer constant is a hashed Policy field in both shipped files, with a written rule (R127) and
+    a place in the `config` record summary; changing one changes the hash."""
+    from mercatrix.records import config_summary
+
+    for path in (PAPER_POLICY, LIVE_POLICY):
+        text = path.read_text()
+        base = policy_hash(text)
+        for name, new in PRICER_FIELDS.items():
+            line = re.search(rf"^{name} = .*$", text, re.MULTILINE)
+            assert line is not None, (path.name, name)
+            changed = text.replace(line.group(0), f"{name} = {new}")
+            assert policy_hash(changed) != base, name
+            assert name in POLICY_RULES, name
+    summary = config_summary(load_policy(str(PAPER_POLICY))[0])
+    assert summary["pr"] == {"sf": 0.02, "ar": 0.02, "hl": 3600.0, "ab": 0.01, "s1": 0.02, "wf": 0.005}

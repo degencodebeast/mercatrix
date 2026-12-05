@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
+from conftest import PAPER_POLICY
 from identity_fakes import BTC_CLOSE, TEXTS, FakeRuleReader, prism_market, ref_market, walking_dated_key, walking_reader
 from test_feeds_make import gamma_reply
 
@@ -16,6 +17,7 @@ from mercatrix.feeds.price_model import PriceModelFeed
 from mercatrix.feeds.spot import SpotRead
 from mercatrix.identity.check import MAX_REFS_PER_VENUE, identity_check, ref_requests, refuse_code
 from mercatrix.identity.rules import RuleBook, SpendMeter, cache_key
+from mercatrix.policy import load_policy
 from mercatrix.pricer import fair_price
 from mercatrix.store import SqliteStore
 from mercatrix.walking_path import WALKING_REF_MARKET
@@ -25,6 +27,7 @@ DIP_SLUG = "will-bitcoin-dip-to-60k-in-december-2026"
 DIP_KEY = RefKey("polymarket", DIP_SLUG, None)
 DIP_END = datetime(2027, 1, 1, 5, 0, tzinfo=UTC)
 DATED = walking_dated_key()
+POLICY, _ = load_policy(str(PAPER_POLICY))
 DIP_CLAUSE = "observation single_reading vs any_time_in_period (other event)"
 
 
@@ -71,7 +74,7 @@ def test_rejected_reference_not_refuse(tmp_path: Path) -> None:
     reqs = ref_requests(res)
     assert [r.key for r in reqs] == [DATED]
     q = RefQuote(DATED, 0.37, Usd(900.0), BTC_CLOSE - timedelta(days=10), None, "local")  # type: ignore[arg-type]
-    f = fair_price(BTC.market, res, [q], None, BTC_CLOSE - timedelta(days=10))
+    f = fair_price(BTC.market, res, [q], None, BTC_CLOSE - timedelta(days=10), POLICY)
     assert f is not None and f.sources == (DATED,)
     ev = {e.data["ref"]: e.data for e in store.events("identity_result")}
     assert ev["polymarket|" + DIP_SLUG + "|"]["match"] == "DIFFERENT"

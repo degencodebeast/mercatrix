@@ -3,6 +3,7 @@ record extras (R60, R87, R96, R117, R118)."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 from datetime import UTC, datetime, timedelta
@@ -34,9 +35,6 @@ from mercatrix.domain import (
 from mercatrix.feeds.keys import dated_key, key_text, record_ref
 from mercatrix.policy import load_policy
 from mercatrix.pricer import (
-    ADJUSTABLE_BASIS_U,
-    ONE_SOURCE_U,
-    SIGMA_F_FLOOR,
     PriceBook,
     fair_price,
     record_extras,
@@ -45,6 +43,10 @@ from mercatrix.pricer import (
 from mercatrix.records import encode
 
 P, _ = load_policy(str(PAPER_POLICY))
+SIGMA_F_FLOOR = P.sigma_f_floor / 60.0  # Policy: per sqrt(hour); FairPrice.sigma_f: per sqrt(second)
+AGE_RATE_MIN = P.u_age_rate_min / 60.0
+ADJUSTABLE_BASIS_U = P.adjustable_basis_u
+ONE_SOURCE_U = P.one_source_u
 T0 = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
 M = MarketId("m-hbar")
 TARGET = datetime(2026, 12, 16, 18, 0, tzinfo=UTC)
@@ -75,21 +77,21 @@ def test_model_u_has_no_age_term() -> None:
     q0 = quote(HBAR, 0.40, depth=0.0, age_s=0.0, model_u=0.03)
     q600 = quote(HBAR, 0.40, depth=0.0, age_s=600.0, model_u=0.03)
     ids = [ident(HBAR, MatchClass.ADJUSTABLE)]
-    f0 = fair_price(M, ids, [q0], None, T0)
-    f600 = fair_price(M, ids, [q600], None, T0)
+    f0 = fair_price(M, ids, [q0], None, T0, P)
+    f600 = fair_price(M, ids, [q600], None, T0, P)
     assert f0 is not None and f600 is not None
     assert q0.model_u == q600.model_u == 0.03
     assert f600.u > f0.u
     assert f0.u == pytest.approx(0.03 + ONE_SOURCE_U)  # age 0: model_u + one-source, no age term
-    assert f600.u == pytest.approx(0.03 + SIGMA_F_FLOOR * math.sqrt(600.0) + ONE_SOURCE_U)
+    assert f600.u == pytest.approx(0.03 + AGE_RATE_MIN * math.sqrt(600.0) + ONE_SOURCE_U)
 
 
 def test_model_u_none_adds_nothing() -> None:
     """A Deribit quote (model_u None) at age 0: u has no model term; SAME adds no basis either."""
     ids = [ident(DERIBIT, MatchClass.SAME, market=M)]
-    f = fair_price(M, ids, [quote(DERIBIT, 0.37)], None, T0)
+    f = fair_price(M, ids, [quote(DERIBIT, 0.37)], None, T0, P)
     assert f is not None and f.u == pytest.approx(ONE_SOURCE_U)
-    adj = fair_price(M, [ident(DERIBIT, MatchClass.ADJUSTABLE)], [quote(DERIBIT, 0.37)], None, T0)
+    adj = fair_price(M, [ident(DERIBIT, MatchClass.ADJUSTABLE)], [quote(DERIBIT, 0.37)], None, T0, P)
     assert adj is not None and adj.u == pytest.approx(ONE_SOURCE_U + ADJUSTABLE_BASIS_U)
 
 
@@ -103,7 +105,7 @@ def test_u_at_age_same_formula_as_pricer() -> None:
     assert u_at_age(FairPrice(M, Prob(0.4), Prob(0.9), 0.5, (HBAR,), T0), 1e6, P) == 1.0
     # a sigma below the floor ages at the floor rate
     low = FairPrice(M, Prob(0.4), Prob(0.03), 0.0, (HBAR,), T0)
-    assert u_at_age(low, 900.0, P) == pytest.approx(0.03 + SIGMA_F_FLOOR * 30.0)
+    assert u_at_age(low, 900.0, P) == pytest.approx(0.03 + AGE_RATE_MIN * 30.0)
 
 
 # --- R117: no depth weighting ------------------------------------------------------------------
@@ -111,14 +113,14 @@ def test_u_at_age_same_formula_as_pricer() -> None:
 
 def test_price_model_depth_zero_gives_f() -> None:
     """A Price model quote with depth_usd 0.0 still gives F (no depth weighting)."""
-    f = fair_price(M, [ident(HBAR, MatchClass.ADJUSTABLE)], [quote(HBAR, 0.62, depth=0.0, model_u=0.04)], None, T0)
+    f = fair_price(M, [ident(HBAR, MatchClass.ADJUSTABLE)], [quote(HBAR, 0.62, depth=0.0, model_u=0.04)], None, T0, P)
     assert f is not None and f.fair == pytest.approx(0.62) and f.sources == (HBAR,)
 
 
 def test_depth_never_weights_f() -> None:
     ids = [ident(POLY, MatchClass.SAME), ident(POLY2, MatchClass.SAME)]
-    a = fair_price(M, ids, [quote(POLY, 0.40, depth=0.0), quote(POLY2, 0.44, depth=0.0)], None, T0)
-    b = fair_price(M, ids, [quote(POLY, 0.40, depth=1e6), quote(POLY2, 0.44, depth=1.0)], None, T0)
+    a = fair_price(M, ids, [quote(POLY, 0.40, depth=0.0), quote(POLY2, 0.44, depth=0.0)], None, T0, P)
+    b = fair_price(M, ids, [quote(POLY, 0.40, depth=1e6), quote(POLY2, 0.44, depth=1.0)], None, T0, P)
     assert a is not None and b is not None
     assert a.fair == b.fair == pytest.approx(0.42)
     assert a.u == b.u
@@ -126,7 +128,7 @@ def test_depth_never_weights_f() -> None:
 
 def test_lower_u_quote_weighs_more() -> None:
     ids = [ident(POLY, MatchClass.SAME), ident(HBAR, MatchClass.ADJUSTABLE)]
-    f = fair_price(M, ids, [quote(POLY, 0.40, model_u=0.01), quote(HBAR, 0.50, model_u=0.04)], None, T0)
+    f = fair_price(M, ids, [quote(POLY, 0.40, model_u=0.01), quote(HBAR, 0.50, model_u=0.04)], None, T0, P)
     assert f is not None and 0.40 < f.fair < 0.45
     assert set(f.sources) == {POLY, HBAR}
 
@@ -136,25 +138,25 @@ def test_lower_u_quote_weighs_more() -> None:
 
 def test_rejected_reference_adds_nothing() -> None:
     ids = [ident(DERIBIT, MatchClass.ADJUSTABLE), ident(DIP, MatchClass.DIFFERENT, why="clause")]
-    f = fair_price(M, ids, [quote(DERIBIT, 0.20), quote(DIP, 0.90)], None, T0)
+    f = fair_price(M, ids, [quote(DERIBIT, 0.20), quote(DIP, 0.90)], None, T0, P)
     assert f is not None and f.fair == pytest.approx(0.20) and f.sources == (DERIBIT,)
 
 
 def test_no_usable_quote_gives_none() -> None:
-    assert fair_price(M, [ident(DIP, MatchClass.DIFFERENT)], [quote(DIP, 0.9)], None, T0) is None
-    assert fair_price(M, [ident(DERIBIT, MatchClass.SAME)], [], None, T0) is None
+    assert fair_price(M, [ident(DIP, MatchClass.DIFFERENT)], [quote(DIP, 0.9)], None, T0, P) is None
+    assert fair_price(M, [ident(DERIBIT, MatchClass.SAME)], [], None, T0, P) is None
     # a result for another market never prices this one
     other = [ident(DERIBIT, MatchClass.SAME, market=MarketId("m-other"))]
-    assert fair_price(M, other, [quote(DERIBIT, 0.3)], None, T0) is None
-    assert fair_price(M, [ident(None, MatchClass.DIFFERENT)], [quote(DERIBIT, 0.3)], None, T0) is None
+    assert fair_price(M, other, [quote(DERIBIT, 0.3)], None, T0, P) is None
+    assert fair_price(M, [ident(None, MatchClass.DIFFERENT)], [quote(DERIBIT, 0.3)], None, T0, P) is None
 
 
 def test_fed_one_source_wider_u() -> None:
     """R87: Fed has one source (Polymarket CLOB, model_u = half spread): u is wider, and the record says src1."""
     half_spread = 0.02
-    one = fair_price(M, [ident(POLY, MatchClass.SAME)], [quote(POLY, 0.50, model_u=half_spread)], None, T0)
+    one = fair_price(M, [ident(POLY, MatchClass.SAME)], [quote(POLY, 0.50, model_u=half_spread)], None, T0, P)
     two = fair_price(M, [ident(POLY, MatchClass.SAME), ident(POLY2, MatchClass.SAME)],
-                     [quote(POLY, 0.50, model_u=half_spread), quote(POLY2, 0.50, model_u=half_spread)], None, T0)
+                     [quote(POLY, 0.50, model_u=half_spread), quote(POLY2, 0.50, model_u=half_spread)], None, T0, P)
     assert one is not None and two is not None
     assert one.u >= half_spread + ONE_SOURCE_U  # still >= half the CLOB spread (R87)
     assert one.u > two.u
@@ -164,18 +166,18 @@ def test_fed_one_source_wider_u() -> None:
 
 def test_disagreement_widens_u() -> None:
     ids = [ident(POLY, MatchClass.SAME), ident(POLY2, MatchClass.SAME)]
-    near = fair_price(M, ids, [quote(POLY, 0.50), quote(POLY2, 0.51)], None, T0)
-    far = fair_price(M, ids, [quote(POLY, 0.40), quote(POLY2, 0.60)], None, T0)
+    near = fair_price(M, ids, [quote(POLY, 0.50), quote(POLY2, 0.51)], None, T0, P)
+    far = fair_price(M, ids, [quote(POLY, 0.40), quote(POLY2, 0.60)], None, T0, P)
     assert near is not None and far is not None
     assert far.u >= 0.10 and far.u > near.u
 
 
 def test_sigma_f_tracks_moves() -> None:
     ids = [ident(DERIBIT, MatchClass.SAME)]
-    f1 = fair_price(M, ids, [quote(DERIBIT, 0.40)], None, T0)
+    f1 = fair_price(M, ids, [quote(DERIBIT, 0.40)], None, T0, P)
     assert f1 is not None and f1.sigma_f == SIGMA_F_FLOOR
-    still = fair_price(M, ids, [quote(DERIBIT, 0.40)], f1, T0 + timedelta(seconds=10))
-    jump = fair_price(M, ids, [quote(DERIBIT, 0.60)], f1, T0 + timedelta(seconds=10))
+    still = fair_price(M, ids, [quote(DERIBIT, 0.40)], f1, T0 + timedelta(seconds=10), P)
+    jump = fair_price(M, ids, [quote(DERIBIT, 0.60)], f1, T0 + timedelta(seconds=10), P)
     assert still is not None and jump is not None
     assert still.sigma_f == SIGMA_F_FLOOR
     assert jump.sigma_f > 5 * SIGMA_F_FLOOR
@@ -194,14 +196,14 @@ def test_fair_price_bounds_property(rows: list[tuple[float, float, float, float 
     keys = [RefKey("polymarket", f"m{i}", None) for i in range(len(rows))]
     ids = [ident(k, MatchClass.SAME) for k in keys]
     qs = [quote(k, prob, depth, age, mu) for k, (prob, depth, age, mu) in zip(keys, rows, strict=True)]
-    f = fair_price(M, ids, qs, None, T0)
+    f = fair_price(M, ids, qs, None, T0, P)
     assert f is not None
     probs = [r[0] for r in rows]
     assert min(probs) - 1e-12 <= f.fair <= max(probs) + 1e-12
     assert 0.0 <= f.u <= 1.0
     assert f.u >= min(1.0, max(abs(p - f.fair) for p in probs)) - 1e-12
     flat = fair_price(M, ids, [quote(k, prob, 0.0, age, mu) for k, (prob, _, age, mu) in zip(keys, rows, strict=True)],
-                      None, T0)
+                      None, T0, P)
     assert flat is not None and flat.fair == f.fair and flat.u == f.u
 
 
@@ -319,22 +321,22 @@ def test_bad_quote_adds_nothing(bad: float) -> None:
     """A non-finite or out-of-range price, or a non-finite model_u, makes that quote unusable; it never gives
     F = 0 with u = 0 and never hides the other quotes."""
     ids = [ident(DERIBIT, MatchClass.SAME), ident(HBAR, MatchClass.ADJUSTABLE)]
-    assert fair_price(M, ids[:1], [quote(DERIBIT, bad)], None, T0) is None
-    f = fair_price(M, ids, [quote(DERIBIT, bad), quote(HBAR, 0.60, model_u=0.03)], None, T0)
+    assert fair_price(M, ids[:1], [quote(DERIBIT, bad)], None, T0, P) is None
+    f = fair_price(M, ids, [quote(DERIBIT, bad), quote(HBAR, 0.60, model_u=0.03)], None, T0, P)
     assert f is not None and f.fair == pytest.approx(0.60) and f.sources == (HBAR,)
     if not math.isfinite(bad) or bad < 0:
-        g = fair_price(M, ids, [quote(DERIBIT, 0.40), quote(HBAR, 0.60, model_u=bad)], None, T0)
+        g = fair_price(M, ids, [quote(DERIBIT, 0.40), quote(HBAR, 0.60, model_u=bad)], None, T0, P)
         assert g is not None and g.sources == (DERIBIT,) and g.fair == pytest.approx(0.40)
 
 
 def test_sigma_f_decays_with_elapsed_time() -> None:
     """R54-style EWMA over elapsed time: the same past jump weighs less after a long quiet gap."""
     ids = [ident(DERIBIT, MatchClass.SAME)]
-    f1 = fair_price(M, ids, [quote(DERIBIT, 0.40)], None, T0)
-    jump = fair_price(M, ids, [quote(DERIBIT, 0.60)], f1, T0 + timedelta(seconds=10))
+    f1 = fair_price(M, ids, [quote(DERIBIT, 0.40)], None, T0, P)
+    jump = fair_price(M, ids, [quote(DERIBIT, 0.60)], f1, T0 + timedelta(seconds=10), P)
     assert jump is not None
-    soon = fair_price(M, ids, [quote(DERIBIT, 0.60)], jump, T0 + timedelta(seconds=20))
-    later = fair_price(M, ids, [quote(DERIBIT, 0.60)], jump, T0 + timedelta(hours=12))
+    soon = fair_price(M, ids, [quote(DERIBIT, 0.60)], jump, T0 + timedelta(seconds=20), P)
+    later = fair_price(M, ids, [quote(DERIBIT, 0.60)], jump, T0 + timedelta(hours=12), P)
     assert soon is not None and later is not None
     assert later.sigma_f < soon.sigma_f < jump.sigma_f + 1e-12
     assert later.sigma_f == SIGMA_F_FLOOR  # twelve half-lives later the jump is forgotten
@@ -359,9 +361,35 @@ def test_pricer_non_finite_gives_no_f() -> None:
     source there is no F (decide() then Refuses `no_usable_reference`)."""
     ids = [ident(DERIBIT, MatchClass.SAME), ident(HBAR, MatchClass.ADJUSTABLE)]
     for bad in (math.nan, math.inf, -math.inf):
-        assert fair_price(M, ids, [quote(DERIBIT, bad), quote(HBAR, 0.5, model_u=bad)], None, T0) is None
-        f = fair_price(M, ids, [quote(DERIBIT, 0.3), quote(HBAR, 0.5, model_u=bad)], None, T0)
+        assert fair_price(M, ids, [quote(DERIBIT, bad), quote(HBAR, 0.5, model_u=bad)], None, T0, P) is None
+        f = fair_price(M, ids, [quote(DERIBIT, 0.3), quote(HBAR, 0.5, model_u=bad)], None, T0, P)
         assert f is not None and all(map(math.isfinite, (f.fair, f.u, f.sigma_f))) and f.sources == (DERIBIT,)
     nan_prev = FairPrice(M, Prob(0.4), Prob(0.02), math.nan, (DERIBIT,), T0 - timedelta(seconds=10))
-    g = fair_price(M, ids[:1], [quote(DERIBIT, 0.3)], nan_prev, T0)
+    g = fair_price(M, ids[:1], [quote(DERIBIT, 0.3)], nan_prev, T0, P)
     assert g is not None and math.isfinite(g.sigma_f) and math.isfinite(g.u)
+
+
+def test_pricer_uses_policy_constants() -> None:
+    """R133: the pricer reads every constant from the Policy (distinct values here); the module keeps none."""
+    p = dataclasses.replace(P, sigma_f_floor=0.06, u_age_rate_min=0.12, sigma_f_half_life_s=60.0,
+                            adjustable_basis_u=Prob(0.03), one_source_u=Prob(0.07), u_weight_floor=0.2)
+    one = fair_price(M, [ident(DERIBIT, MatchClass.ADJUSTABLE)], [quote(DERIBIT, 0.4, age_s=900.0)], None, T0, p)
+    assert one is not None
+    assert one.u == pytest.approx(0.03 + 0.12 / 60.0 * 30.0 + 0.07)  # basis + age rate x sqrt(900 s) + one source
+    assert one.sigma_f == pytest.approx(0.06 / 60.0)  # sigma_F starts at its floor
+    later = fair_price(M, [ident(DERIBIT, MatchClass.ADJUSTABLE)], [quote(DERIBIT, 0.6)], one,
+                       T0 + timedelta(seconds=10), p)
+    assert later is not None and later.sigma_f > 0.06 / 60.0
+    decayed = fair_price(M, [ident(DERIBIT, MatchClass.ADJUSTABLE)], [quote(DERIBIT, 0.6)], later,
+                         T0 + timedelta(seconds=610), p)
+    assert decayed is not None and decayed.sigma_f == pytest.approx(0.06 / 60.0)  # 10 half-lives of 60 s
+    # the weight floor: two zero-u quotes weigh the same, both at the floor
+    ids = [ident(POLY, MatchClass.SAME), ident(POLY2, MatchClass.SAME)]
+    two = fair_price(M, ids, [quote(POLY, 0.4), quote(POLY2, 0.5)], None, T0, p)
+    assert two is not None and two.fair == pytest.approx(0.45)
+    assert two.u == pytest.approx(0.2 / math.sqrt(2) + 0.05)  # combined at the floor + disagreement
+    f = FairPrice(M, Prob(0.4), Prob(0.03), 0.0, (HBAR,), T0)
+    assert u_at_age(f, 3600.0, p) == pytest.approx(0.03 + 0.12)  # the age rate is per sqrt(hour)
+    assert not any(hasattr(pricer, n) for n in ("SIGMA_F_FLOOR", "SIGMA_F_HALF_LIFE_S", "ADJUSTABLE_BASIS_U",
+                                                 "ONE_SOURCE_U", "U_WEIGHT_FLOOR"))
+    assert pricer.HISTORY_MAX == 20_000
