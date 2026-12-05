@@ -87,3 +87,9 @@ sigma_f_half_life_s = 3600.0
 adjustable_basis_u = 0.01
 one_source_u = 0.02
 u_weight_floor = 0.005
+
+# Scheduled events (ticket 20): inside an event window decide() widens the listed markets' quotes, never narrows.
+# One line: a list of {name, at (UTC), markets (Prism ids), window_before_s, window_after_s, widen (half-spread add)}.
+# Fed FOMC decision, Dec 9 2026 19:00 UTC (2:00 pm ET). [I] The date and time come from the market's own rules text
+# (recorded GetMarkets); the controller checks the official Federal Reserve calendar before the merge.
+scheduled_events = [{ name = "Fed FOMC", at = "2026-12-09T19:00:00Z", markets = ["01a1f016-9f98-720a-9e81-6c21eed12758"], window_before_s = 7200, window_after_s = 3600, widen = 0.05 }]

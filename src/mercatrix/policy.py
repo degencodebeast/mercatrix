@@ -10,13 +10,34 @@ import hashlib
 import json
 import math
 import os
+import re
 import tomllib
 import typing
+import uuid
 from dataclasses import dataclass, fields
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from mercatrix.domain import Prob, Usd
+from mercatrix.domain import EVENT_NAME_MAX, Prob, Usd
+
+
+EVENT_WINDOW_MAX_S = 48 * 3600  # spec 7.10 style bound [I]: a window is at most 48 h
+EVENT_WIDEN_MAX = 0.10  # [I] cap on the half-spread an event may add (delta_min is 0.02)
+_EVENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .:/+()-]*")
+_EVENT_KEYS = ("name", "at", "markets", "window_before_s", "window_after_s", "widen")
+
+
+@dataclass(frozen=True)
+class ScheduledEvent:
+    """A known event time. From `at - before` to `at + after` (both ends inside) decide() adds `widen` to the
+    half-spread of the listed markets. It can only widen (ticket 20)."""
+
+    name: str
+    at: datetime  # UTC
+    markets: tuple[str, ...]  # Prism market ids (UUID form)
+    before: timedelta
+    after: timedelta
+    widen: Prob
 
 
 @dataclass(frozen=True)
@@ -81,6 +102,7 @@ class Policy:
     adjustable_basis_u: Prob = Prob(0.01)  # u added by a listed ADJUSTABLE reference (basis)
     one_source_u: Prob = Prob(0.02)  # u added when F has one source (R87 src1)
     u_weight_floor: float = 0.005  # a quote's u for its weight never goes below this
+    scheduled_events: tuple[ScheduledEvent, ...] = ()  # ticket 20: widen before known events (one-way)
 
 
 @dataclass(frozen=True)
@@ -166,6 +188,55 @@ POLICY_RULES: dict[str, Rule] = {
 }
 
 
+def _event_error(i: int, why: str) -> ValueError:
+    return ValueError(f"policy field scheduled_events[{i}] {why}")
+
+
+def _event_seconds(i: int, key: str, v: Any) -> timedelta:
+    if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= EVENT_WINDOW_MAX_S:
+        raise _event_error(i, f"{key} must be a whole number of seconds from 0 to {EVENT_WINDOW_MAX_S}")
+    return timedelta(seconds=v)
+
+
+def _check_event(i: int, raw: Any) -> ScheduledEvent:
+    if not isinstance(raw, dict) or set(raw) != set(_EVENT_KEYS):
+        raise _event_error(i, f"must be a table with exactly the keys {', '.join(_EVENT_KEYS)}")
+    name = raw["name"]
+    if not isinstance(name, str) or len(name) > EVENT_NAME_MAX or not _EVENT_NAME.fullmatch(name):
+        raise _event_error(i, f"name must be 1 to {EVENT_NAME_MAX} ASCII letters, digits, spaces or . : / + ( ) -")
+    at_text = raw["at"]
+    if not isinstance(at_text, str) or not at_text.endswith("Z"):
+        raise _event_error(i, "at must be a UTC time text like 2026-12-09T19:00:00Z")
+    try:
+        naive = datetime.fromisoformat(at_text[:-1])
+    except ValueError:
+        naive = None
+    if naive is None or naive.tzinfo is not None:
+        raise _event_error(i, "at must be a UTC time text like 2026-12-09T19:00:00Z")
+    at = naive.replace(tzinfo=UTC)
+    markets = raw["markets"]
+    if not isinstance(markets, list) or not markets or len(set(markets)) != len(markets):
+        raise _event_error(i, "markets must be a non-empty list of distinct market ids")
+    for m in markets:
+        try:
+            ok = isinstance(m, str) and str(uuid.UUID(m)) == m
+        except ValueError:
+            ok = False
+        if not ok:
+            raise _event_error(i, "markets must hold Prism market ids (lower-case UUID form)")
+    widen = raw["widen"]
+    if isinstance(widen, bool) or not isinstance(widen, int | float) or not 0.0 < widen <= EVENT_WIDEN_MAX:
+        raise _event_error(i, f"widen must be a number above 0 and at most {EVENT_WIDEN_MAX:g}")
+    return ScheduledEvent(name, at, tuple(markets), _event_seconds(i, "window_before_s", raw["window_before_s"]),
+                          _event_seconds(i, "window_after_s", raw["window_after_s"]), Prob(float(widen)))
+
+
+def _check_events(v: Any) -> tuple[ScheduledEvent, ...]:
+    if not isinstance(v, list):
+        raise ValueError("policy field scheduled_events must be a list of tables")
+    return tuple(_check_event(i, raw) for i, raw in enumerate(v))
+
+
 def numeric_policy_fields() -> set[str]:
     """Policy fields typed int, float (incl. Prob, Usd) or timedelta."""
     hints = typing.get_type_hints(Policy)
@@ -203,6 +274,8 @@ def _check_field(name: str, annotation: Any, v: Any) -> Any:
         if not isinstance(v, str) or not v:
             raise ValueError(f"policy field {name} must be a non-empty string")
         return v
+    if name == "scheduled_events":
+        return _check_events(v)
     if name == "seed_accounts":
         if not isinstance(v, list) or not all(isinstance(a, str) and a for a in v):
             raise ValueError("policy field seed_accounts must be a list of strings")

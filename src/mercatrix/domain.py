@@ -210,6 +210,9 @@ class TakeOrder:
     staleness: StalenessProof
 
 
+EVENT_NAME_MAX = 24  # bytes: a scheduled event name goes into the record (`ev`), which stays under 1024 bytes (R6)
+
+
 @dataclass(frozen=True)
 class Decision:
     """One choice about one market. Output of decide(); input to RiskGate, review, Executor, log."""
@@ -227,6 +230,7 @@ class Decision:
     take: TakeOrder | None
     reprice_id: IntentId | None = None
     reprice_phase: Literal["cancel", "place"] | None = None
+    event: str | None = None  # ticket 20: the scheduled event whose window widened this Decision's quote
 
 
 @dataclass(frozen=True)

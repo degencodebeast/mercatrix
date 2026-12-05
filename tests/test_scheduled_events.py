@@ -12,7 +12,7 @@ from conftest import LIVE_POLICY, PAPER_POLICY
 from hypothesis import given
 from hypothesis import strategies as st
 from test_records import EXTRAS, HASH, UAID, _worst_decision
-from test_strategy import DERIBIT, NOW, P, STRAT, border, fair, kinds, own, record, usable, view
+from test_strategy import NOW, STRAT, P, border, fair, kinds, own, record, view
 
 from mercatrix.domain import Decision, DecisionKind, Prob
 from mercatrix.policy import EVENT_NAME_MAX, ScheduledEvent, load_policy, policy_hash
@@ -23,7 +23,7 @@ OTHER_ID = "01a1f01b-f10b-7416-a1e8-70a2248e1880"
 AT = NOW + timedelta(hours=1)
 BEFORE = timedelta(minutes=30)
 AFTER = timedelta(minutes=15)
-WIDEN = Prob(0.03)
+WIDEN = Prob(0.03)  # u 0.5c + 3c = 3.5c: above delta_min (2c), so delta is 3.5c (R67: event_add is inside the max)
 
 
 def event(name: str = "ev one", markets: tuple[str, ...] = ("m-btc",), widen: Prob = WIDEN) -> ScheduledEvent:
@@ -61,8 +61,8 @@ def test_window_edges(now: datetime, active: bool) -> None:
     d = quote_of(out)
     assert d.quote is not None
     if active:
-        assert (d.quote.bid, d.quote.ask) == (350_000, 450_000)  # delta 0.02 + 0.03 = 0.05
-        assert d.delta == pytest.approx(0.05) and d.event == "ev one"
+        assert (d.quote.bid, d.quote.ask) == (360_000, 440_000)
+        assert d.delta == pytest.approx(0.035) and d.event == "ev one"
     else:
         assert (d.quote.bid, d.quote.ask) == (380_000, 420_000)
         assert d.delta == pytest.approx(0.02) and d.event is None
@@ -94,13 +94,13 @@ def test_widen_never_places_a_side_the_base_quote_would_not() -> None:
     wide = decide_at(AT, with_events(event()), foreign=foreign)
     assert quote_of(base).quote.bid is None  # type: ignore[union-attr]
     assert quote_of(wide).quote.bid is None  # type: ignore[union-attr]
-    assert quote_of(wide).quote.ask == 450_000  # type: ignore[union-attr]
+    assert quote_of(wide).quote.ask == 440_000  # type: ignore[union-attr]
 
 
 def test_event_forces_a_reprice_outward_not_inward() -> None:
-    resting = own("i-own", "BUY_YES", 38, 0.40)  # at the base bid: the base quote rests
-    assert kinds(decide_at(AT, P, own_orders=[resting])) == [(DecisionKind.HOLD, "resting")]
-    out = decide_at(AT, with_events(event()), own_orders=[resting])
+    resting = [own("i-bid", "BUY_YES", 38, 0.40), own("i-ask", "BUY_NO", 42, 0.40)]  # at the base quote: it rests
+    assert kinds(decide_at(AT, P, own_orders=resting)) == [(DecisionKind.HOLD, "resting")]
+    out = decide_at(AT, with_events(event()), own_orders=resting)
     assert [(d.kind, d.reprice_phase) for d in out] == [(DecisionKind.REPRICE, "cancel")]
     assert out[0].event == "ev one"
     # an order already wider than the new price is never pulled in: it rests, as it does without the event
@@ -130,7 +130,7 @@ def test_decision_record_names_the_event() -> None:
     d = quote_of(decide_at(AT, with_events(event())))
     r = record(d)
     assert r["ev"] == "ev one"
-    assert "ev one" in str(r["why"])
+    assert str(r["why"]).startswith('event "ev one" +3.0c; ')
     assert "ev" not in record(quote_of(decide_at(AT, P)))
 
 
@@ -179,6 +179,7 @@ def test_a_valid_entry_loads(tmp_path: Path) -> None:
         {"at": '"2026-12-09 19:00"'},  # no Z
         {"at": '"2026-13-09T19:00:00Z"'},  # not a date
         {"at": "5"},
+        {"at": '"2026-12-09T19:00:00+05:00Z"'},  # an offset is not UTC text
         {"window_before_s": "-1"},
         {"window_after_s": "-1"},
         {"window_before_s": "172801"},  # over 48 h
@@ -238,3 +239,18 @@ def test_the_live_fomc_date_is_marked_inferred() -> None:
     text = LIVE_POLICY.read_text()
     i = text.index("scheduled_events")
     assert "[I]" in text[max(0, i - 400) : i]
+
+
+def test_widen_is_strictly_wider_than_the_base_quote() -> None:
+    """Base delta 20c (u 20c); the event adds 3c on u: both sides move out by 3c. A narrowing change (a sign
+    flip on the add) gives a bid above 30c or an ask below 70c and fails here."""
+    base = quote_of(_with_u(P)).quote
+    wide = quote_of(_with_u(with_events(event()))).quote
+    assert base is not None and wide is not None
+    assert (base.bid, base.ask) == (300_000, 700_000)
+    assert (wide.bid, wide.ask) == (270_000, 730_000)
+
+
+def _with_u(p):  # type: ignore[no-untyped-def]
+    v = dataclasses.replace(view(fair(0.50, u=0.20, at=AT)), now=AT)
+    return STRAT.decide(v, p)

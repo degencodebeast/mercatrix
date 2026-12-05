@@ -87,3 +87,8 @@ sigma_f_half_life_s = 3600.0
 adjustable_basis_u = 0.01
 one_source_u = 0.02
 u_weight_floor = 0.005
+
+# Scheduled events (ticket 20): inside an event window decide() widens the listed markets' quotes, never narrows.
+# One line: a list of {name, at (UTC), markets (Prism ids), window_before_s, window_after_s, widen (half-spread add)}.
+# PAPER only: one "test event" so the demo can show a widen on screen and in the record. It never goes in policy.live.toml.
+scheduled_events = [{ name = "test event", at = "2026-12-06T12:00:00Z", markets = ["01a21f39-d771-70ef-944d-5abc2cf85d99"], window_before_s = 172800, window_after_s = 172800, widen = 0.05 }]

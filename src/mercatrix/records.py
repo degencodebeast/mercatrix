@@ -5,7 +5,7 @@ after ticket 1a needs its own lane 1 ticket. HcsLog (LIVE) and JsonlLog (PAPER) 
 bytes this module makes, so both logs carry the same bytes.
 
 Field keys (R51): v t ph m k mc ref f u d b a s q why cl oid tx tk tkn rh st cz rv,
-plus id (UAID short ref, R48), code, lat, sp, sxg, src1, tsl, rid, rph, and ri (run ref, last 8 hex
+plus id (UAID short ref, R48), code, lat, sp, sxg, src1, tsl, rid, rph, ev (the scheduled event that widened a quote, ticket 20), and ri (run ref, last 8 hex
 of the run id; `config` also carries the full `run`); `state` adds fr to cz who. R130: `ref` holds the used
 references and `rj` the Rejected ones (record_ref form, 3 in total), `rn` their full count, and `rh` one flat
 list [venue, *ref, *rj] of 8-hex rule-text hash prefixes (pricer.record_extras builds them).
@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from mercatrix.domain import Decision, Micros, Prob, RecordKind, StateChange
+from mercatrix.domain import EVENT_NAME_MAX, Decision, Micros, Prob, RecordKind, StateChange
 
 if TYPE_CHECKING:
     from mercatrix.policy import Policy
@@ -33,6 +33,7 @@ SCHEMA_VERSION = 1
 MAX_RECORD_BYTES = 1024  # an encoded record must be strictly smaller
 RECORD_KINDS: frozenset[str] = frozenset(typing.get_args(RecordKind))
 WHY_MAX_BYTES = 120
+EV_FIELD_OVERHEAD = 7  # bytes around the name in `"ev":"<name>",`
 CL_MAX_BYTES = 120  # R130 (Q-09-4 D2): the full clause stays in identity_result and rule_text
 CODE_MAX_BYTES = 40
 
@@ -197,12 +198,13 @@ def config_summary(p: Policy) -> dict[str, object]:
 
 
 def _decision_fields(d: Decision, uaid: str) -> dict[str, object]:
+    why_max = WHY_MAX_BYTES if d.event is None else WHY_MAX_BYTES - EV_FIELD_OVERHEAD - encoded_len(d.event)
     f: dict[str, object] = {
         "k": d.kind.value,
         "m": d.market,
         "id": uaid_ref(uaid),
         "code": cut_encoded(d.code, CODE_MAX_BYTES),  # L1: on the encoded form, like cl and why
-        "why": cut_encoded(d.reason, WHY_MAX_BYTES),
+        "why": cut_encoded(d.reason, why_max),  # with `ev` set, `why` gives up the bytes `ev` takes (R6)
         "cl": cut_clause(d.clause),
         "mc": d.match.value if d.match is not None else None,
         "f": cents(d.fair),
@@ -211,6 +213,8 @@ def _decision_fields(d: Decision, uaid: str) -> dict[str, object]:
         "rid": d.reprice_id,
         "rph": d.reprice_phase,
     }
+    if d.event is not None:
+        f["ev"] = cut_encoded(d.event, EVENT_NAME_MAX)  # ticket 20: a scheduled event widened this quote
     if d.quote is not None:
         f["b"] = micros_cents(d.quote.bid)
         f["a"] = micros_cents(d.quote.ask)

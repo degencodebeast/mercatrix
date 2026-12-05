@@ -52,7 +52,7 @@ from mercatrix.records import WHY_MAX_BYTES, cut_encoded, encoded_len
 from mercatrix.venue.prism_wire import uuid7_time
 
 if TYPE_CHECKING:
-    from mercatrix.policy import Policy
+    from mercatrix.policy import Policy, ScheduledEvent
 
 BAND_LO = Prob(0.05)  # R12, story 43: F below 5c -> no bid; above 95c -> no ask
 BAND_HI = Prob(0.95)
@@ -146,6 +146,26 @@ def _band_sides(f: FairPrice, delta: Prob, q: Usd, p: Policy, tick: Micros) -> _
     return _Sides(b, a, tuple(dropped))
 
 
+def _active_event(v: MarketView, p: Policy) -> ScheduledEvent | None:
+    """Ticket 20: the scheduled event whose window holds `now` for this market (both ends inside), or None. With
+    several, the widest. A pure function of the view and the Policy."""
+    mid = str(v.market.market)
+    hit = [e for e in p.scheduled_events if mid in e.markets and e.at - e.before <= v.now <= e.at + e.after]
+    return max(hit, key=lambda e: e.widen, default=None)
+
+
+def _widened(base: _Sides, wide: _Sides) -> _Sides:
+    """The wide quote, kept one-way: a side the base quote does not have stays absent; a side never moves in."""
+    bid = None if base.bid is None or wide.bid is None else Micros(min(base.bid, wide.bid))
+    ask = None if base.ask is None or wide.ask is None else Micros(max(base.ask, wide.ask))
+    return _Sides(bid, ask, tuple(dict.fromkeys((*base.band_dropped, *wide.band_dropped))))
+
+
+def _tag_event(d: Decision, e: ScheduledEvent) -> Decision:
+    # first in the text: the record cuts the tail of `why`, never the event label
+    return dataclasses.replace(d, event=e.name, reason=f'event "{e.name}" +{_c(e.widen)}; {d.reason}')
+
+
 def quote_prices(f: FairPrice, delta: Prob, q: Usd, p: Policy, tick: Micros) -> QuotePair | None:
     """The Quote around F (no book check): one side or two, or None when both leave the tick band."""
     s = _band_sides(f, delta, q, p, tick)
@@ -154,13 +174,17 @@ def quote_prices(f: FairPrice, delta: Prob, q: Usd, p: Policy, tick: Micros) -> 
     return QuotePair(bid=s.bid, ask=s.ask, size=p.unit_usd)
 
 
-def needs_reprice(own: OwnOrder, new_price: Micros, f_now: Prob, delta: Prob, p: Policy, tick: Micros) -> bool:
+def needs_reprice(
+    own: OwnOrder, new_price: Micros, f_now: Prob, delta: Prob, p: Policy, tick: Micros, outward: bool = False
+) -> bool:
     """R66: the rounded price moves by at least reprice_min_ticks ticks AND (|dF| > delta/2, or F moved toward
     our order by at least reprice_toward_min). `new_price` is the new YES price of that side. Compared in
     whole micros, so no float edge decides."""
     old = yes_price(own.side, own.price)
     if abs(new_price - old) < p.reprice_min_ticks * tick:
         return False
+    if outward and (new_price < old if own.side == "BUY_YES" else new_price > old):
+        return True  # ticket 20: inside an event window a live order moves out to the wider price, never in
     d_f = round(f_now * MICROS_PER_UNIT) - round(own.fair_at_quote * MICROS_PER_UNIT)
     if 2 * abs(d_f) > round(delta * MICROS_PER_UNIT):
         return True
@@ -359,7 +383,7 @@ def _quote_why(f: FairPrice, u: Prob, delta: Prob, q: QuotePair, band: tuple[str
 
 def _main(
     v: MarketView, p: Policy, f: FairPrice, u: Prob, delta: Prob, q: QuotePair | None, sides: _Sides,
-    crossed: bool, wait: tuple[str, ...] = (),
+    crossed: bool, wait: tuple[str, ...] = (), event: ScheduledEvent | None = None,
 ) -> Decision | None:
     """Quote, Reprice or Hold for the market's own orders (R23, R66)."""
     live = [o for o in v.own if o.state in LIVE_STATES]
@@ -375,7 +399,7 @@ def _main(
         for o in live:
             name = "bid" if o.side == "BUY_YES" else "ask"
             new = None if q is None else (q.bid if o.side == "BUY_YES" else q.ask)
-            if new is None or needs_reprice(o, new, f.fair, delta, p, tick):
+            if new is None or needs_reprice(o, new, f.fair, delta, p, tick, outward=event is not None):
                 tag = min(x.intent for x in live)  # R23: the lowest IntentId tags every cancelled order
                 old = _mc(yes_price(o.side, o.price))
                 if new is None:
@@ -523,9 +547,13 @@ def _decide(v: MarketView, p: Policy) -> tuple[list[Decision], Micros | None, Mi
         out.append(_decision(v, DecisionKind.HOLD, BAD_TICK, f"venue tick {tick} is not a legal grid", f, u, None,
                              None))
         return out, None, None
-    delta = half_spread(fa, p, Prob(0.0))
-    sides = _band_sides(fa, delta, v.inventory, p, tick)
-    bid, ask, holds = _cross_holds(v, sides, f, u, delta)
+    ev = _active_event(v, p)
+    base = _band_sides(fa, half_spread(fa, p, Prob(0.0)), v.inventory, p, tick)
+    delta = half_spread(fa, p, ev.widen if ev is not None else Prob(0.0))
+    sides = base if ev is None else _widened(base, _band_sides(fa, delta, v.inventory, p, tick))
+    bid, ask, holds = _cross_holds(v, base, f, u, delta)  # the base quote decides what may be placed at all
+    bid = bid if bid is None else sides.bid
+    ask = ask if ask is None else sides.ask
     out += holds
     wait: list[str] = []
     if bid is not None and not _resumed(v, p, "BUY_YES"):
@@ -533,9 +561,9 @@ def _decide(v: MarketView, p: Policy) -> tuple[list[Decision], Micros | None, Mi
     if ask is not None and not _resumed(v, p, "BUY_NO"):
         ask, wait = None, [*wait, "ask"]
     q = QuotePair(bid=bid, ask=ask, size=p.unit_usd) if bid is not None or ask is not None else None
-    main = _main(v, p, fa, u, delta, q, sides, bool(holds), tuple(wait))
+    main = _main(v, p, fa, u, delta, q, sides, bool(holds), tuple(wait), ev)
     if main is not None:
-        out.append(main)
+        out.append(main if ev is None else _tag_event(main, ev))
     return out, bid, ask
 
 

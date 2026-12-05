@@ -322,9 +322,12 @@ def test_policy_defaults_equal_shipped_toml(path: Path) -> None:
     """R3: a field the file does not set would fall back to the dataclass default; the shipped files set every
     field, and each default equals the shipped value, so the two never drift apart."""
     shipped, _ = load_policy(str(path))
-    assert Policy(mode=shipped.mode) == shipped
+    # scheduled_events (ticket 20) defaults to none: a missing list never widens; the files carry their own events
+    assert dataclasses.replace(Policy(mode=shipped.mode), scheduled_events=shipped.scheduled_events) == shipped
     for f in dataclasses.fields(Policy):
-        assert getattr(Policy(mode=shipped.mode), f.name) == getattr(shipped, f.name), f.name
+        if f.name != "scheduled_events":
+            assert getattr(Policy(mode=shipped.mode), f.name) == getattr(shipped, f.name), f.name
+    assert Policy(mode=shipped.mode).scheduled_events == ()
 
 
 # --- (f) small edges ----------------------------------------------------------------------------

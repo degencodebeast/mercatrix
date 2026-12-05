@@ -147,7 +147,9 @@ def test_policy_defaults() -> None:
     assert p == Policy(**p.__dict__)
     live, live_h = load_policy(str(LIVE_POLICY))
     assert live.mode == "LIVE"
-    assert live == Policy(**{**p.__dict__, "mode": "LIVE"})
+    # the two files differ in mode and in the scheduled events (ticket 20: the PAPER test event is not LIVE)
+    assert live == Policy(**{**p.__dict__, "mode": "LIVE", "scheduled_events": live.scheduled_events})
+    assert live.scheduled_events != p.scheduled_events
     assert live_h != h
 
 
