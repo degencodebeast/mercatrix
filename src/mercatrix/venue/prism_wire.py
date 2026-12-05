@@ -446,7 +446,8 @@ def decode_portfolio(body: bytes, headers: Mapping[str, str] | None = None) -> P
     """A whole GetUserPortfolio reply -> Portfolio (micro-shares, R129). Intents carry size = qty_shares and
     filled = shares_filled; price = paid for the side bought.
 
-    [H] The NO-position field (Position field 4) is not proven by any offline source; only a real NO position can
+    [H] The NO-position field (Position field 4; the message definition comes from research 07, decoded from the
+    venue's public front end) is not proven by any offline source; only a real NO position can
     prove it. A wrong field reads NO as 0: a NO fill then shows no growth and R128 HALTs (fails closed;
     test_wrong_no_field_fails_closed)."""
     payload = reply_payload(body, headers)
