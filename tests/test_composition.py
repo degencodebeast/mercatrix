@@ -11,14 +11,17 @@ from pathlib import Path
 import httpx
 import pytest
 from conftest import PAPER_POLICY, REPO_ROOT
+from identity_fakes import walking_reader
 from test_feeds_make import router as feed_router
 
 import mercatrix
 from mercatrix import agent as agent_mod
-from mercatrix.domain import Decision, DecisionKind, MarketView
+from mercatrix.domain import Decision, DecisionKind, MarketView, MatchClass, Usd
 from mercatrix.feeds import hub as feeds_hub
 from mercatrix.feeds.model import YEAR_S, digital_prob
+from mercatrix.identity import rules as rules_mod
 from mercatrix.identity.check import identity_check, ref_requests
+from mercatrix.identity.rules import RuleBook, SpendMeter
 from mercatrix.pricer import fair_price
 from mercatrix.runtime import RuntimeConfig
 from mercatrix.secrets import Secrets
@@ -101,12 +104,21 @@ def test_stub_path_gives_one_fair_price(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(
         feeds_hub, "make_feeds", lambda p, rt: real_make(p, rt, transport=httpx.MockTransport(feed_router))
     )
+    # Fake at the LLM port: the RuleReader answers from recorded P3 reads (ticket 8).
+    monkeypatch.setattr(
+        rules_mod, "make_rule_book",
+        lambda p, secrets, store, record_texts: RuleBook(
+            walking_reader(), SpendMeter(store, "agent", Usd(4.0)), store, record_texts, max_gap_h=p.max_gap_h),
+    )
     ag = agent_mod.build(_rt(tmp_path), Secrets(role="agent"))
     now = datetime(2026, 12, 5, 7, 0, tzinfo=UTC)
     markets = ag.read.get_markets()
     fairs = []
     for m in markets:
         ids = identity_check(m, ag.feeds.markets(), ag.rules, ag.store)
+        if m.market == WALKING_MARKET:
+            deribit = [r for r in ids if r.ref == WALKING_REF_KEY]
+            assert len(deribit) == 1 and deribit[0].match == MatchClass.ADJUSTABLE
         reqs = ref_requests(ids)
         ag.feeds.poll(reqs)
         quotes = [q for r in reqs if (q := ag.feeds.latest(r.key)) is not None]
@@ -131,7 +143,7 @@ def test_every_module_has_stub_flag_or_is_contract() -> None:
             "mercatrix.feeds.hub", "mercatrix.feeds.model", "mercatrix.feeds.deribit", "mercatrix.feeds.chainlink",
             "mercatrix.feeds.saucerswap", "mercatrix.feeds.price_model", "mercatrix.feeds.spot",
             "mercatrix.feeds._http", "mercatrix.identity", "mercatrix.secrets", "mercatrix.runtime", "mercatrix.store",
-            "mercatrix.agent"}
+            "mercatrix.agent", "mercatrix.feeds.polymarket", "mercatrix.identity.check", "mercatrix.identity.rules"}
     names = [m.name for m in pkgutil.walk_packages(mercatrix.__path__, "mercatrix.")] + ["mercatrix"]
     for name in names:
         mod = importlib.import_module(name)
