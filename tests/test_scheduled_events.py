@@ -240,7 +240,7 @@ def test_the_shipped_policies() -> None:
 
 def test_the_live_fomc_date_is_marked_inferred() -> None:
     text = LIVE_POLICY.read_text()
-    i = text.index("scheduled_events")
+    i = text.index("\nscheduled_events = ")
     assert "[I]" in text[max(0, i - 400) : i]
 
 

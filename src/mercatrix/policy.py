@@ -24,6 +24,7 @@ from mercatrix.domain import EVENT_NAME_MAX, Prob, Usd
 EVENT_WINDOW_MAX_S = 48 * 3600  # spec 7.10 style bound [I]: a window is at most 48 h
 EVENT_WIDEN_MAX = 0.10  # [I] cap on the half-spread an event may add (delta_min is 0.02)
 _EVENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .:/+()-]*")
+_EVENT_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")  # the full form only
 _EVENT_KEYS = ("name", "at", "markets", "window_before_s", "window_after_s", "widen")
 
 
@@ -205,7 +206,7 @@ def _check_event(i: int, raw: Any) -> ScheduledEvent:
     if not isinstance(name, str) or len(name) > EVENT_NAME_MAX or not _EVENT_NAME.fullmatch(name):
         raise _event_error(i, f"name must be 1 to {EVENT_NAME_MAX} ASCII letters, digits, spaces or . : / + ( ) -")
     at_text = raw["at"]
-    if not isinstance(at_text, str) or not at_text.endswith("Z"):
+    if not isinstance(at_text, str) or not _EVENT_AT.fullmatch(at_text):
         raise _event_error(i, "at must be a UTC time text like 2026-12-09T19:00:00Z")
     try:
         naive = datetime.fromisoformat(at_text[:-1])
