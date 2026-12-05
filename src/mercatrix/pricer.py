@@ -100,6 +100,8 @@ def fair_price(
     market: MarketId, ids: Sequence[IdentityResult], quotes: Sequence[RefQuote], prev: FairPrice | None, now: datetime
 ) -> FairPrice | None:
     """F for one market from the quotes of its SAME/ADJUSTABLE references. None: no usable quote."""
+    if prev is not None and not all(map(math.isfinite, (prev.fair, prev.u, prev.sigma_f))):
+        prev = None  # a non-finite past F carries nothing forward
     usable = _usable_refs(market, ids)
     used: list[tuple[RefQuote, float]] = []
     seen: set[RefKey] = set()

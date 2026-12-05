@@ -6,6 +6,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import json
+import math
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -179,8 +180,15 @@ def test_refuse_when_no_usable_reference() -> None:
     assert kinds(STRAT.decide(view(None, ()), P)) == [(DecisionKind.REFUSE, "no_reference")]
 
 
-def test_no_fair_price_holds() -> None:
-    assert kinds(STRAT.decide(view(None), P)) == [(DecisionKind.HOLD, "no_fair_price")]
+def test_no_finite_f_refuses() -> None:
+    """Controller ruling: no finite F -> Refuse `no_usable_reference` (never a quote from NaN)."""
+    assert kinds(STRAT.decide(view(None), P)) == [(DecisionKind.REFUSE, "no_usable_reference")]
+    for bad in (math.nan, math.inf):
+        for f in (fair(bad), fair(0.4, u=bad), fair(0.4, sigma=bad)):
+            out = STRAT.decide(view(f), P)
+            assert kinds(out) == [(DecisionKind.REFUSE, "no_usable_reference")]
+            assert out[0].fair is None and out[0].u is None and out[0].quote is None
+            assert json.dumps(record(out[0]), allow_nan=False)
 
 
 # --- R63: new markets get an identity check and a Quote ----------------------------------------

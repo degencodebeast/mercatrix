@@ -352,3 +352,16 @@ def test_price_book_same_time_replaces() -> None:
 def test_u_at_age_nan_is_full_uncertainty() -> None:
     f = FairPrice(M, Prob(0.4), Prob(math.nan), 0.001, (HBAR,), T0)
     assert u_at_age(f, 60.0, P) == 1.0
+
+
+def test_pricer_non_finite_gives_no_f() -> None:
+    """Controller ruling on item 1: any non-finite input adds nothing and is never clipped to 0; with no finite
+    source there is no F (decide() then Refuses `no_usable_reference`)."""
+    ids = [ident(DERIBIT, MatchClass.SAME), ident(HBAR, MatchClass.ADJUSTABLE)]
+    for bad in (math.nan, math.inf, -math.inf):
+        assert fair_price(M, ids, [quote(DERIBIT, bad), quote(HBAR, 0.5, model_u=bad)], None, T0) is None
+        f = fair_price(M, ids, [quote(DERIBIT, 0.3), quote(HBAR, 0.5, model_u=bad)], None, T0)
+        assert f is not None and all(map(math.isfinite, (f.fair, f.u, f.sigma_f))) and f.sources == (DERIBIT,)
+    nan_prev = FairPrice(M, Prob(0.4), Prob(0.02), math.nan, (DERIBIT,), T0 - timedelta(seconds=10))
+    g = fair_price(M, ids[:1], [quote(DERIBIT, 0.3)], nan_prev, T0)
+    assert g is not None and math.isfinite(g.sigma_f) and math.isfinite(g.u)

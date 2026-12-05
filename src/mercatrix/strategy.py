@@ -1,7 +1,8 @@
 """The one strategy. Pure (ADR 0001, R62): no I/O, no clock, no randomness, no import of prism_orders.
 Lane 2, ticket 9.
 
-decide() gives, per market: Refuse (no SAME/ADJUSTABLE reference left, R60), Quote, Reprice (cancel phase,
+decide() gives, per market: Refuse (no SAME/ADJUSTABLE reference left, R60; or no finite F,
+`no_usable_reference`), Quote, Reprice (cancel phase,
 then place phase when the ledger says `ready`, R23, R66), or Hold (repricing, would_cross,
 outside_tick_band, venue_seed, take_path_off, check_mapping, ...). Never Pull (the RiskGate owns Pulls)
 and never Take (the Take path is below the cut line, R65). A Seed account's order is never taken (R64).
@@ -13,6 +14,7 @@ HBAR and SAUCE Decisions carry the hedge line in `why` (R119).
 from __future__ import annotations
 
 import dataclasses
+import math
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Literal
@@ -53,6 +55,7 @@ _USABLE = (MatchClass.SAME, MatchClass.ADJUSTABLE)
 
 # Hold and Refuse codes this module makes (Refuse codes come from identity.check.refuse_code).
 NO_FAIR = "no_fair_price"
+NO_USABLE_REFERENCE = "no_usable_reference"
 OUTSIDE_TICK_BAND = "outside_tick_band"
 WOULD_CROSS = "would_cross"
 REPRICING = "repricing"
@@ -398,11 +401,15 @@ def _decide(v: MarketView, p: Policy) -> list[Decision]:
         return [_decision(v, DecisionKind.REFUSE, code, f"no usable reference: {code}", None, None, None, None,
                           clause=clause)]
     f = v.fair
+    if f is None or not all(map(math.isfinite, (f.fair, f.u, f.sigma_f))):
+        # no finite F: nothing to price from (controller ruling; a NaN is never clipped to a price)
+        return [_decision(v, DecisionKind.REFUSE, NO_USABLE_REFERENCE, "no finite fair price from the references",
+                          None, None, None, None, clause=NO_USABLE_REFERENCE)]
     usable = {r.ref for r in v.identity if r.match in _USABLE and r.ref is not None}
-    if f is None or not f.sources or not set(f.sources) <= usable:
+    if not f.sources or not set(f.sources) <= usable:
         # R60: F built from a reference that is not usable now (Rejected since) adds nothing either
-        why = "references checked, no usable quote yet" if f is None else "F came from a reference not usable now"
-        return [_decision(v, DecisionKind.HOLD, NO_FAIR, why, None, None, None, None)]
+        return [_decision(v, DecisionKind.HOLD, NO_FAIR, "F came from a reference not usable now", None, None,
+                          None, None)]
     u = u_at_age(f, (v.now - f.at).total_seconds(), p)
     fa = dataclasses.replace(f, u=u)
     out: list[Decision] = []
