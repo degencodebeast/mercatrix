@@ -234,6 +234,20 @@ export function staleness(status, nowMs) {
   return { stale: false, asOfMs: at, asOf: hhmm(at), reason: "" };
 }
 
+// Price sources of /status.source_ages_s (venue key -> seconds since the agent's last good read, at the status time).
+const SOURCE_NAMES = { deribit: "Deribit", polymarket: "Polymarket", kalshi: "Kalshi", "price_model:HBAR": "Chainlink (HBAR)", "price_model:SAUCE": "SaucerSwap (SAUCE)" };
+// OUR read age of each source, kept growing since the status time so it stays true between polls. Bad values are left out.
+export function sourceAges(status, nowMs) {
+  const ages = status?.source_ages_s;
+  if (!ages || typeof ages !== "object") return [];
+  const at = typeof status.at === "string" ? Date.parse(status.at) : NaN;
+  const since = Number.isFinite(at) ? Math.max(0, (nowMs - at) / 1000) : 0;
+  return Object.entries(ages)
+    .filter(([, s]) => typeof s === "number" && Number.isFinite(s) && s >= 0)
+    .map(([k, s]) => ({ name: SOURCE_NAMES[k] ?? k, ageS: Math.round(s + since) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 // What the header says about the agent's pulse. `startedAt` is the config record time, else when this page first
 // saw "starting". After STARTING_WARN_MS without a first tick: a warning, so an agent that never ticks is visible.
 export function pulse(status, startedAtMs, nowMs) {
