@@ -71,7 +71,7 @@ _ENS_NAME = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
 
 def check_ens_name(name: str) -> str:
     """Raises ValueError unless `name` is a lower-case ASCII ENS name of at most 40 bytes."""
-    if len(name) > ENS_NAME_MAX_BYTES or not name.isascii() or not _ENS_NAME.match(name):
+    if len(name) > ENS_NAME_MAX_BYTES or not name.isascii() or not _ENS_NAME.fullmatch(name):
         raise ValueError(f"ens name must be a lower-case ASCII name of at most {ENS_NAME_MAX_BYTES} bytes")
     return name
 

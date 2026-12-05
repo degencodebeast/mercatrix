@@ -81,3 +81,11 @@ def test_runtime_reads_ens_name(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
     monkeypatch.setenv("ENS_NAME", "a" * 41)
     with pytest.raises(ValueError, match="ens"):  # fails closed at start, never cut
         load_runtime("agent")
+
+
+@pytest.mark.parametrize("bad", ["a.eth\n", "a.eth\n\n", "\na.eth"])
+def test_ens_name_refuses_trailing_newline(bad: str) -> None:
+    from mercatrix.records import check_ens_name
+
+    with pytest.raises(ValueError, match="ens"):
+        check_ens_name(bad)

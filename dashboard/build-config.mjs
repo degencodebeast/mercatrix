@@ -20,6 +20,7 @@ const cfg = {
   REPO_URL: env.REPO_URL ?? "",
   ENS_NAME: env.ENS_NAME ?? "",
   ENS_RPC_URL: (env.ENS_RPC_URL ?? "").replace(/\/+$/, ""),
+  ENS_UR_ADDRESS: env.ENS_UR_ADDRESS ?? "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe", // Universal Resolver (research/05)
 };
 writeFileSync(new URL("./config.js", import.meta.url), `window.MX_CONFIG = ${JSON.stringify(cfg, null, 2)};\n`);
 console.log(`config.js written: MODE=${cfg.MODE}`);

@@ -107,3 +107,30 @@ test("the view is routed and listed under More", () => {
   assert.equal(parseHash("#verify").view, "verify");
   assert.ok(MORE.some((m) => m.id === "verify"));
 });
+
+test("ENS_UR_ADDRESS: the default is the research/05 Universal Resolver; a configured address is the one called", async () => {
+  assert.equal(V.UNIVERSAL_RESOLVER, "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe");
+  assert.match(readFileSync(new URL("../config.js", import.meta.url), "utf8"), /ENS_UR_ADDRESS: "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe"/);
+  const tos = [];
+  const inner = fetchFor(records());
+  const fetchFn = async (url, init) => { if (init?.body) tos.push(JSON.parse(init.body).params[0].to); return inner(url, init); };
+  const mine = "0x" + "12".repeat(20);
+  await runChecks(ctx({ cfg: { ...ctx().cfg, ENS_UR_ADDRESS: mine } }), { fetchFn, nowS: NOW_S });
+  assert.ok(tos.length > 0 && tos.every((t) => t === mine));
+  tos.length = 0;
+  await runChecks(ctx(), { fetchFn, nowS: NOW_S });
+  assert.ok(tos.every((t) => t === V.UNIVERSAL_RESOLVER));
+});
+
+test("fail closed: a malformed ENS_UR_ADDRESS", async () => {
+  const { checks } = await runChecks(ctx({ cfg: { ...ctx().cfg, ENS_UR_ADDRESS: "nope" } }), deps(records()));
+  assert.ok(checks.every((c) => !c.ok && /ENS_UR_ADDRESS/.test(c.detail)));
+});
+
+for (const [label, evm] of [["missing", null], ["malformed", "0x1234"], ["not a string", 7]]) {
+  test(`fail closed: the mirror node answers 200 with an evm_address that is ${label}`, async () => {
+    const { checks } = await runChecks(ctx(), deps(records(), { evm }));
+    assert.equal(checks.length, 3);
+    assert.ok(checks.every((c) => !c.ok && c.detail.startsWith("not verified (") && c.detail.includes("the mirror node gave no EVM address")), JSON.stringify(checks));
+  });
+}

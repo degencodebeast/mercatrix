@@ -1,7 +1,7 @@
 // "Verify this agent" (R136): three live checks, run in the browser against Sepolia on every load.
 // Fail closed: a missing input, an RPC error or a bad record shows "not verified (reason)", never "verified".
 import { h, link } from "./dom.mjs";
-import { rpcReader, verifyAgent, DEFAULT_RPC } from "./ens_verify.mjs";
+import { rpcReader, verifyAgent, DEFAULT_RPC, UNIVERSAL_RESOLVER } from "./ens_verify.mjs";
 
 const LABELS = {
   policy_hash: "Policy hash: ENS = HCS config = running agent",
@@ -40,7 +40,9 @@ export async function runChecks(ctx, { fetchFn = globalThis.fetch?.bind(globalTh
   if (!running) return { name, checks: notVerified("no /status policy hash") };
   try {
     const account = await tradingAccount(ctx.cfg, uaid, fetchFn);
-    const reader = rpcReader(fetchFn, ctx.cfg.ENS_RPC_URL || DEFAULT_RPC);
+    const ur = ctx.cfg.ENS_UR_ADDRESS || UNIVERSAL_RESOLVER; // the constant is only the default (research/05)
+    if (!/^0x[0-9a-fA-F]{40}$/.test(ur)) throw new Error("ENS_UR_ADDRESS is not an address");
+    const reader = rpcReader(fetchFn, ctx.cfg.ENS_RPC_URL || DEFAULT_RPC, ur);
     const checks = await verifyAgent(reader, name, { runningHash: running, hcsConfigHash: cfgRec.ph, hcsUaid: uaid, hcsEns: cfgRec.ens ?? null, account, now: nowS });
     return { name, checks };
   } catch (e) {
