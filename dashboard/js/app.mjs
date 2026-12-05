@@ -2,7 +2,7 @@
 import { h, link } from "./dom.mjs";
 import { renderHeader } from "./header.mjs";
 import { createController } from "./controller.mjs";
-import { splitRun, boardRows, staleness, parseHash } from "./model.mjs";
+import { splitRun, boardRows, staleness, parseHash, redrawsOnPoll } from "./model.mjs";
 import { renderBoard, renderLadders, renderReceiptsList } from "./views_board.mjs";
 import { renderVerify } from "./views_verify.mjs";
 import { renderTry, renderRules, renderAudit, renderProof, renderPolicy, renderProves } from "./views_panels.mjs";
@@ -76,8 +76,8 @@ const ctl = createController({
   cfg, fetchFn: (url, init) => fetch(url, init), startedAt,
   render: async (d) => {
     data = d;
-    if (!drawn || view === "board" || view === "audit") { drawn = true; await render(); }
-    else document.querySelector("#app .hdr")?.replaceWith(headerEl(context())); // try and rules keep their page, the header stays true
+    if (!drawn || redrawsOnPoll(view)) { drawn = true; await render(); }
+    else document.querySelector("#app .hdr")?.replaceWith(headerEl(context())); // try, rules and the static pages keep their page, the header stays true
     document.documentElement.setAttribute("data-ready", "1");
   },
 });

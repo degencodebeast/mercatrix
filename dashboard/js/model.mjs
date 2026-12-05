@@ -246,6 +246,10 @@ export function parseHash(hash) {
   return { view, arg: name === "rules" ? arg : null, receipt: null };
 }
 
+// L2: which views redraw their body on every poll. try and rules keep their page (the visitor may be typing or reading
+// a diff); the header still updates there. Everything else is a list or a read-only page that must follow new records.
+export const redrawsOnPoll = (view) => ["board", "audit", "receipts", "markets", "policy", "proof"].includes(view);
+
 // One row per market: /status gives the live book facts, the latest decision record of the run gives the choice.
 export function boardRows(status, decisions, st = { stale: false, asOf: null }) {
   const live = status && !isStarting(status) && Array.isArray(status.markets) ? status.markets : [];

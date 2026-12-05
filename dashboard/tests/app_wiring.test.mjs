@@ -13,7 +13,11 @@ test("L1: app.mjs registers the 1 s clock, the 10 s poll and the 5 s staleness t
   globalThis.location = { hash: "" };
   globalThis.sessionStorage = { getItem: () => null, setItem() {} };
   globalThis.fetch = () => new Promise(() => {}); // the first poll never answers: nothing renders
+  const realTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = () => 0; // the 10 s fetch timeout never fires either
   await import("../js/app.mjs");
+  await new Promise((r) => setImmediate(r));
+  globalThis.setTimeout = realTimeout;
   assert.deepEqual(timers.map((t) => t.ms).sort((a, b) => a - b), [1000, 5000, 10000]);
 });
 
