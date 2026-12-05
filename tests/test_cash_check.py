@@ -1,0 +1,199 @@
+"""R131 periodic cash check and R46 HCS fee warning (ticket 4b). Driven through agent.tick on the real preflight
+fixture; the mirror node is FakeChain (or a MockTransport for the fee read)."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+import httpx
+import pytest
+from test_rearm import armed  # noqa: F401 (fixture)
+from test_tick import NOW
+
+from mercatrix.domain import TradingState, Usd
+from mercatrix.store import StoreEvent
+from mercatrix.venue.chain import HieroChain
+
+EVERY = 600  # Policy.cash_check_every_s
+
+
+def _t(s: float) -> Any:
+    return NOW + timedelta(seconds=s)
+
+
+def _tick_to_check(ag: Any) -> Any:
+    """Tick once (starts the clock of the check), then return the time of the first due check."""
+    ag.tick(_t(10))
+    return _t(10 + EVERY)
+
+
+class Counting:
+    """Counts the agent's chain balance reads and portfolio reads."""
+
+    def __init__(self, ag: Any) -> None:
+        self.balances = 0
+        self.portfolios = 0
+        real_b, real_p = ag.chain.usdc_balance, ag.read.get_portfolio
+
+        def bal() -> Usd:
+            self.balances += 1
+            return real_b()
+
+        def port(*a: Any, **k: Any) -> Any:
+            self.portfolios += 1
+            return real_p(*a, **k)
+
+        ag.chain.usdc_balance = bal
+        ag.read.get_portfolio = port
+
+
+def _kinds(ag: Any, kind: str) -> list[StoreEvent]:
+    return list(ag.store.events(kind))
+
+
+def test_single_mismatch_no_halt(armed: Any) -> None:
+    ag = armed
+    due = _tick_to_check(ag)
+    ag.chain.usdc = Usd(4.4 - 0.30)  # below the ledger by USD 0.30: over the 0.05 tolerance, under a unit
+    ag.tick(due)
+    assert ag.risk.state()[0] != TradingState.HALTED
+    ag.chain.usdc = Usd(4.4)  # the lag cleared: the next tick re-checks and the alarm ends
+    ag.tick(due + timedelta(seconds=10))
+    assert ag.risk.state()[0] != TradingState.HALTED
+    assert not ag.risk.reduce_only(ag.risk.policy and "m", ag.ledger.view())
+    ag.tick(due + timedelta(seconds=20))
+    ag.chain.usdc = Usd(4.1)
+    ag.tick(due + timedelta(seconds=30))  # one new mismatch is again only a first one: no halt
+    assert ag.risk.state()[0] != TradingState.HALTED
+
+
+def test_first_mismatch_reduce_only_and_recheck_next_tick(armed: Any) -> None:
+    ag = armed
+    due = _tick_to_check(ag)
+    ag.chain.usdc = Usd(4.1)
+    c = Counting(ag)
+    ag.tick(due)
+    assert c.balances == 1
+    assert c.portfolios >= 2  # the tick's own read and the immediate portfolio read
+    assert ag.risk.reduce_only(ag.read and "m", ag.ledger.view())
+    ag.tick(due + timedelta(seconds=10))  # the NEXT tick re-checks, not 10 minutes later
+    assert c.balances == 2
+
+
+def test_periodic_cash_check_halts_after_two(armed: Any) -> None:
+    ag = armed
+    due = _tick_to_check(ag)
+    ag.chain.usdc = Usd(4.1)
+    ag.tick(due)
+    assert ag.risk.state()[0] != TradingState.HALTED
+    ag.tick(due + timedelta(seconds=10))  # the second mismatch in a row
+    assert ag.risk.state() == (TradingState.HALTED, "balance_mismatch")
+    assert [e.data["result"] for e in _kinds(ag, "cash_check")] == ["mismatch", "mismatch"]
+
+
+def test_big_mismatch_halts_at_once(armed: Any) -> None:
+    ag = armed
+    due = _tick_to_check(ag)
+    ag.chain.usdc = Usd(4.4 - 1.5)  # more than one unit: a timing lag cannot explain it
+    ag.tick(due)
+    assert ag.risk.state() == (TradingState.HALTED, "balance_mismatch")
+
+
+def test_pending_fill_within_range_no_alarm(armed: Any) -> None:
+    """A fill just before the check: the balance may or may not have moved yet; both are in the range."""
+    ag = armed
+    due = _tick_to_check(ag)
+    ag.store.append(StoreEvent("fill", due - timedelta(seconds=5), {
+        "fill_id": "f1", "intent": "i-1", "market": "m-1", "side": "BUY_YES", "shares": 1_000_000, "price": 500_000,
+        "fee_usd": 0.0}))
+    ag.chain.usdc = Usd(4.4)  # not moved yet
+    ag.tick(due)
+    assert [e.data["result"] for e in _kinds(ag, "cash_check")] == ["ok"]
+    ag.chain.usdc = Usd(3.9)  # moved by the fill cost
+    ag.tick(due + timedelta(seconds=EVERY))
+    assert [e.data["result"] for e in _kinds(ag, "cash_check")] == ["ok", "ok"]
+    assert not ag.risk.reduce_only("m", ag.ledger.view())
+
+
+def test_cash_check_read_failure_no_halt(armed: Any) -> None:
+    ag = armed
+    due = _tick_to_check(ag)
+
+    def boom() -> Usd:
+        raise httpx.ConnectError("mirror down")
+
+    ag.chain.usdc_balance = boom
+    ag.tick(due)
+    assert ag.risk.state()[0] == TradingState.ACTIVE
+    assert [e.data["result"] for e in _kinds(ag, "cash_check")] == ["read_failed"]
+    assert not ag.risk.reduce_only("m", ag.ledger.view())
+
+
+def test_three_failed_reads_reduce_only(armed: Any) -> None:
+    ag = armed
+    due = _tick_to_check(ag)
+
+    def boom() -> Usd:
+        raise httpx.ConnectError("mirror down")
+
+    real = ag.chain.usdc_balance
+    ag.chain.usdc_balance = boom
+    for i in range(3):
+        ag.tick(due + timedelta(seconds=EVERY * i))
+    assert ag.risk.state()[0] == TradingState.ACTIVE  # never a HALT for a blind spot
+    assert ag.risk.reduce_only("m", ag.ledger.view())
+    (w,) = _kinds(ag, "warning")
+    assert w.data["code"] == "cash_blind"
+    ag.chain.usdc_balance = real
+    ag.tick(due + timedelta(seconds=EVERY * 3))
+    assert not ag.risk.reduce_only("m", ag.ledger.view())
+
+
+# --- R46 -------------------------------------------------------------------------------------------------------
+
+
+def test_hcs_fee_warning(armed: Any) -> None:
+    """After 100 HCS messages the agent reads the real fee; HBAR that will not last the run is a warning."""
+    ag = armed
+    ag.chain.message_fee_hbar = 0.05
+    ag.fee_watch.count = lambda: 99
+    ag.tick(_t(10))
+    assert _kinds(ag, "warning") == []  # not yet 100
+    ag.fee_watch.count = lambda: 100
+    ag.tick(_t(3610))  # 100 messages in one hour -> about 7100 more over the run x 0.05 HBAR >> 27 HBAR
+    (w,) = _kinds(ag, "warning")
+    assert w.data["code"] == "hcs_fee" and "0.05" in str(w.data["detail"])
+    ag.tick(_t(3620))
+    assert len(_kinds(ag, "warning")) == 1  # once per hundred, not every tick
+    ag.chain.message_fee_hbar = 0.0
+    ag.fee_watch.count = lambda: 200
+    ag.tick(_t(7300))
+    assert len(_kinds(ag, "warning")) == 1  # a cheap fee: no warning
+
+
+def test_mirror_fee_per_message() -> None:
+    """The real read: the mean charged fee of the last N submit-message transactions for the topic."""
+    rows = [{"entity_id": "0.0.77", "charged_tx_fee": 8_000_000, "name": "CONSENSUSSUBMITMESSAGE"},
+            {"entity_id": "0.0.77", "charged_tx_fee": 10_000_000, "name": "CONSENSUSSUBMITMESSAGE"},
+            {"entity_id": "0.0.99", "charged_tx_fee": 99_000_000, "name": "CONSENSUSSUBMITMESSAGE"}]
+    seen: list[httpx.Request] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        seen.append(r)
+        return httpx.Response(200, json={"transactions": rows, "links": {"next": None}})
+
+    from mercatrix.venue.signer import AllowlistSigner
+    from mercatrix.secrets import Secrets
+
+    signer = AllowlistSigner(Secrets(role="agent"), {}, Usd(4.0), account_id="0.0.1")
+    c = HieroChain("mainnet", "0.0.1", "https://mirror.invalid", "0.0.456858", "0.0.2", Usd(4.0), signer, 5.0,
+                   transport=httpx.MockTransport(handler))
+    assert c.fee_per_message_hbar("0.0.77", 100) == pytest.approx(0.09)
+    assert seen[0].url.params["transactiontype"] == "consensussubmitmessage"
+    assert seen[0].url.params["account.id"] == "0.0.1"
+    with pytest.raises(RuntimeError):
+        HieroChain("mainnet", "0.0.1", "https://mirror.invalid", "t", "c", Usd(4.0), signer, 5.0,
+                   transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"transactions": [],
+                                                                                    "links": {}}))
+                   ).fee_per_message_hbar("0.0.77", 100)  # no messages: unknown fee is an error, not zero
