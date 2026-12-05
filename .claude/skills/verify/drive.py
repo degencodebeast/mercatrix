@@ -143,6 +143,20 @@ def add_synthetic(jsonl: Path, store: Path) -> dict[str, int]:
     return {"cut": cut_seq, "cancel": cancel_seq}
 
 
+class AskStandIn:
+    """The AskLlm port, recorded: no model, no network. It answers from the newest record it was given and cites it."""
+
+    def ask(self, system: str, user: str):
+        import re
+
+        from mercatrix.domain import Usd
+
+        seqs = [int(x) for x in re.findall(r'"seq":(\d+)', user.split("</records>")[0])]
+        text = json.dumps({"answer": f"{STAND_IN} The newest record I can read is #{seqs[-1]}. Open it to see the decision and its reason.",
+                           "cited_seqs": seqs[-1:], "cannot_answer": False})
+        return text, Usd(0.0), "end_turn"
+
+
 def serve(jsonl: Path, store: Path, port: int, banner: str | None = None):
     """The web app (read API, judge-try panel on recorded fakes) plus the dashboard files, same origin (no CORS)."""
     import httpx
@@ -152,6 +166,7 @@ def serve(jsonl: Path, store: Path, port: int, banner: str | None = None):
     from identity_fakes import walking_reader
     from test_feeds_make import router as feed_router
 
+    from mercatrix.ask import AskPanel, paper_records
     from mercatrix.feeds.hub import make_feeds
     from mercatrix.policy import load_policy
     from mercatrix.store import SqliteStore
@@ -160,12 +175,13 @@ def serve(jsonl: Path, store: Path, port: int, banner: str | None = None):
     from mercatrix.web import OwnKindsStore, make_app
     from mercatrix.secrets import Secrets
 
-    p, _ = load_policy(str(ROOT / "policy" / "policy.paper.toml"))
+    p, ph = load_policy(str(ROOT / "policy" / "policy.paper.toml"))
     rt = runtime(jsonl, store)
     web_store = OwnKindsStore(lambda: SqliteStore(str(store)))
     feeds = make_feeds(p, rt, transport=httpx.MockTransport(feed_router))
     panel = make_trypanel(p, rt, Secrets(role="web"), web_store, reader=walking_reader(), read=StubPrismRead(), feeds=feeds)
-    app = make_app(p, str(jsonl), store=web_store, panel=panel)
+    ask = AskPanel(p, ph, lambda: paper_records(str(jsonl)), lambda: _last_status(store), AskStandIn(), web_store)
+    app = make_app(p, str(jsonl), store=web_store, panel=panel, ask=ask)
     dash = ROOT / "dashboard"
 
     def page(name: str):
@@ -266,6 +282,12 @@ def main() -> int:
             check(go("/board#receipts", "receipts", wide), "receipts", ["Receipts"], failures)
             check(go("/board#markets", "markets", wide), "markets", ["Decision ladder per market"], failures)
             check(go("/board#proves", "proves", wide), "proves", ["What this proves", "No edge is proven"], failures)
+            check(board, "board", ["Ask the agent", "Answers come from an LLM reading this agent's public records. It cannot trade."], failures)
+            asked = json.load(urllib.request.urlopen(urllib.request.Request(
+                base + "/ask", data=json.dumps({"question": "why did you hold?"}).encode(), headers={"content-type": "application/json"}), timeout=10))
+            print(f"ask: kind {asked['kind']}, cited {asked['cited_seqs']}")
+            if asked["kind"] != "answer" or not asked["cited_seqs"] or asked["cited_seqs"][0] not in {r["seq"] for r in recs}:
+                failures.append(f"ask: no answer citing a real record: {asked}")
             check(go("/board#try", "try", wide), "try", ["Judge try", "TEST INPUT", "Planted text 1"], failures)
             check(go(f"/board#rules={market}", "rules", wide), "rules", ["Rule diff", "Venue rule text"], failures)
             audit = go("/board#audit", "audit", wide)
