@@ -133,7 +133,8 @@ def test_cors_only_origin(rig: Rig) -> None:
 
 
 def test_status_latest_event(rig: Rig, tmp_path: Path) -> None:
-    assert rig.client.get("/status").status_code == 404
+    first = rig.client.get("/status")  # before the first tick: 200 "starting", so a healthcheck never fails (F5)
+    assert (first.status_code, first.json()) == (200, {"state": "starting"})
     now = datetime.now(UTC)
     rig.store.append(StoreEvent("status", now - timedelta(seconds=20), {"policy_hash": "old", "n": 1}))
     rig.store.append(StoreEvent("status", now - timedelta(seconds=10), {"policy_hash": "abc123", "n": 2}))
@@ -217,7 +218,7 @@ print(r)
 """ + _FRESH.split("import sys, mercatrix.web, mercatrix.trypanel\n")[1]
     out = _fresh(code)
     # the status codes, then an empty list of order-path modules (the stripped output has no second line)
-    assert out.splitlines() == ["[200, 404, 404, 200, 200, 200]"]
+    assert out.splitlines() == ["[200, 200, 404, 200, 200, 200]"]
 
 
 # --- /rules (R98) ------------------------------------------------------------------------------------

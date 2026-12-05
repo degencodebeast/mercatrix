@@ -156,3 +156,19 @@ def test_agent_single_writer() -> None:
         imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
         imported |= {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
         assert not any(m.endswith(("executor", "prism_orders", "ledger", "risk")) for m in imported), rel
+
+
+def test_init_permission_error_is_a_clear_message(tmp_path: Path, kit_env: Path,
+                                                   capsys: pytest.CaptureFixture[str]) -> None:
+    """Gate 06 F6: a read-only directory (the image's /app) gives a message, not a traceback."""
+    if os.geteuid() == 0:
+        pytest.skip("root ignores directory modes")
+    d = tmp_path / "ro"
+    d.mkdir()
+    d.chmod(0o555)
+    try:
+        assert kit.main(["init", "--dir", str(d)]) == 2
+    finally:
+        d.chmod(0o755)
+    err = capsys.readouterr().err
+    assert "cannot write" in err and "Traceback" not in err

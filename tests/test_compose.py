@@ -74,3 +74,13 @@ def test_smoke_script_and_coolify_notes_exist() -> None:
     notes = (REPO_ROOT / "deploy" / "COOLIFY.md").read_text()
     for needle in ("POLICY_PATH", "policy.live.toml", "FORWARDED_ALLOW_IPS", "HTTPS", "stop_grace_period"):
         assert needle in notes, needle
+
+
+def test_smoke_script_counts_status_ticks_not_decisions() -> None:
+    """Gate 06 F4: PAPER logs only `config` until ticket 4a, so the smoke counts distinct /status times."""
+    text = (REPO_ROOT / "scripts" / "paper_smoke.py").read_text()
+    assert "decision records" not in text and "/status" in text and "ticks" in text
+
+
+def test_operator_key_marked_live_only() -> None:
+    assert "LIVE only" in COMPOSE and "LIVE only" in (REPO_ROOT / "deploy" / "COOLIFY.md").read_text()
