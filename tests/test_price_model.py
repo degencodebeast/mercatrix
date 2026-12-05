@@ -9,12 +9,18 @@ import pytest
 
 from mercatrix.domain import RefKey, RefRequest
 from mercatrix.feeds.hub import FeedError, FeedHub
+from mercatrix.feeds.keys import dated_key, strike_text
 from mercatrix.feeds.model import YEAR_S, EwmaVol, digital_prob
 from mercatrix.feeds.price_model import PriceModelFeed
 from mercatrix.feeds.spot import SpotRead
 from mercatrix.policy import Policy
 
 T0 = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+
+
+def mkey(asset: str, strike: float, target: datetime) -> RefKey:
+    """The key the Identity check builds for a price model reference: strike and target time."""
+    return dated_key(RefKey(f"price_model:{asset}", f"{asset}-USD", strike_text(strike)), target)  # type: ignore[arg-type]
 
 
 def test_price_model_digital() -> None:
@@ -90,8 +96,8 @@ class FakeSpot:
 
 
 def hbar_req(strike: float = 0.25, days: float = 10.0) -> RefRequest:
-    key = RefKey("price_model:HBAR", "HBAR-USD", str(strike))
-    return RefRequest(key, T0 + timedelta(days=days), strike)
+    target = T0 + timedelta(days=days)
+    return RefRequest(mkey("HBAR", strike, target), target, strike)
 
 
 def test_price_model_feed_quote_matches_digital() -> None:
@@ -110,7 +116,7 @@ def test_price_model_one_instance_per_asset_distinct_venues() -> None:
     assert a.markets()[0].key.venue == "price_model:HBAR"
     with pytest.raises(FeedError):
         a.refresh()
-        a.quote(RefRequest(RefKey("price_model:SAUCE", "SAUCE-USD", "1"), T0, 1.0))
+        a.quote(RefRequest(mkey("SAUCE", 1.0, T0), T0, 1.0))
 
 
 def test_price_model_errors() -> None:
@@ -151,8 +157,8 @@ def test_price_model_quote_carries_model_u() -> None:
     for asset, frac in (("HBAR", CHAINLINK_LAG_FRAC), ("SAUCE", SAUCE_CLOSE_FRAC)):
         feed = PriceModelFeed(asset, FakeSpot(0.2), EwmaVol(sigma0=0.8, floor=0.0))  # type: ignore[arg-type]
         feed.refresh()
-        key = RefKey(feed.venue, f"{asset}-USD", "0.25")
-        q = feed.quote(RefRequest(key, T0 + timedelta(days=10), 0.25))
+        target = T0 + timedelta(days=10)
+        q = feed.quote(RefRequest(mkey(asset, 0.25, target), target, 0.25))
         t = 10 * 86400 / YEAR_S
         band = abs(digital_prob(0.2, 0.25, VOL_BAND[0], t) - digital_prob(0.2, 0.25, VOL_BAND[1], t)) / 2
         lag = max(abs(digital_prob(0.2 * (1 + s * frac), 0.25, 0.8, t) - digital_prob(0.2, 0.25, 0.8, t))
@@ -166,13 +172,24 @@ def test_model_u_near_expiry_finite() -> None:
     for asset in ("HBAR", "SAUCE"):
         feed = PriceModelFeed(asset, FakeSpot(0.2))  # type: ignore[arg-type]
         feed.refresh()
-        key = RefKey(feed.venue, f"{asset}-USD", "0.2")
-        q = feed.quote(RefRequest(key, T0 + timedelta(seconds=60), 0.2))  # spot at the strike, T = 60 s
+        target = T0 + timedelta(seconds=60)
+        q = feed.quote(RefRequest(mkey(asset, 0.2, target), target, 0.2))  # spot at the strike, T = 60 s
         assert q.model_u is not None and math.isfinite(q.model_u) and 0.0 <= q.model_u <= 0.5
 
 
 def test_strike_text_matches_identity_key() -> None:
-    from mercatrix.feeds.price_model import strike_text
+    from mercatrix.feeds.keys import strike_text
     for x in (0.05, 60000, 59999.99, 0.123456789):
         assert strike_text(x) == f"{x:.10g}"
     assert strike_text(59999.99) == "59999.99"
+
+
+def test_price_model_key_carries_target_time() -> None:
+    feed = PriceModelFeed("HBAR", FakeSpot(0.2), EwmaVol(sigma0=0.8, halflife_s=3600.0, floor=0.05))
+    feed.refresh()
+    t1, t2 = T0 + timedelta(days=10), T0 + timedelta(days=20)
+    assert feed.quote(RefRequest(mkey("HBAR", 0.25, t1), t1, 0.25)).key == mkey("HBAR", 0.25, t1)
+    with pytest.raises(FeedError):  # an undated key could hand one date's quote to another market
+        feed.quote(RefRequest(RefKey("price_model:HBAR", "HBAR-USD", "0.25"), t1, 0.25))
+    with pytest.raises(FeedError):  # a key dated for another target time
+        feed.quote(RefRequest(mkey("HBAR", 0.25, t2), t1, 0.25))

@@ -11,6 +11,7 @@ import httpx
 from mercatrix.domain import RefKey, RefRequest
 from mercatrix.feeds.chainlink import DECIMALS_SELECTOR
 from mercatrix.feeds.hub import make_feeds
+from mercatrix.feeds.keys import dated_key
 from mercatrix.policy import Policy
 from mercatrix.walking_path import WALKING_REF_KEY
 
@@ -54,7 +55,7 @@ def test_make_feeds_polls_deribit_and_hbar_model(no_network: None) -> None:
     hub = make_feeds(Policy(mode="PAPER"), None, transport=httpx.MockTransport(router))  # type: ignore[arg-type]
     venues = {m.venue for m in hub.markets()}
     assert {"deribit", "price_model:HBAR", "price_model:SAUCE", "polymarket"} <= venues
-    hbar = RefRequest(RefKey("price_model:HBAR", "HBAR-USD", "0.25"), datetime(2027, 1, 1, tzinfo=UTC), 0.25)
+    hbar = RefRequest(dated_key(RefKey("price_model:HBAR", "HBAR-USD", "0.25"), datetime(2027, 1, 1, tzinfo=UTC)), datetime(2027, 1, 1, tzinfo=UTC), 0.25)
     deribit = RefRequest(WALKING_REF_KEY, datetime(2026, 12, 16, 18, tzinfo=UTC), 60000.0)
     hub.poll([hbar, deribit])
     for req in (hbar, deribit):

@@ -11,6 +11,7 @@ import pytest
 
 from mercatrix.domain import RefKey, RefRequest
 from mercatrix.feeds.hub import FeedError, FeedHub
+from mercatrix.feeds.keys import dated_key
 from mercatrix.feeds.price_model import PriceModelFeed
 from mercatrix.feeds.saucerswap import SAUCE_TOKEN_ID, SaucerSwapSpot
 from mercatrix.policy import Policy
@@ -63,7 +64,7 @@ def test_sauce_bad_reads_raise(kw: dict) -> None:  # type: ignore[type-arg]
 def test_sauce_price_model_end_to_end_with_stale() -> None:
     spot, _ = make()
     hub = FeedHub([PriceModelFeed("SAUCE", spot)])
-    req = RefRequest(RefKey("price_model:SAUCE", "SAUCE-USD", "0.01"), NOW + timedelta(days=5), 0.01)
+    req = RefRequest(dated_key(RefKey("price_model:SAUCE", "SAUCE-USD", "0.01"), NOW + timedelta(days=5)), NOW + timedelta(days=5), 0.01)
     hub.poll([req])
     q = hub.latest(req.key)
     assert q is not None and 0.0 < q.yes_prob < 0.5 and q.ts_source == "venue"

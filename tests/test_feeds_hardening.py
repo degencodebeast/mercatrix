@@ -14,6 +14,7 @@ from mercatrix.feeds._http import request_json
 from mercatrix.feeds.chainlink import ChainlinkSpot
 from mercatrix.feeds.deribit import DeribitFeed
 from mercatrix.feeds.hub import FeedError, FeedHub
+from mercatrix.feeds.keys import dated_key, strike_text
 from mercatrix.feeds.price_model import PriceModelFeed
 from mercatrix.feeds.saucerswap import SaucerSwapSpot
 from mercatrix.policy import Policy
@@ -51,12 +52,12 @@ def _deribit_with(row: dict):  # type: ignore[no-untyped-def]
 
 def _hub_hashio() -> tuple[FeedHub, RefRequest]:
     feed = PriceModelFeed("HBAR", ChainlinkSpot(_client(_hashio_bad), 5.0, clock=lambda: NOW))
-    return FeedHub([feed]), RefRequest(RefKey("price_model:HBAR", "HBAR-USD", "0.05"), TARGET, 0.05)
+    return FeedHub([feed]), RefRequest(dated_key(RefKey("price_model:HBAR", "HBAR-USD", strike_text(0.05)), TARGET), TARGET, 0.05)
 
 
 def _hub_sauce() -> tuple[FeedHub, RefRequest]:
     feed = PriceModelFeed("SAUCE", SaucerSwapSpot(_client(_sauce_string_ts), 5.0, clock=lambda: NOW))
-    return FeedHub([feed]), RefRequest(RefKey("price_model:SAUCE", "SAUCE-USD", "0.009"), TARGET, 0.009)
+    return FeedHub([feed]), RefRequest(dated_key(RefKey("price_model:SAUCE", "SAUCE-USD", strike_text(0.009)), TARGET), TARGET, 0.009)
 
 
 def _hub_deribit_strike() -> tuple[FeedHub, RefRequest]:
@@ -120,8 +121,8 @@ def test_price_model_key_per_strike() -> None:
     feed = PriceModelFeed("SAUCE", SaucerSwapSpot(_client(lambda r: httpx.Response(200, json=rows)), 5.0,
                                                   clock=lambda: clock["now"]))
     hub = FeedHub([feed])
-    k_a = RefKey("price_model:SAUCE", "SAUCE-USD", "0.006")
-    k_b = RefKey("price_model:SAUCE", "SAUCE-USD", "0.009")
+    k_a = dated_key(RefKey("price_model:SAUCE", "SAUCE-USD", strike_text(0.006)), TARGET)
+    k_b = dated_key(RefKey("price_model:SAUCE", "SAUCE-USD", strike_text(0.009)), TARGET)
     req_a, req_b = RefRequest(k_a, TARGET, 0.006), RefRequest(k_b, TARGET, 0.009)
     hub.poll([req_a, req_b])
     qa, qb = hub.latest(k_a), hub.latest(k_b)
@@ -129,13 +130,13 @@ def test_price_model_key_per_strike() -> None:
     assert qa.key == k_a and qb.key == k_b
     assert qa.yes_prob != qb.yes_prob
     # A request whose key has no strike, or a different strike than req.strike, is refused.
-    shared = RefKey("price_model:SAUCE", "SAUCE-USD", None)
+    shared = dated_key(RefKey("price_model:SAUCE", "SAUCE-USD", None), TARGET)
     with pytest.raises(FeedError):
         feed.quote(RefRequest(shared, TARGET, 0.009))
     with pytest.raises(FeedError):
         feed.quote(RefRequest(k_a, TARGET, 0.009))
     # Format of the strike text may differ; the value must match.
-    assert feed.quote(RefRequest(RefKey("price_model:SAUCE", "SAUCE-USD", "0.0090"), TARGET, 0.009))
+    assert feed.quote(RefRequest(dated_key(RefKey("price_model:SAUCE", "SAUCE-USD", "0.0090"), TARGET), TARGET, 0.009))
 
 
 # ---- R126: stale window per venue ----
