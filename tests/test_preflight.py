@@ -282,3 +282,20 @@ def test_paper_load_secrets_never_looks_up_the_key(monkeypatch: pytest.MonkeyPat
     assert "HEDERA_OPERATOR_KEY" not in env.read
     assert "ANTHROPIC_API_KEY" in env.read  # the other vars are still read in PAPER
     assert secrets_mod.SecretsMissing is SecretsMissing
+
+
+def test_preflight_refuses_an_ens_name_with_a_non_ecdsa_key(ag: agent_mod.Agent) -> None:
+    """R136: the ENSIP-28 consent needs an ECDSA_SECP256K1 key; the mirror node's key type decides (fake response)."""
+    live = dataclasses.replace(ag.policy, mode="LIVE")
+
+    def key_check(ens: str | None, key: str) -> preflight_mod.PreflightCheck:
+        ag.log.ens = ens  # type: ignore[attr-defined]
+        ag.chain.key = key  # type: ignore[attr-defined]
+        r = preflight_mod.preflight(live, ag.policy_hash_hex, ag.rt.policy_path, ag.chain, ag.log, ag.store,
+                                    ag.signer)
+        return next(c for c in r.checks if c.name == "key")
+
+    bad = key_check("mercatrix.eth", "ED25519")
+    assert bad.result == "FAIL" and "ECDSA_SECP256K1" in bad.detail
+    assert "ECDSA_SECP256K1" not in key_check(None, "ED25519").detail  # no ENS name: the rule is off
+    assert "ECDSA_SECP256K1" not in key_check("mercatrix.eth", "ECDSA_SECP256K1").detail

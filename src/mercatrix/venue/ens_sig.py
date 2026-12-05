@@ -26,7 +26,7 @@ __all__ = [
 ]
 
 SEPOLIA_CHAIN_ID = 11155111
-HEDERA_CHAIN_ID = 295  # Hedera mainnet EVM chain id [E fact sheet 3]
+HEDERA_CHAIN_ID = 295  # Hedera mainnet EVM chain id [E fact sheet 3]; as the ENSIP-28 accountChainId it is [I], unchecked
 DOMAIN_NAME = "ENS Name Owned Accounts"
 DOMAIN_VERSION = "1"
 DOMAIN_FIELDS: tuple[tuple[str, str], ...] = (("name", "string"), ("version", "string"), ("chainId", "uint256"))

@@ -89,6 +89,8 @@ def preflight(
     def key() -> str | None:
         if p.mode != "LIVE":
             return "PAPER: no key"
+        if getattr(log, "ens", None) is not None and chain.key_type() != "ECDSA_SECP256K1":
+            return "FAIL: an ENS name is set but the trading account key is not ECDSA_SECP256K1 (R136)"
         signer.public_key()  # parses the key; the type comes from the mirror node
         return None
 
