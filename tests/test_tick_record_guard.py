@@ -130,3 +130,22 @@ def test_refuse_with_cancel_reaches_executor(tmp_path: Path, monkeypatch: pytest
     recs = _records(tmp_path)[1:]
     assert [(r["k"], r.get("rph"), r.get("rid")) for r in recs] == [("refuse", "cancel", "i-a"),
                                                                     ("hold", "cancel", "i-b"), ("hold", None, None)]
+
+
+def test_refuse_record_has_no_stale_refs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    """R130 guard (agent: `if d.fair is not None`): a Refuse has no F, so its record never carries the PriceBook's
+    last F as used refs: no `ref`, no `src1`, and `rh` holds only the venue text and the Rejected refs' texts.
+    The Rejected references (`rj`) come from the Identity check, not from F, so they stay (R60)."""
+    use_recorded_feeds(monkeypatch)
+    ag = _build(tmp_path)
+    refuse = Decision(WALKING_MARKET, DecisionKind.REFUSE, "no_usable_reference", "no F", "no_usable_reference",
+                      None, None, None, None, None, None)
+    ag.strategy = Scripted([refuse])  # type: ignore[assignment]
+    ag.startup()
+    ag.tick(NOW)
+    assert ag.prices.latest(WALKING_MARKET) is not None  # a finite F exists in the PriceBook
+    rec = _records(tmp_path)[1]
+    assert rec["k"] == "refuse"
+    assert "ref" not in rec and "src1" not in rec
+    assert all(r.startswith("polymarket:") for r in rec["rj"]) and rec["rn"] == len(rec["rj"])
+    assert len(rec["rh"]) == 1 + len(rec["rj"])
