@@ -24,7 +24,7 @@ This runbook puts Mercatrix on a Coolify host (services `agent` and `web`) and t
 | `MIRROR_BASE_URL` | agent, web | `runtime.py` (`_COMMON`) |
 | `HEDERA_ACCOUNT_ID`, `EVM_ADDRESS` | agent | `runtime.py` (`_ROLE_REQUIRES`) |
 | `HCS_TOPIC_ID` | agent (LIVE) | `runtime.py` (`_LIVE_REQUIRES`) |
-| `ENS_NAME` | agent (optional) | `runtime.py` (`load_runtime`). Gap: `docker-compose.yml` does not pass it, so setting it in Coolify has no effect until a compose ticket adds it. Leave it unset. |
+| `ENS_NAME` | agent (optional) | `runtime.py` (`load_runtime`); passed to `agent` by `docker-compose.yml` with an empty default. Set `ENS_NAME` only after the B-ens steps. PAPER and LIVE both start without it. |
 | `CORS_ORIGIN` | web | `runtime.py` (`_ROLE_REQUIRES`), used in `web.py` `make_app` |
 | `FORWARDED_ALLOW_IPS` | web | read by uvicorn itself; required by `docker-compose.yml` |
 | `WEB_PORT`, `WEB_HOST` | web | `web.py` `main`; the compose file sets `WEB_PORT=8000` |
@@ -134,15 +134,15 @@ uv run python scripts/post_deploy_check.py https://<api-domain> --mode PAPER \
   --cors-origin https://<dashboard-domain>
 ```
 
-Expected: a table with PASS on every line and the last line `ALL PASS`. The script exits 1 on any FAIL.
+Expected: a table with PASS or INFO on every line (no FAIL) and the last line `ALL PASS`. The script exits 1 on any FAIL.
 
 What each line proves:
 
 - `status 200`, `status state`, `mode label`: `GET /status` answers and says `PAPER`. A body of `{"state": "starting"}` means the agent has not finished its first tick; wait and run again.
 - `cors preflight`: the OPTIONS answer sends `access-control-allow-origin` equal to `CORS_ORIGIN`.
 - `cors foreign origin refused`: a GET with another origin gets no `access-control-allow-origin` header.
-- `records present`, `records newest seq moves`: `GET /records` returns records, and the newest `seq` grows in 30 s (`--wait` changes the time). [I: PAPER may log few records when the agent only holds. If only this line fails and `status tick moves` passes, read `GET /records` by hand before you treat it as a failed deploy.]
-- `status tick moves`: the `at` time in `GET /status` changes, so the tick loop runs.
+- `status tick moves`: the `at` time stamp in `GET /status` changes within 30 s (`--wait` changes the time). The agent writes a status every tick, even when it only holds, so this proves the tick loop runs. This check can FAIL.
+- `records present`, `records newest seq moves`: shown as INFO only, never FAIL. A PAPER agent that only holds may log no new record.
 
 If a check fails, stop. Do not go on to step 5. See section C for rollback.
 
@@ -216,8 +216,11 @@ Expected: `ALL PASS`, including `dashboard loads` and `dashboard config` (the pa
 
 Do this only when all of these are true. If one is not, stop.
 
-- The B2, B4 and B5 steps are done, and the B6 canary passed. B4 is `python -m mercatrix.ops approve --usd 4 --yes`
-  and B6 is `python -m mercatrix.ops canary --market <id> --yes` (`src/mercatrix/ops.py`). The controller names B2 and B5.
+- The B2, B4 and B5 steps are done, and the B6 canary passed:
+  - B2: one Anthropic API key (`ANTHROPIC_API_KEY`), one workspace, console spend limit USD 10 (builder confirmed). Both `agent` and `web` read it through `secrets.py`.
+  - B4: `python -m mercatrix.ops approve --usd 4 --yes` (`src/mercatrix/ops.py`).
+  - B5: USDC top-up to about USD 4.40 in `0.0.10976519` (token `0.0.456858`), before the first mainnet start.
+  - B6: `python -m mercatrix.ops canary --market <id> --yes` (`src/mercatrix/ops.py`).
 - Every item of the pre-LIVE checklist (section D) passes.
 - The builder said yes for this step.
 
@@ -252,8 +255,8 @@ uv run python scripts/post_deploy_check.py https://<api-domain> --mode LIVE \
   --topic-id 0.0.10978255 --mirror-base-url https://mainnet.mirrornode.hedera.com
 ```
 
-Expected: `ALL PASS`. In LIVE, `GET /records` answers 404 on purpose (records are PAPER only), so that check becomes
-`records route PAPER only`. `mirror topic newest message` shows the newest sequence number on the topic.
+Expected: `ALL PASS`. In LIVE, `GET /records` answers 404 on purpose (records are PAPER only), so that line shows as INFO
+(`records route PAPER only`). `mirror topic newest message` shows the newest sequence number on the topic.
 
 6. Open the topic on HashScan for mainnet: `https://hashscan.io/mainnet/topic/0.0.10978255`. The first message is the `config` record.
 
@@ -292,14 +295,14 @@ Run these from any shell. They are GET requests to the public mainnet mirror nod
 use `curl` and `jq`. Write down each result.
 
 **1. HBAR balance of `0.0.10976519`.** The LIVE preflight fails below `hbar_fee_budget` = 5.0 HBAR
-(`policy/policy.live.toml:63`, check `hbar` in `src/mercatrix/preflight.py`). The controller states the amount needed at
-the LIVE step.
+(`policy/policy.live.toml:63`, check `hbar` in `src/mercatrix/preflight.py`). Needed: at least 25 HBAR before the LIVE switch. 25 HBAR [I]: controller value; the B6 canary measures the real cancel fee.
+Reasons: the preflight floor is 5.0; a cancel (ContractExecute) has a max fee of 5 HBAR paid at submit [I]; HCS writes cost HBAR too; the allowance costs up to 3 HBAR.
 
 ```sh
 curl -s https://mainnet.mirrornode.hedera.com/api/v1/accounts/0.0.10976519 | jq '.balance.balance / 100000000'
 ```
 
-Pass: the number (HBAR) is at least the amount the controller stated: `<AMOUNT_FROM_CONTROLLER>`, and never below 5.
+Pass: the number (HBAR) is 25 or more.
 
 **2. USDC balance of `0.0.10976519`.** About USD 4.40.
 

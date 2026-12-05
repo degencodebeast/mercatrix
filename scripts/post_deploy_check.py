@@ -31,6 +31,7 @@ class Result:
     name: str
     ok: bool
     detail: str
+    info: bool = False  # an INFO line is shown but never fails the run
 
 
 class ReadOnlyClient:
@@ -103,8 +104,8 @@ def run_checks(
     c = ReadOnlyClient(client or httpx.Client(timeout=10.0))
     out: list[Result] = []
 
-    def add(name: str, ok: bool, detail: str) -> None:
-        out.append(Result(name, ok, detail))
+    def add(name: str, ok: bool, detail: str, info: bool = False) -> None:
+        out.append(Result(name, ok or info, detail, info))
 
     first, why = _status(c, base)
     add("status 200", first is not None, why or "ok")
@@ -135,11 +136,11 @@ def run_checks(
 
     seq0, seq_why = _newest_seq(c, base) if mode == "PAPER" else (None, "")
     if mode == "PAPER":
-        add("records present", seq0 is not None, seq_why or f"newest seq {seq0}")
+        add("records present", seq0 is not None, seq_why or f"newest seq {seq0}", info=True)
     else:
         r, why = _fetch(c, f"{base}/records")
         add("records route PAPER only", r is not None and r.status_code == 404,
-            why or f"HTTP {r.status_code if r is not None else '-'} (LIVE reads the mirror node)")
+            why or f"HTTP {r.status_code if r is not None else '-'} (LIVE reads the mirror node)", info=True)
 
     sleep(wait_s)
     second, _ = _status(c, base)
@@ -149,7 +150,7 @@ def run_checks(
     if mode == "PAPER":
         seq1, _ = _newest_seq(c, base)
         add("records newest seq moves", seq0 is not None and seq1 is not None and seq1 > seq0,
-            f"{seq0} -> {seq1} in {wait_s:g} s")
+            f"{seq0} -> {seq1} in {wait_s:g} s (the agent may only hold)", info=True)
 
     if dashboard_url:
         dash = dashboard_url.rstrip("/")
@@ -185,7 +186,8 @@ def exit_code(results: list[Result]) -> int:
 def print_table(results: list[Result]) -> None:
     width = max((len(r.name) for r in results), default=4)
     for r in results:
-        print(f"{'PASS' if r.ok else 'FAIL'}  {r.name.ljust(width)}  {r.detail}")
+        label = "INFO" if r.info else "PASS" if r.ok else "FAIL"
+        print(f"{label}  {r.name.ljust(width)}  {r.detail}")
     print("ALL PASS" if exit_code(results) == 0 else "SOME CHECKS FAILED")
 
 

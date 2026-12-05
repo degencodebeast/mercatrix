@@ -37,6 +37,7 @@ services:
       HEDERA_ACCOUNT_ID: ${HEDERA_ACCOUNT_ID:?set HEDERA_ACCOUNT_ID}
       EVM_ADDRESS: ${EVM_ADDRESS:?set EVM_ADDRESS}
       HCS_TOPIC_ID: ${HCS_TOPIC_ID:-}
+      ENS_NAME: ${ENS_NAME:-}   # optional (R136); empty means no ENS name in the config record
       HEDERA_OPERATOR_KEY: ${HEDERA_OPERATOR_KEY:-}   # LIVE only: PAPER never reads it; do not set it for PAPER
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       PYTHONDONTWRITEBYTECODE: "1"
