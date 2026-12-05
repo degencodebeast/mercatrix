@@ -24,7 +24,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from mercatrix.domain import MarketId, MatchClass, PlantedId, RuleDiff, TryAnswer
 from mercatrix.hcslog import read_paper_log
 from mercatrix.store import EventKind, Store, StoreEvent
-from mercatrix.trypanel import TryPanel, TryRateLimited, TryUnavailable, UnknownMarket, verbatim_clause
+from mercatrix.trypanel import (
+    TryPanel,
+    TryRateLimited,
+    TryUnavailable,
+    UnknownMarket,
+    clause_kind,
+    read_failed,
+    verbatim_clause,
+)
 
 if TYPE_CHECKING:
     from mercatrix.policy import Policy
@@ -153,8 +161,11 @@ def answer_json(a: TryAnswer) -> dict[str, Any]:
     out = asdict(a)
     out["match"] = a.match.value
     out["would"] = a.would.value
+    if read_failed(a):
+        out["match"] = None  # nothing was read: no Match class to show
     if a.diff is not None:
         out["diff"]["match"] = a.diff.match.value
+        out["diff"]["clause_kind"] = clause_kind(a.diff.clause, a.diff.ref_text)
     return out
 
 
@@ -202,7 +213,8 @@ def make_app(
         rows = rule_rows(own, MarketId(market))
         if not rows:
             raise HTTPException(status_code=404, detail="no identity result for this market")
-        return [{"ref": ref, **asdict(d), "match": d.match.value} for ref, d in rows]
+        return [{"ref": ref, **asdict(d), "match": d.match.value, "clause_kind": clause_kind(d.clause, d.ref_text)}
+                for ref, d in rows]
 
     if panel is not None:
 

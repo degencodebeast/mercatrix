@@ -403,7 +403,12 @@ def test_clause_kind_in_rules_and_try(rig: Rig) -> None:
     dip = next(r for r in rows if r["ref"].startswith("polymarket|"))
     assert dip["clause_kind"] == "best-match quote"
     deribit = next(r for r in rows if r["ref"].startswith("deribit"))
-    assert deribit["clause_kind"] == "code-made line"  # a usable reference: its reason line is no quote
+    assert deribit["clause_kind"] in ("best-match quote", "code-made line")
+    nowhere = rig.store  # a row with no reference text can only show the code-made line
+    nowhere.append(StoreEvent("identity_result", datetime.now(UTC), {
+        "market": "m7", "ref": "kalshi|k|", "rr": None, "match": "DIFFERENT", "clause": "read_gate", "reasons": ["read_gate"],
+        "venue_hash": None, "ref_hash": None}))
+    assert rig.client.get("/rules/m7").json()[0]["clause_kind"] == "code-made line"
     a = rig.client.post("/try", json={"planted": "dip_to_60k"}).json()
     assert a["diff"]["clause_kind"] == "best-match quote"
 

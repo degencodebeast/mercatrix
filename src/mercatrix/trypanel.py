@@ -16,7 +16,7 @@ from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from mercatrix import pricer as pricer_mod
 from mercatrix.domain import (
@@ -115,8 +115,9 @@ _STOP = frozenset({"vs", "the", "of", "and", "other", "event", "basis", "add", "
 def verbatim_clause(clause: str | None, quotes: Iterable[str], text: str | None) -> str | None:
     """R98: the differing clause as a span found VERBATIM in `text`. The Identity check's own clause is a code-made
     line ("observation single_reading vs any_time_in_period"), so the span is the evidence quote of the read that
-    shares the most words with it (the first one on a tie: the reader lists the settlement rule first). None when
-    no quote is verbatim in the text; the caller then shows the code-made line."""
+    shares the most words with it (the first one on a tie: the reader lists the settlement rule first). A quote
+    that shares no word with the clause is no fit. None when no quote fits; the caller then shows the code-made
+    line, labelled so (`clause_kind`)."""
     if text is None:
         return None
     hay = normalize(text)
@@ -126,9 +127,26 @@ def verbatim_clause(clause: str | None, quotes: Iterable[str], text: str | None)
         if normalize(q) not in hay:
             continue
         n = len(want & set(_WORDS.findall(q.lower())))
-        if best is None or n > best[0]:
+        if n > 0 and (best is None or n > best[0]):
             best = (n, q)
     return None if best is None else best[1]
+
+
+KIND_QUOTE = "best-match quote"
+KIND_CODE = "code-made line"
+NO_READ_CODES = frozenset({"no_llm_key", "llm_cap", "llm_fail"})  # R122, R74, R56: the market was not read
+
+
+def clause_kind(clause: str | None, ref_text: str | None) -> str | None:
+    """What `clause` is: a span found verbatim in the reference text, or the Identity check's code-made line."""
+    if clause is None:
+        return None
+    return KIND_QUOTE if ref_text is not None and normalize(clause) in normalize(ref_text) else KIND_CODE
+
+
+def read_failed(a: TryAnswer) -> bool:
+    """True when no rule read happened (no key, cap reached, API failure): there is no Match class to show."""
+    return bool(a.reasons) and a.reasons[0] in NO_READ_CODES
 
 
 class _TryStore:
@@ -214,20 +232,30 @@ class LiveTryPanel:
         UnknownMarket, TryUnavailable."""
         if (market is None) == (planted_id is None):
             raise ValueError("give exactly one of market and planted_id")
+        if planted_id is not None:
+            if planted_id not in PLANTED:
+                raise ValueError("unknown planted text")
+            hit = self._cache.get(planted_id)  # a dict read: no lock, so a cached press never waits on a live read
+            if hit is not None:
+                return dataclasses.replace(hit, cached=True)
         with self._lock:
             if planted_id is not None:
-                if planted_id not in PLANTED:
-                    raise ValueError("unknown planted text")
                 hit = self._cache.get(planted_id)
-                if hit is not None:
+                if hit is not None:  # another press filled it while this one waited for the lock
                     return dataclasses.replace(hit, cached=True)
                 self._limit.hit(visitor)
                 out = self._planted(planted_id)
-                self._cache[planted_id] = out
+                if not read_failed(out):  # only a successful read is kept
+                    self._cache[planted_id] = out
+                else:
+                    self.book.forget_failures()  # the RuleBook would answer the same failure for an hour
                 return out
             assert market is not None
             self._limit.hit(visitor)
-            return self._market(market)
+            out = self._market(market)
+            if read_failed(out):
+                self.book.forget_failures()
+            return out
 
     # --- planted text -------------------------------------------------------------------------
 
@@ -270,7 +298,7 @@ class LiveTryPanel:
         if f is not None:
             prices.update(f)
         d = self._decide(m, ids, f, foreign, prices)
-        return self._answer(d, ids, refs, m, "LIVE")
+        return self._answer(d, ids, refs, m, "PAPER" if self.p.mode == "PAPER" else "LIVE")
 
     # --- shared -------------------------------------------------------------------------------
 
@@ -292,8 +320,9 @@ class LiveTryPanel:
 
     def _answer(
         self, d: Decision, ids: Sequence[IdentityResult], refs: Sequence[RefMarket], m: PrismMarket,
-        label: str,
+        label: Literal["LIVE", "PAPER", "TEST INPUT"],
     ) -> TryAnswer:
+        failed = d.code in NO_READ_CODES
         reasons = [d.code, d.reason]
         reasons += [r.reasons[0] for r in ids if r.reasons and r.reasons[0] not in reasons]
         return TryAnswer(
@@ -303,8 +332,8 @@ class LiveTryPanel:
             u=d.u,
             would=d.kind,
             cached=False,
-            label="TEST INPUT" if label == "TEST INPUT" else "LIVE",
-            diff=_diff(ids, refs, m),
+            label=label,
+            diff=None if failed else _diff(ids, refs, m),
         )
 
 

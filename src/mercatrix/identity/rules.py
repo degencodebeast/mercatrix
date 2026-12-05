@@ -146,6 +146,10 @@ class RuleBook:
             d = e.data
             self.last_identity[(str(d["market"]), str(d["ref"]))] = _identity_sig(d)
 
+    def forget_failures(self) -> None:
+        """Drop the kept failed reads, so the next ask calls the reader again (judge-try: a visitor's retry)."""
+        self._failed.clear()
+
     def get_or_read(
         self,
         title: str,
