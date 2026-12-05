@@ -1,0 +1,9 @@
+{
+ "endpoint": "https://prism.market/clob.ClobPublic/GetBook",
+ "request": "grpc-web+proto; field 1 market id, field 2 depth 50",
+ "market": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+ "depth": 50,
+ "http_status": 200,
+ "grpc_status_trailer": "0",
+ "body_file": "prism_getbook_btc60k.grpcweb.b64 (base64 of the raw grpc-web body: one data frame of 1408 bytes, then one trailer frame)"
+}
