@@ -15,6 +15,7 @@ from mercatrix.hcslog import HcsLog
 from mercatrix.policy import load_policy
 from mercatrix.secrets import Secrets
 from mercatrix.store import SqliteStore
+from mercatrix.venue.chain import MirrorError
 from mercatrix.venue.fake import FakeChain
 from mercatrix.venue.signer import AllowlistSigner
 
@@ -88,3 +89,34 @@ def test_empty_topic_still_passes_as_first_run(tmp_path: Path) -> None:
     *checks, log = _live(tmp_path, FakeChain())
     assert [(c.name, c.result) for c in checks] == [("policy_hash", "PASS"), ("store_missing", "PASS")]  # type: ignore[attr-defined]
     assert log.read_error() is None  # type: ignore[attr-defined]
+
+
+def _counting_failing_chain(error: Exception) -> tuple[FakeChain, list[int]]:
+    chain = FakeChain()
+    calls: list[int] = []
+
+    def down(topic: str, after: int | None) -> list[bytes]:
+        calls.append(1)
+        raise error
+
+    chain.topic_messages = down  # type: ignore[method-assign]
+    return chain, calls
+
+
+def test_read_error_does_not_retry_after_http_403_or_429() -> None:
+    """Failing test (no-retry rule): after a first mirror read that failed with HTTP 403 or 429, read_error()
+    reports the error and does NOT read the mirror again."""
+    for status in (403, 429):
+        chain, calls = _counting_failing_chain(MirrorError(f"mirror GET /api/v1/topics/x/messages -> HTTP {status}"))
+        log = HcsLog(TOPIC, chain, UAID)
+        assert log.last_sequence() is None and len(calls) == 1
+        assert log.read_error() is not None and len(calls) == 1, status
+        assert log.read_error() is not None and len(calls) == 1, status
+
+
+def test_read_error_retries_once_after_another_failure() -> None:
+    """Control (4b item G kept): a failure that is not 403 or 429 is retried on the next read_error()."""
+    chain, calls = _counting_failing_chain(MirrorError("mirror GET /api/v1/topics/x/messages -> HTTP 503"))
+    log = HcsLog(TOPIC, chain, UAID)
+    assert log.last_sequence() is None and len(calls) == 1
+    assert log.read_error() is not None and len(calls) == 2
