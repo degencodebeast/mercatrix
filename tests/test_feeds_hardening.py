@@ -308,3 +308,87 @@ def test_ewma_parameters_have_no_defaults() -> None:
         EwmaVol(sigma0=0.7)  # type: ignore[call-arg]
     with pytest.raises(TypeError):
         PriceModelFeed("HBAR", None)  # type: ignore[arg-type,call-arg]
+
+
+# ---- fix round: deep JSON, response-head deadline, non-finite model output ----
+
+def test_deeply_nested_json_is_feed_error() -> None:
+    body = b"[" * 10_000 + b"]" * 10_000
+    client = _client(lambda request: httpx.Response(200, content=body))
+    with pytest.raises(FeedError):
+        request_json(client, "GET", "https://example.test/x", 5.0)
+    feed = DeribitFeed(client, 5.0, clock=lambda: NOW)
+    hub = FeedHub([feed])
+    req = RefRequest(RefKey("deribit", "BTC-18DEC26-60000-C", "60000"), TARGET, 60000.0)
+    hub.poll([req])  # must not raise
+    assert hub.is_stale(req.key, NOW, P)
+    assert list(hub.markets()) == []
+
+
+_HEAD = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Pad: " + b"a" * 30 + b"\r\nContent-Length: 2\r\n\r\n{}"
+
+
+def _drip_backend(step_s: float):  # type: ignore[no-untyped-def]
+    """An in-process network backend: no sockets. The response head arrives one byte per read."""
+    import time
+
+    import httpcore
+
+    class Stream(httpcore.NetworkStream):
+        def __init__(self) -> None:
+            self.buf = bytearray(_HEAD)
+
+        def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            if not self.buf:
+                return b""
+            time.sleep(step_s)
+            b = bytes(self.buf[:1])
+            del self.buf[:1]
+            return b
+
+        def write(self, buffer: bytes, timeout: float | None = None) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+        def get_extra_info(self, info: str) -> object:
+            return None
+
+    class Backend(httpcore.NetworkBackend):
+        def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):  # type: ignore[no-untyped-def]
+            return Stream()
+
+        def sleep(self, seconds: float) -> None:
+            time.sleep(seconds)
+
+    return Backend()
+
+
+def test_total_deadline_covers_response_head() -> None:
+    import time
+
+    from mercatrix.feeds._http import deadline_transport
+
+    client = httpx.Client(transport=deadline_transport(_drip_backend(0.02)))
+    t0 = time.monotonic()
+    with pytest.raises(FeedError):
+        request_json(client, "GET", "http://drip.invalid/", 0.3)  # the head needs about 1.2 s
+    assert time.monotonic() - t0 < 0.8
+    # The same client still works for a fast server: the deadline is per call, not sticky.
+    fast = httpx.Client(transport=deadline_transport(_drip_backend(0.0)))
+    assert request_json(fast, "GET", "http://drip.invalid/", 5.0) == {}
+
+
+def test_price_model_rejects_non_finite_output() -> None:
+    from mercatrix.feeds.spot import SpotRead
+
+    class Spot:
+        def read(self) -> SpotRead:
+            return SpotRead(0.2, NOW, NOW, "venue")
+
+    feed = PriceModelFeed("HBAR", Spot(), EwmaVol(1e300, 3600.0, 0.05))
+    feed.refresh()
+    req = RefRequest(dated_key(RefKey("price_model:HBAR", "HBAR-USD", strike_text(0.25)), TARGET), TARGET, 0.25)
+    with pytest.raises(FeedError):
+        feed.quote(req)
