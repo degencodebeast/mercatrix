@@ -69,7 +69,7 @@ def test_record_kinds() -> None:
 # - ref: at most 3 Reference venues per market, short ids (sketch: `ref` short) of <= 32 chars.
 # - UAID: longer than a real HCS-14 UAID (see UAID above); only the identity record carries it in full.
 # Fields per kind follow the sketch: cl on Refuse/Pull (and Hold gates), tk/tkn/sp/sxg on Take and the
-# venue_seed/take_path_off/check_mapping Holds, rv on Take and first Quote, rid/rph on Reprice.
+# venue_seed/take_path_off/check_mapping Holds, rv on Take, first Quote and a veto Hold, rid/rph on Reprice.
 LONG_WHY = "\u00e9" * 400  # 2-byte chars, cut by bytes
 LONG_CL = "\u20ac" * 400  # 3-byte chars, cut by bytes
 LONG_CODE = "c" * 200
@@ -118,11 +118,11 @@ def _worst_decision(kind: DecisionKind) -> Decision:
 COMMON = {"t": T0, "ri": "01a21f39", "ref": REFS, "rh": ["0123abcd", "4567ef01"], "st": "REDUCING",
           "q": -3.99, "tsl": True, "src1": True, "cz": "resting_after_cancel_all"}
 LAT = {"ack_ms": 999999, "cancel_ms": 999999}
-RV = {"v": "proceed", "c": "x" * 40}
+RV = {"v": "hold", "c": "x" * 200}  # the encoder cuts rv.c like code
 EXTRAS: dict[DecisionKind, dict[str, object]] = {
     DecisionKind.QUOTE: {**COMMON, "oid": [INTENT] * 2, "lat": LAT, "rv": RV},
     DecisionKind.REPRICE: {**COMMON, "oid": [INTENT] * 2, "tx": [TX] * 2, "lat": LAT},
-    DecisionKind.HOLD: {**COMMON},
+    DecisionKind.HOLD: {**COMMON, "rv": RV},  # a veto Hold carries rv (R68, R69)
     DecisionKind.REFUSE: {**COMMON},
     DecisionKind.PULL: {**COMMON, "oid": [INTENT] * 2, "tx": [TX] * 2, "lat": LAT},
     DecisionKind.TAKE: {**COMMON, "oid": [INTENT], "tx": [TX], "rv": RV},
@@ -204,3 +204,9 @@ def test_decision_record_fields() -> None:
     assert (r["b"], r["a"], r["s"]) == (36.0, 47.0, 1.0)
     assert r["code"] == "quote_ok"
     assert "cl" not in r  # None fields are left out
+
+
+def test_record_rv_code_cut() -> None:
+    d = _worst_decision(DecisionKind.HOLD)
+    r = json.loads(encode(d, HASH, UAID, {"t": T0, "rv": {"v": "hold", "c": "y" * 200}}))
+    assert r["rv"] == {"v": "hold", "c": "y" * 40}
