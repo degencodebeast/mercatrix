@@ -7,6 +7,7 @@ import json
 import logging
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -22,7 +23,7 @@ from mercatrix.store import SqliteStore, StoreEvent
 from mercatrix.web import OwnKindsStore, make_app
 
 CANNOT = "I cannot answer that from my records"
-BUDGET = "budget used, try later"
+BUDGET = "budget used for today"
 
 RECORDS: list[tuple[int, dict[str, Any]]] = [
     (1, {"k": "config", "ph": "abc123", "t": "2026-12-05T08:00:00Z"}),
@@ -53,7 +54,7 @@ class FakeAsk:
 
 class Rig:
     def __init__(self, tmp_path: Path, llm: FakeAsk | None = None, *, records: Any = None, status: Any = None,
-                 rate: int = 5, daily: int = 100, mono: Any = None) -> None:
+                 rate: int = 5, calls: int = 200, mono: Any = None, clock: Any = None, cap: float | None = None) -> None:
         self.p, self.hash = load_policy(str(PAPER_POLICY))
         self.llm = llm if llm is not None else FakeAsk()
         self.db = tmp_path / "s.db"
@@ -63,7 +64,9 @@ class Rig:
         self.ask = ask_mod.AskPanel(
             self.p, self.hash, (lambda: recs) if not callable(recs) else recs,
             lambda: {"state": "running", "trading_state": "ACTIVE"} if status is None else status,
-            self.llm, self.store, rate_max=rate, daily_max=daily, **({"mono": mono} if mono else {}))
+            self.llm, self.store, rate_max=rate, calls_per_day=calls,
+            **({"cap_usd": cap} if cap is not None else {}), **({"mono": mono} if mono else {}),
+            **({"clock": clock} if clock else {}))
         self.client = TestClient(make_app(self.p, str(tmp_path / "r.jsonl"), store=self.store, ask=self.ask))
 
     def post(self, q: str = "why did you hold BTC?", **kw: Any) -> Any:
@@ -95,13 +98,29 @@ def test_ask_context_has_records_status_policy_and_hash(tmp_path: Path) -> None:
     assert "<policy" in user and rig.hash in user and "session_loss_stop_usd" in user
 
 
-def test_context_caps_records_by_bytes_keeping_the_newest(tmp_path: Path) -> None:
-    many = [(i, {"k": "hold", "why": "x" * 200}) for i in range(1, 400)]
+def test_with_500_records_the_prompt_stays_under_the_cap_and_keeps_the_newest(tmp_path: Path) -> None:
+    many = [(i, {"k": "hold", "m": "other", "why": "x" * 200}) for i in range(1, 501)]
     rig = Rig(tmp_path, records=many)
     rig.post()
     user = rig.llm.calls[0][1]
     assert len(user.encode()) < ask_mod.CONTEXT_BYTES + 12_000
-    assert '"seq":399' in user.replace(" ", "") and '"seq":1,' not in user.replace(" ", "")
+    squashed = user.replace(" ", "")
+    assert '"seq":500' in squashed and '"seq":1,' not in squashed
+    assert squashed.count('"seq":') <= ask_mod.NEWEST_RECORDS + ask_mod.MARKET_RECORDS + 1
+    assert squashed.index('"seq":500') < squashed.index('"seq":499')  # newest first
+
+
+def test_records_of_the_market_named_in_the_question_come_with_the_newest(tmp_path: Path) -> None:
+    rows: list[tuple[int, dict[str, Any]]] = [(1, {"k": "config", "ph": "h"})]
+    rows += [(i, {"k": "hold", "m": "hbar-1", "why": "hbar reason"}) for i in range(2, 12)]
+    rows += [(i, {"k": "hold", "m": "btc-1", "why": "btc reason"}) for i in range(12, 100)]
+    status = {"state": "running", "markets": [{"market": "hbar-1", "title": "Will HBAR be at or above $0.30"},
+                                              {"market": "btc-1", "title": "Will Bitcoin (BTC) be above $60,000"}]}
+    rig = Rig(tmp_path, records=rows, status=status)
+    rig.post("why did you hold HBAR?")
+    user = rig.llm.calls[0][1].replace(" ", "")
+    assert '"seq":2,' in user and "hbar reason" in user  # older than the newest 25, kept for the named market
+    assert '"seq":1,' in user  # the config record always comes along
 
 
 def test_planted_secret_in_env_never_reaches_the_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -214,27 +233,53 @@ def test_web_ask_has_no_write_route_but_its_own(tmp_path: Path) -> None:
     assert "/ask" in paths
 
 
-def test_ask_module_imports_nothing_from_executor_orders_or_signer() -> None:
-    """Composition (LLM01): no code path from /ask to an order, the executor, the signer, or a Store write other
-    than llm_spend. Checked on the source and on what an import actually loads."""
-    src = (REPO_ROOT / "src" / "mercatrix" / "ask.py").read_text()
-    banned = ("executor", "prism_orders", "signer", "ops", "kit", "ledger", "risk", "agent", "chain")
-    for node in ast.walk(ast.parse(src)):
-        mods = []
-        if isinstance(node, ast.ImportFrom):
-            mods = [node.module or "", *[f"{node.module}.{a.name}" for a in node.names]]
+ASK_SRC = REPO_ROOT / "src" / "mercatrix" / "ask.py"
+# The ONLY mercatrix modules ask.py may import, and the ONLY ones an import of it may load. Anything new (a venue
+# module, the executor, the signer) fails the guard until a person adds it here on purpose.
+ALLOWED_IMPORTS = {"mercatrix.domain", "mercatrix.hcslog", "mercatrix.llm", "mercatrix.store", "mercatrix.policy",
+                   "mercatrix.runtime", "mercatrix.secrets"}
+ALLOWED_LOADED = {"mercatrix", "mercatrix.ask", "mercatrix.domain", "mercatrix.hcslog", "mercatrix.llm",
+                  "mercatrix.store", "mercatrix.records", "mercatrix.policy", "mercatrix.runtime",
+                  "mercatrix.secrets"}
+
+
+def _imported(source: str) -> set[str]:
+    out: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("mercatrix"):
+            out.add(node.module)
+            out |= {f"{node.module}.{a.name}" for a in node.names if f"{node.module}.{a.name}" in ALLOWED_IMPORTS}
         elif isinstance(node, ast.Import):
-            mods = [a.name for a in node.names]
-        for m in mods:
-            assert not any(part in banned for part in m.split(".")), m
-    out = subprocess.run(
-        [sys.executable, "-I", "-c",
-         ("import sys; sys.path.insert(0, 'src'); import mercatrix.ask; "
-          "print(sorted(m for m in sys.modules if m.startswith('mercatrix')))")],
-        cwd=REPO_ROOT, capture_output=True, text=True, check=True).stdout
-    loaded = set(ast.literal_eval(out.strip()))
-    assert not loaded & {"mercatrix.executor", "mercatrix.venue.prism_orders", "mercatrix.venue.signer",
-                         "mercatrix.ops", "mercatrix.kit", "mercatrix.agent"}, loaded
+            out |= {a.name for a in node.names if a.name.startswith("mercatrix")}
+    return out
+
+
+def _loaded(extra: str = "") -> set[str]:
+    """The mercatrix modules loaded by importing ask.py, optionally with extra source appended to a copy of it."""
+    code = (
+        "import sys; sys.path.insert(0, 'src'); "
+        f"src = open({str(ASK_SRC)!r}).read() + {extra!r}; "
+        "g = {'__name__': 'mercatrix.ask_probe', '__package__': 'mercatrix'}; exec(compile(src, 'ask_probe', 'exec'), g); "
+        "print(sorted(m for m in sys.modules if m == 'mercatrix' or m.startswith('mercatrix.')))"
+    )
+    out = subprocess.run([sys.executable, "-I", "-c", code], cwd=REPO_ROOT, capture_output=True, text=True,
+                         check=True).stdout
+    return set(ast.literal_eval(out.strip())) - {"mercatrix.ask_probe"}
+
+
+def test_ask_module_imports_nothing_outside_the_allow_list() -> None:
+    """Composition (LLM01): no path from /ask to an order, the executor, the signer or any venue module. An
+    ALLOW-list on the source and on what an import actually loads."""
+    assert _imported(ASK_SRC.read_text()) <= ALLOWED_IMPORTS
+    assert _loaded() <= ALLOWED_LOADED, _loaded() - ALLOWED_LOADED
+
+
+@pytest.mark.parametrize("bad", ["mercatrix.venue.prism_sig", "mercatrix.venue.prism_order_wire",
+                                 "mercatrix.venue.accounts", "mercatrix.venue.signer", "mercatrix.executor"])
+def test_the_import_guard_fails_on_a_mutant_that_adds_a_banned_import(bad: str) -> None:
+    mutant = f"\nimport {bad}\n"
+    assert not _imported(ASK_SRC.read_text() + mutant) <= ALLOWED_IMPORTS
+    assert not _loaded(mutant) <= ALLOWED_LOADED
 
 
 def test_real_llm_adapter_sends_no_tools() -> None:
@@ -269,26 +314,35 @@ def test_rate_limit_per_ip_over_the_limit_makes_no_call(tmp_path: Path) -> None:
 
 
 def test_daily_cap_over_cap_says_budget_used_and_makes_no_call(tmp_path: Path) -> None:
-    rig = Rig(tmp_path, daily=2, rate=50)
+    rig = Rig(tmp_path, calls=2, rate=50)
     rig.post(), rig.post()
     r = rig.post()
     assert r.status_code == 200 and r.json()["kind"] == "budget" and BUDGET in r.json()["answer"].lower()
     assert len(rig.llm.calls) == 2
 
 
-def test_shared_judge_try_budget_over_cap_makes_no_call(tmp_path: Path) -> None:
+def test_ask_spend_does_not_touch_the_judge_try_bucket(tmp_path: Path) -> None:
+    from mercatrix.domain import Usd as U
+    from mercatrix.identity.rules import SpendMeter
+
+    rig = Rig(tmp_path, FakeAsk(cost=0.3), rate=50)
+    for _ in range(3):
+        rig.post()
+    assert SpendMeter(rig.real, "try", U(1.0)).spent() == 0.0
+    assert SpendMeter(rig.real, "ask", U(2.0)).spent() == pytest.approx(0.9)
+
+
+def test_a_full_judge_try_bucket_does_not_block_ask(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     rig.real.append(StoreEvent("llm_spend", ask_mod.datetime.now(ask_mod.UTC), {"bucket": "try", "usd": 0.999}))
-    r = rig.post()
-    assert r.json()["kind"] == "budget" and BUDGET in r.json()["answer"].lower()
-    assert rig.llm.calls == []
+    assert rig.post().json()["kind"] == "answer" and len(rig.llm.calls) == 1
 
 
-def test_the_call_is_charged_to_the_try_bucket(tmp_path: Path) -> None:
+def test_the_call_is_charged_to_the_ask_bucket(tmp_path: Path) -> None:
     rig = Rig(tmp_path, FakeAsk(cost=0.0123))
     rig.post()
     (e,) = list(rig.real.events("llm_spend"))
-    assert e.data["bucket"] == "try" and e.data["usd"] == pytest.approx(0.0123) and e.data["src"] == "ask"
+    assert e.data["bucket"] == "ask" and e.data["usd"] == pytest.approx(0.0123)
 
 
 def test_a_failed_call_is_charged_its_worst_case_bound(tmp_path: Path) -> None:
@@ -352,9 +406,122 @@ def test_a_failed_records_read_fails_closed_with_no_call(tmp_path: Path) -> None
 
 def test_total_ask_cap_for_all_visitors_together_makes_no_call(tmp_path: Path) -> None:
     rig = Rig(tmp_path, FakeAsk(cost=0.02), rate=50)
-    rig.ask.ask_cap_usd = 0.05  # inside the USD 1 try bucket, which is nowhere near used
+    rig.ask.cap_usd = 0.05
     out = [rig.ask.answer("q", v) for v in ("1.1.1.1", "2.2.2.2", "1.1.1.1", "3.3.3.3")]
     assert [o.kind for o in out] == ["answer", "answer", "budget", "budget"]
     assert len(rig.llm.calls) == 2
     assert BUDGET in out[2].answer.lower()
     assert sum(e.data["usd"] for e in rig.real.events("llm_spend")) < 1.0
+
+
+# --- ticket 19 fix round: own daily bucket, real usage, fail closed, no lock across the call ---------------------
+
+
+class Clock:
+    def __init__(self, at: datetime) -> None:
+        self.at = at
+
+    def __call__(self) -> datetime:
+        return self.at
+
+
+def test_ask_has_its_own_daily_bucket_and_it_resets_at_00_utc(tmp_path: Path) -> None:
+    clock = Clock(datetime(2026, 12, 5, 23, 59, 0, tzinfo=UTC))
+    rig = Rig(tmp_path, FakeAsk(cost=0.02), rate=50, clock=clock, cap=0.05)
+    assert [rig.ask.answer("q", f"v{i}").kind for i in range(3)] == ["answer", "answer", "budget"]
+    clock.at = datetime(2026, 12, 5, 23, 59, 59, tzinfo=UTC)
+    assert rig.ask.answer("q", "v9").kind == "budget"  # same UTC day
+    clock.at = datetime(2026, 12, 6, 0, 0, 1, tzinfo=UTC)
+    assert rig.ask.answer("q", "v9").kind == "answer"  # a new UTC day
+
+
+def test_the_defaults_are_usd_2_and_200_calls_a_day() -> None:
+    assert ask_mod.ASK_CAP_USD_PER_DAY == 2.0 and ask_mod.ASK_CALLS_PER_DAY == 200
+    assert not hasattr(ask_mod, "ASK_CAP_USD")
+
+
+def test_the_call_cap_resets_at_the_day_boundary(tmp_path: Path) -> None:
+    clock = Clock(datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC))
+    rig = Rig(tmp_path, FakeAsk(cost=0.0001), rate=50, clock=clock, calls=2)
+    assert [rig.ask.answer("q", "v").kind for _ in range(3)] == ["answer", "answer", "budget"]
+    clock.at = datetime(2026, 12, 6, 0, 0, 0, tzinfo=UTC)
+    assert rig.ask.answer("q", "v").kind == "answer"
+
+
+def test_the_cap_counts_the_real_usage_tokens_of_each_reply(tmp_path: Path) -> None:
+    from mercatrix.llm import PRICE_IN, PRICE_OUT
+
+    reply = json.dumps({"answer": "It held.", "cited_seqs": [2], "cannot_answer": False})
+
+    def create(**kw: Any) -> Any:
+        resp = SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=reply)],
+                               usage=SimpleNamespace(input_tokens=3000, output_tokens=200))
+        return SimpleNamespace(parse=lambda: resp, retries_taken=0)
+
+    client = SimpleNamespace(messages=SimpleNamespace(with_raw_response=SimpleNamespace(create=create)))
+    rig = Rig(tmp_path, ask_mod.AnthropicAskLlm(client))  # type: ignore[arg-type]
+    assert rig.post().json()["kind"] == "answer"
+    (e,) = list(rig.real.events("llm_spend"))
+    assert e.data["usd"] == pytest.approx(3000 * PRICE_IN + 200 * PRICE_OUT)  # the usage, not the worst case
+
+
+def test_a_call_is_blocked_when_spent_plus_one_worst_case_would_pass_the_cap(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, FakeAsk(cost=0.001), rate=50, cap=0.03)
+    assert rig.post().json()["kind"] == "answer"  # spent 0 + worst (about 0.01) fits
+    rig.ask.cap_usd = 0.001 + 0.005  # spent is under the cap, but spent + one worst case is not
+    body = rig.post().json()
+    assert body["kind"] == "budget" and BUDGET in body["answer"].lower() and len(rig.llm.calls) == 1
+
+
+def test_the_budget_message_is_plain_and_the_panel_links_the_audit_page(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, calls=0)
+    assert rig.post().json()["answer"].lower().startswith("budget used for today")
+    assert rig.llm.calls == []
+
+
+def test_no_key_writes_no_spend_event_and_never_flips_to_budget(tmp_path: Path) -> None:
+    from mercatrix.secrets import Secrets
+
+    rig = Rig(tmp_path, ask_mod.make_ask_llm(Secrets(role="web")), rate=1000, calls=3)  # type: ignore[arg-type]
+    kinds = {rig.ask.answer("q", f"v{i}").kind for i in range(10)}
+    assert kinds == {"cannot"} and rig.kinds() == []
+
+
+def test_a_non_anthropic_exception_fails_closed_logs_and_charges_the_worst_case(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    rig = Rig(tmp_path, FakeAsk(RuntimeError("boom")))
+    with caplog.at_level(logging.WARNING, logger="mercatrix.ask"):
+        r = rig.post()
+    assert r.status_code == 200 and r.json()["kind"] == "cannot" and r.json()["answer"].startswith(CANNOT)
+    assert any("RuntimeError" in x.getMessage() for x in caplog.records)
+    (e,) = list(rig.real.events("llm_spend"))
+    assert e.data["usd"] == pytest.approx(ask_mod._attempt_worst_usd(ask_mod.SYSTEM, rig.llm.calls[0][1]))
+
+
+def test_eight_threads_at_the_cap_never_call_the_llm_more_often_than_the_cap_allows(tmp_path: Path) -> None:
+    import queue
+    import threading
+
+    release = threading.Event()
+
+    class Slow(FakeAsk):
+        def ask(self, system: str, user: str) -> tuple[str | None, Usd, str]:
+            self.calls.append((system, user))
+            assert release.wait(10)  # the call is in flight until the others have been answered
+            return json.dumps(self.reply), Usd(0.001), "end_turn"
+
+    rig = Rig(tmp_path, Slow(), rate=100)
+    worst = ask_mod._attempt_worst_usd(ask_mod.SYSTEM, ask_mod.AskPanel._context(
+        rig.ask, RECORDS, {"state": "running", "trading_state": "ACTIVE"}, "why did you hold BTC?")[0])
+    rig.ask.cap_usd = worst * 3.5  # room for three worst cases at once, not four
+    out: queue.Queue[Any] = queue.Queue()
+    ts = [threading.Thread(target=lambda i=i: out.put(rig.ask.answer("why did you hold BTC?", f"v{i}")))
+          for i in range(8)]
+    for t in ts:
+        t.start()
+    early = [out.get(timeout=10) for _ in range(5)]  # these come back while three calls are still in flight
+    assert {r.kind for r in early} == {"budget"}
+    release.set()
+    for t in ts:
+        t.join(10)
+    assert len(rig.llm.calls) == 3

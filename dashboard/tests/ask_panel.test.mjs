@@ -62,7 +62,7 @@ test("answer text is text: markup in it never becomes an element", async () => {
 test("cannot answer, budget used, rate limit and a down API each show a plain message", async () => {
   for (const [res, want] of [
     [reply(200, { answer: "I cannot answer that from my records.", cited_seqs: [], cannot_answer: true, kind: "cannot" }), "I cannot answer that from my records."],
-    [reply(200, { answer: "Budget used, try later.", cited_seqs: [], cannot_answer: false, kind: "budget" }), "Budget used, try later."],
+    [reply(200, { answer: "Budget used for today. Try again after 00:00 UTC.", cited_seqs: [], cannot_answer: false, kind: "budget" }), "Budget used for today."],
     [reply(429, { detail: "rate limit" }, { "Retry-After": "17" }), "Wait 17 seconds"],
     [reply(500, {}), "HTTP 500"],
     [new Error("offline"), "Could not reach the agent API: offline"],
@@ -71,7 +71,8 @@ test("cannot answer, budget used, rate limit and a down API each show a plain me
     const root = renderAsk(PAPER, rig(res).fetchFn);
     await ask(root, "q");
     assert.ok(textOf(root).includes(want), `${want} in ${textOf(root)}`);
-    assert.equal(find(root, (n) => n.tag === "a").length, 0);
+    const links = find(root, (n) => n.tag === "a").map((a) => [textOf(a), a.attrs.href]);
+    assert.deepEqual(links, want.startsWith("Budget used") ? [["HCS audit page", "#audit"]] : []);
   }
 });
 
