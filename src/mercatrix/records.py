@@ -5,12 +5,13 @@ after ticket 1a needs its own lane 1 ticket. HcsLog (LIVE) and JsonlLog (PAPER) 
 bytes this module makes, so both logs carry the same bytes.
 
 Field keys (R51): v t ph m k mc ref f u d b a s q why cl oid tx tk tkn rh st cz rv,
-plus id (UAID), code, lat, sp, sxg, src1, tsl, ri (run id), rid, rph; `state` adds fr to cz who.
+plus id (UAID short ref, R48), code, lat, sp, sxg, src1, tsl, ri (run id), rid, rph; `state` adds fr to cz who.
 None values are left out. why, cl and code are cut to a byte limit at a character boundary.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import typing
 from collections.abc import Mapping
@@ -73,6 +74,12 @@ def encode_fields(fields: Mapping[str, object]) -> bytes:
     return out
 
 
+def uaid_ref(uaid: str) -> str:
+    """R48 (Q-01a-1 A): the short Agent ID ref on every record but `identity`: first 8 hex of
+    sha256(UAID). A reader checks it against the full UAID in the `identity` record."""
+    return hashlib.sha256(uaid.encode("utf-8")).hexdigest()[:8]
+
+
 def cut_bytes(text: str | None, limit: int) -> str | None:
     """Cut text to at most `limit` UTF-8 bytes, at a character boundary."""
     if text is None:
@@ -122,7 +129,7 @@ def _decision_fields(d: Decision, uaid: str) -> dict[str, object]:
     f: dict[str, object] = {
         "k": d.kind.value,
         "m": d.market,
-        "id": uaid,
+        "id": uaid_ref(uaid),
         "code": cut_bytes(d.code, CODE_MAX_BYTES),
         "why": cut_bytes(d.reason, WHY_MAX_BYTES),
         "cl": cut_bytes(d.clause, CL_MAX_BYTES),
@@ -168,14 +175,14 @@ def encode(r: RecordFields, policy_hash_hex: str, uaid: str, extras: dict[str, o
             "cz": r.cause,
             "who": r.who,
             "why": cut_bytes(r.detail, WHY_MAX_BYTES),
-            "id": uaid,
+            "id": uaid_ref(uaid),
         }
         default_t = r.at
     elif isinstance(r, ConfigRecord):
-        core = {"k": "config", "run": r.run_id, "cfg": r.summary, "id": uaid}
+        core = {"k": "config", "run": r.run_id, "cfg": r.summary, "id": uaid_ref(uaid)}
         default_t = None
     elif isinstance(r, IdentityRecord):
-        core = {"k": "identity", "id": r.uaid}
+        core = {"k": "identity", "id": r.uaid}  # the one record with the full UAID
         default_t = None
     else:
         raise UnknownRecordKind("unknown record type")

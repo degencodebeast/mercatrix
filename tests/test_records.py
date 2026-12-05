@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import typing
 from datetime import UTC, datetime, timedelta
@@ -36,6 +37,7 @@ from mercatrix.records import (
     config_summary,
     encode,
     encode_fields,
+    uaid_ref,
 )
 
 NINE = {"quote", "reprice", "hold", "refuse", "pull", "take", "state", "config", "identity"}
@@ -65,7 +67,7 @@ def test_record_kinds() -> None:
 # - oid, tx on a market record: at most 2 live own orders per market (one bid, one ask; a Reprice cancels
 #   before it places, E7). On `state` leave_orders: at most 4 in total (capital cap USD 4 / unit USD 1).
 # - ref: at most 3 Reference venues per market, short ids (sketch: `ref` short) of <= 32 chars.
-# - UAID: longer than a real HCS-14 UAID (see UAID above).
+# - UAID: longer than a real HCS-14 UAID (see UAID above); only the identity record carries it in full.
 # Fields per kind follow the sketch: cl on Refuse/Pull (and Hold gates), tk/tkn/sp/sxg on Take and the
 # venue_seed/take_path_off/check_mapping Holds, rv on Take and first Quote, rid/rph on Reprice.
 LONG_WHY = "\u00e9" * 400  # 2-byte chars, cut by bytes
@@ -154,7 +156,10 @@ def test_record_under_1024() -> None:
         assert n < MAX_RECORD_BYTES, (k, n)
     # the kind in the bytes comes from the type
     assert json.loads(encode(sc, HASH, UAID, {}))["k"] == "state"
-    print(sizes)
+    # full UAID only in the identity record; every other record carries the short ref (R48)
+    assert json.loads(encode(IdentityRecord(uaid=UAID), h, UAID, {}))["id"] == UAID
+    assert json.loads(encode(sc, HASH, UAID, {}))["id"] == uaid_ref(UAID)
+    assert json.loads(encode(cfg, h, UAID, {}))["id"] == uaid_ref(UAID)
 
 
 def test_record_over_size_raises() -> None:
@@ -191,7 +196,7 @@ def test_decision_record_fields() -> None:
     assert r["k"] == "quote"
     assert r["m"] == "m1"
     assert r["ph"] == HASH[:8]
-    assert r["id"] == UAID
+    assert r["id"] == uaid_ref(UAID) == hashlib.sha256(UAID.encode()).hexdigest()[:8]
     assert r["ri"] == "01a21f39"
     assert r["t"] == "2026-12-05T12:00:00Z"
     assert r["mc"] == "ADJUSTABLE"
