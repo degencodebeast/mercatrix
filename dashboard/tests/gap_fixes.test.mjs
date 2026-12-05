@@ -66,7 +66,11 @@ test("25-3: the verdict and the diff line never both claim a different Match cla
     assert.equal(claims[0], m);
   }
   const mixed = paras(renderAnswer(answer("ADJUSTABLE", "DIFFERENT", "quote"), [], false)).join(" | ");
-  assert.match(mixed, /Rejected reference, match class: DIFFERENT/);
+  assert.match(mixed, /Rejected reference \(DIFFERENT\)/); // no name in the response: the plain fallback
+  const named = answer("ADJUSTABLE", "DIFFERENT", "quote");
+  named.diff.ref_venue = "polymarket";
+  named.diff.ref_title = "Will Bitcoin dip to $60,000 in December?";
+  assert.match(paras(renderAnswer(named, [], false)).join(" | "), /Rejected reference: Polymarket Will Bitcoin dip to \$60,000 in December\? \(DIFFERENT\)/);
 });
 
 test("25-3: an unread answer (no match) shows no Match class at all", () => {
