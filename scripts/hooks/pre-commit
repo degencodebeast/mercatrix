@@ -1,33 +1,56 @@
 #!/usr/bin/env bash
-# Refuses a commit that stages a binary file, a file over 1 MB, or a file that matches a
-# private-string pattern. Patterns: <git common dir>/info/private-strings, one ERE per line
-# (not versioned). Fails closed when that file is missing.
-set -u
+# Refuses a commit that stages a binary file, a file over 1 MB, or a file (content or path)
+# that matches a private-string pattern. Patterns: <git common dir>/info/private-strings,
+# one extended regex per line, case-insensitive (not versioned). Fails closed: a missing or
+# invalid patterns file, or any failed git or grep step, refuses the commit.
+set -u -o pipefail
 MAX_BYTES=1048576
 hook_dir=$(dirname "$0")
 patterns=$(bash "$hook_dir/_patterns.sh") || exit 1
 trap 'rm -f "$patterns"' EXIT
+
+# matches <stdin>: 0 = match, 1 = no match, anything else = error (refuse)
+matches() {
+    grep -q -i -E -f "$patterns"
+}
+
 fail=0
-# binary files: numstat prints "-<TAB>-" for them
-bins=$(git diff --cached --numstat --diff-filter=ACMR | awk -F'\t' '$1=="-" && $2=="-" {print $3}')
+staged=$(git diff --cached --name-only -z --diff-filter=ACMR | tr '\0' '\n') || { echo "pre-commit: git diff failed" >&2; exit 1; }
+numstat=$(git diff --cached --numstat --diff-filter=ACMR) || { echo "pre-commit: git diff failed" >&2; exit 1; }
+bins=$(printf '%s\n' "$numstat" | awk -F'\t' '$1=="-" && $2=="-" {print $3}')
 if [ -n "$bins" ]; then
     echo "pre-commit: binary file refused:" >&2
-    echo "$bins" | sed 's/^/  /' >&2
+    printf '%s\n' "$bins" | sed 's/^/  /' >&2
     fail=1
 fi
-git diff --cached --name-only -z --diff-filter=ACMR | while IFS= read -r -d '' f; do
-    size=$(git cat-file -s ":$f")
+while IFS= read -r f; do
+    [ -z "$f" ] && continue
+    if ! size=$(git cat-file -s ":$f"); then
+        echo "pre-commit: cannot read staged size of: $f" >&2
+        fail=1
+        continue
+    fi
     if [ "$size" -gt "$MAX_BYTES" ]; then
         echo "pre-commit: file over 1 MB refused: $f ($size bytes)" >&2
-        echo x
+        fail=1
     fi
-    if git show ":$f" | grep -q -E -f "$patterns"; then
+    git show ":$f" | matches
+    rc=$?
+    if [ $rc -eq 0 ]; then
         echo "pre-commit: private string found in: $f" >&2
-        echo x
+        fail=1
+    elif [ $rc -ne 1 ]; then
+        echo "pre-commit: content scan failed for: $f" >&2
+        fail=1
     fi
-done | grep -q x && fail=1
-if git diff --cached --name-only --diff-filter=ACMR | grep -q -E -f "$patterns"; then
-    echo "pre-commit: private string found in a file path" >&2
-    fail=1
-fi
+    printf '%s\n' "$f" | matches
+    rc=$?
+    if [ $rc -eq 0 ]; then
+        echo "pre-commit: private string found in a file path: $f" >&2
+        fail=1
+    elif [ $rc -ne 1 ]; then
+        echo "pre-commit: path scan failed for: $f" >&2
+        fail=1
+    fi
+done <<< "$staged"
 exit $fail

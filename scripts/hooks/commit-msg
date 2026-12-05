@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # Refuses a commit message that matches a private-string pattern (see pre-commit).
+# grep exit 2 (error) refuses too.
 set -u
 hook_dir=$(dirname "$0")
 patterns=$(bash "$hook_dir/_patterns.sh") || exit 1
 trap 'rm -f "$patterns"' EXIT
-if grep -q -E -f "$patterns" "$1"; then
+grep -q -i -E -f "$patterns" "$1"
+rc=$?
+if [ $rc -eq 0 ]; then
     echo "commit-msg: private string found in the commit message" >&2
+    exit 1
+elif [ $rc -ne 1 ]; then
+    echo "commit-msg: message scan failed (commit refused)" >&2
     exit 1
 fi
 exit 0
