@@ -116,13 +116,15 @@ def _vol(p: Policy) -> EwmaVol:
 
 def make_feeds(p: Policy, rt: RuntimeConfig, transport: httpx.BaseTransport | None = None) -> FeedHub:
     """Real read-only feeds. `transport` is for tests (httpx.MockTransport); None uses the network."""
+    from mercatrix.feeds._http import deadline_transport
     from mercatrix.feeds.chainlink import ChainlinkSpot
     from mercatrix.feeds.deribit import DeribitFeed
     from mercatrix.feeds.polymarket import PolymarketFeed
     from mercatrix.feeds.price_model import PriceModelFeed
     from mercatrix.feeds.saucerswap import SaucerSwapSpot
 
-    client = httpx.Client(transport=transport, timeout=p.net_timeout_s)
+    client = httpx.Client(transport=transport if transport is not None else deadline_transport(),
+                          timeout=p.net_timeout_s)
     return FeedHub([
         DeribitFeed(client, p.net_timeout_s),
         PriceModelFeed("HBAR", ChainlinkSpot(client, p.net_timeout_s), _vol(p)),

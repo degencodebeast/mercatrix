@@ -99,7 +99,10 @@ class PriceModelFeed:
         _check_key(self.asset, self.venue, req)
         with parsing(self.venue):
             t_years = (req.target_time - read.read_at).total_seconds() / YEAR_S
-            p = digital_prob(read.price_usd, req.strike, self.vol.sigma, t_years)
+            sigma = self.vol.sigma
+            p = digital_prob(read.price_usd, req.strike, sigma, t_years)
+            if not (math.isfinite(sigma) and math.isfinite(p)):
+                raise FeedError(f"{self.venue}: model output is not finite")
             return RefQuote(
                 key=req.key, yes_prob=Prob(p), depth_usd=Usd(0.0),  # no book: depth 0 [I]
                 read_at=read.read_at, venue_ts=read.venue_ts, ts_source=read.ts_source,
