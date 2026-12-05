@@ -312,3 +312,43 @@ def test_record_size_worst_case_refs() -> None:
         raw = encode(d, "f" * 64, "uaid:paper:x", {"t": T0, "ri": "01a21f39", "rv": {"v": "proceed", "c": "z" * 60},
                                                   **ex})
         assert len(raw) < 1024, len(raw)
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, -0.01, 1.01])
+def test_bad_quote_adds_nothing(bad: float) -> None:
+    """A non-finite or out-of-range price, or a non-finite model_u, makes that quote unusable; it never gives
+    F = 0 with u = 0 and never hides the other quotes."""
+    ids = [ident(DERIBIT, MatchClass.SAME), ident(HBAR, MatchClass.ADJUSTABLE)]
+    assert fair_price(M, ids[:1], [quote(DERIBIT, bad)], None, T0) is None
+    f = fair_price(M, ids, [quote(DERIBIT, bad), quote(HBAR, 0.60, model_u=0.03)], None, T0)
+    assert f is not None and f.fair == pytest.approx(0.60) and f.sources == (HBAR,)
+    if not math.isfinite(bad) or bad < 0:
+        g = fair_price(M, ids, [quote(DERIBIT, 0.40), quote(HBAR, 0.60, model_u=bad)], None, T0)
+        assert g is not None and g.sources == (DERIBIT,) and g.fair == pytest.approx(0.40)
+
+
+def test_sigma_f_decays_with_elapsed_time() -> None:
+    """R54-style EWMA over elapsed time: the same past jump weighs less after a long quiet gap."""
+    ids = [ident(DERIBIT, MatchClass.SAME)]
+    f1 = fair_price(M, ids, [quote(DERIBIT, 0.40)], None, T0)
+    jump = fair_price(M, ids, [quote(DERIBIT, 0.60)], f1, T0 + timedelta(seconds=10))
+    assert jump is not None
+    soon = fair_price(M, ids, [quote(DERIBIT, 0.60)], jump, T0 + timedelta(seconds=20))
+    later = fair_price(M, ids, [quote(DERIBIT, 0.60)], jump, T0 + timedelta(hours=12))
+    assert soon is not None and later is not None
+    assert later.sigma_f < soon.sigma_f < jump.sigma_f + 1e-12
+    assert later.sigma_f == SIGMA_F_FLOOR  # twelve half-lives later the jump is forgotten
+
+
+def test_price_book_same_time_replaces() -> None:
+    """One entry per time: a same-time update replaces, so it never evicts older history."""
+    b = PriceBook(max_len=2)
+    b.update(_f(T0, 0.30))
+    b.update(_f(T0 + timedelta(seconds=10), 0.40))
+    b.update(_f(T0 + timedelta(seconds=10), 0.45))
+    assert b.since(M) == T0 and b.latest(M).fair == 0.45  # type: ignore[union-attr]
+
+
+def test_u_at_age_nan_is_full_uncertainty() -> None:
+    f = FairPrice(M, Prob(0.4), Prob(math.nan), 0.001, (HBAR,), T0)
+    assert u_at_age(f, 60.0, P) == 1.0

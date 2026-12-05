@@ -48,7 +48,18 @@ _USABLE = (MatchClass.SAME, MatchClass.ADJUSTABLE)
 
 
 def _clip(x: float, lo: float = 0.0, hi: float = U_MAX) -> Prob:
+    """Clip to [lo, hi]; NaN gives hi (for u: full uncertainty, never zero)."""
+    if math.isnan(x):
+        return Prob(hi)
     return Prob(min(hi, max(lo, x)))
+
+
+def _quote_ok(q: RefQuote) -> bool:
+    """A price outside [0, 1] or not finite, or a model_u that is negative or not finite, makes the quote
+    unusable: it adds nothing (fail closed), never F = 0 with u = 0."""
+    if not (math.isfinite(q.yes_prob) and 0.0 <= q.yes_prob <= 1.0):
+        return False
+    return q.model_u is None or (math.isfinite(q.model_u) and q.model_u >= 0.0)
 
 
 def _widen(u: float, sigma_f: float, age_s: float) -> Prob:
@@ -95,7 +106,7 @@ def fair_price(
     prior_sigma = prev.sigma_f if prev is not None else SIGMA_F_FLOOR
     for q in quotes:
         r = usable.get(q.key)
-        if r is None or q.key in seen:
+        if r is None or q.key in seen or not _quote_ok(q):
             continue
         seen.add(q.key)
         base = (q.model_u or 0.0) + _basis_u(r)
