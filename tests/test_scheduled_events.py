@@ -241,7 +241,7 @@ def test_the_shipped_policies() -> None:
 def test_the_live_fomc_date_is_marked_inferred() -> None:
     text = LIVE_POLICY.read_text()
     i = text.index("\nscheduled_events = ")
-    assert "[I]" in text[max(0, i - 400) : i]
+    assert "[I: time not on the Fed page]" in text[max(0, i - 500) : i]
 
 
 def test_widen_is_strictly_wider_than_the_base_quote() -> None:
