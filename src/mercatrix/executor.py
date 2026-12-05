@@ -265,20 +265,21 @@ class Executor:
         self._cancel(intents, None)
 
     def _cancel_or_halt(self, intents: Sequence[IntentId], why: str) -> None:
-        """Error path: cancel each id once. A cancel that raises, is REJECTED or UNKNOWN queues a HALT
-        `reconcile_mismatch` (the agent applies it in the same tick); nothing is retried."""
+        """Error path: cancel each id once; nothing is retried. Q-03-7, R15: a REJECTED cancel leaves the order in
+        its prior state (the ledger reopens it to OPEN; the next tick may cancel again, reconcile sees a fill). Only
+        an UNKNOWN result or an exception queues a HALT `reconcile_mismatch` (the agent applies it this tick)."""
         for i in intents:
             try:
                 o = self.ledger.order(i)
                 self.ledger.before_cancel(i, self.clock(), None)
                 r = self._cancel_send(i, o.market)
                 self.ledger.on_cancel_result(i, r, self.clock())
-                ok = r.status == "ACCEPTED"
-            except Exception:  # noqa: BLE001 - any failure here is a failed cancel
-                ok = False
-            if not ok:
+                known = r.status != "UNKNOWN"  # ACCEPTED: pending cancel; REJECTED: back to OPEN (R15)
+            except Exception:  # noqa: BLE001 - the cancel's outcome is not known
+                known = False
+            if not known:
                 self._halts.append(("reconcile_mismatch",
-                                    f"leg error ({why}): cancel of placed leg {i} failed or unknown"))
+                                    f"leg error ({why}): cancel of placed leg {i} raised or is unknown"))
 
     def take_halts(self) -> list[tuple[CauseTag, str]]:
         """HALTs the executor asks for (drained once). The agent turns each into risk.halt and a `state` record."""
