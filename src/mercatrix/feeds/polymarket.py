@@ -8,7 +8,8 @@ asks descend, so the best level is the LAST element.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -24,6 +25,20 @@ CLOB_URL = "https://clob.polymarket.com"
 DIP_60K_SLUG = "will-bitcoin-dip-to-60k-in-december-2026"
 FED_SLUG = "will-there-be-no-change-in-fed-interest-rates-after-the-december-2026-meeting-20260729232808635"
 DEFAULT_SLUGS = (DIP_60K_SLUG, FED_SLUG)
+
+# What parsing an untrusted reply can raise. Anything else is a bug and must surface.
+PARSE_ERRORS: tuple[type[Exception], ...] = (
+    ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError, OSError,
+)
+
+
+@contextmanager
+def parsing(what: str) -> Iterator[None]:
+    """Turn a parse failure of venue data into FeedError, keeping the original error as the cause."""
+    try:
+        yield
+    except PARSE_ERRORS as exc:
+        raise FeedError(f"polymarket: bad {what}: {type(exc).__name__}") from exc
 
 
 @dataclass(frozen=True)
@@ -52,11 +67,14 @@ def _parse_time(s: object) -> datetime | None:
 
 def _yes_token(row: dict[str, Any]) -> str | None:
     try:
-        outcomes = json.loads(row.get("outcomes") or "[]")
-        tokens = json.loads(row.get("clobTokenIds") or "[]")
-        i = [str(o).lower() for o in outcomes].index("yes")
-        return str(tokens[i])
-    except (ValueError, IndexError, TypeError):
+        with parsing("clobTokenIds"):
+            outcomes = json.loads(row.get("outcomes") or "[]")
+            tokens = json.loads(row.get("clobTokenIds") or "[]")
+            if not isinstance(outcomes, list) or not isinstance(tokens, list):
+                return None
+            i = [str(o).lower() for o in outcomes].index("yes")
+            return str(tokens[i])
+    except FeedError:
         return None
 
 
@@ -65,8 +83,9 @@ def _best(levels: object) -> tuple[float, float] | None:
         return None
     last = levels[-1]
     try:
-        price, size = float(last["price"]), float(last["size"])
-    except (KeyError, TypeError, ValueError):
+        with parsing("book level"):
+            price, size = float(last["price"]), float(last["size"])
+    except FeedError:
         return None
     return (price, size) if 0.0 < price < 1.0 and size > 0 else None
 
@@ -105,18 +124,23 @@ class PolymarketFeed:
             row = next((r for r in rows if isinstance(r, dict) and r.get("slug") == slug), None)
             if row is None or not isinstance(row.get("description"), str):
                 continue  # market gone or no rules: not a reference
-            out[slug] = _GammaMarket(
-                ref=RefMarket(
-                    venue="polymarket",
-                    key=RefKey(venue="polymarket", market=slug, strike_or_bucket=None),
-                    title=str(row.get("question") or slug),
-                    rules_text=row["description"],
-                    close_time=_parse_time(row.get("endDate")),
-                    is_mirror=False,
-                ),
-                yes_token=_yes_token(row),
-            )
+            with parsing("Gamma market"):
+                out[slug] = self._gamma_market(slug, row)
         return out
+
+    @staticmethod
+    def _gamma_market(slug: str, row: dict[str, Any]) -> _GammaMarket:
+        return _GammaMarket(
+            ref=RefMarket(
+                venue="polymarket",
+                key=RefKey(venue="polymarket", market=slug, strike_or_bucket=None),
+                title=str(row.get("question") or slug),
+                rules_text=row["description"],
+                close_time=_parse_time(row.get("endDate")),
+                is_mirror=False,
+            ),
+            yes_token=_yes_token(row),
+        )
 
     def _gamma(self) -> dict[str, _GammaMarket]:
         now = self._clock()
@@ -148,7 +172,11 @@ class PolymarketFeed:
             except FeedError as exc:
                 books[slug] = _Book(None, 0.0, None, str(exc))
                 continue
-            books[slug] = self._parse_book(body)
+            try:
+                with parsing("CLOB book"):
+                    books[slug] = self._parse_book(body)
+            except FeedError as exc:
+                books[slug] = _Book(None, 0.0, None, str(exc))
         self._books, self._read_at = books, self._clock()
 
     @staticmethod
@@ -157,9 +185,10 @@ class PolymarketFeed:
             return _Book(None, 0.0, None, "unexpected book shape")
         ts = body.get("timestamp")
         try:
-            venue_ts = datetime.fromtimestamp(int(str(ts)) / 1000.0, UTC) if ts is not None else None
-        except ValueError:
-            venue_ts = None
+            with parsing("book timestamp"):
+                venue_ts = datetime.fromtimestamp(int(str(ts)) / 1000.0, UTC) if ts is not None else None
+        except FeedError as exc:
+            return _Book(None, 0.0, None, str(exc))  # no trusted venue time: not a usable quote
         bid, ask = _best(body.get("bids")), _best(body.get("asks"))
         if bid is None or ask is None:
             return _Book(None, 0.0, venue_ts, "one-sided or empty book")

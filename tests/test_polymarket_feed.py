@@ -115,3 +115,52 @@ def test_gamma_reread_after_metadata_refresh() -> None:
     feed.markets()
     assert len(hits) == 4
     assert GAMMA_URL.startswith("https://") and CLOB_URL.startswith("https://")
+
+
+# --- gate 08 B2: no non-FeedError escapes the feed or FeedHub ---------------------------------------
+
+
+def _gamma(clob_ids: object, book: dict[str, object] | None = None) -> httpx.Client:
+    def route(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "gamma-api.polymarket.com":
+            slug = req.url.params["slug"]
+            return httpx.Response(200, json=[{"slug": slug, "question": "q", "description": "rules",
+                                              "endDate": "2026-12-31T12:00:00Z",
+                                              "outcomes": '["Yes","No"]', "clobTokenIds": clob_ids}])
+        return httpx.Response(200, json=book or {})
+
+    return httpx.Client(transport=httpx.MockTransport(route))
+
+
+def test_gamma_dict_token_ids_no_crash() -> None:
+    from mercatrix.feeds.hub import FeedHub
+
+    hub = FeedHub([PolymarketFeed(_gamma('{"a":"1"}'), 1.0)])
+    assert {m.key.market for m in hub.markets()} == {DIP_60K_SLUG, FED_SLUG}  # rules still usable
+    key = RefKey("polymarket", DIP_60K_SLUG, None)
+    hub.poll([RefRequest(key, NOW, None)])  # no YES token: that key fails, nothing raises
+    assert hub.latest(key) is None
+
+
+@pytest.mark.parametrize("ts", ["99999999999999999999", "-99999999999999999999", "1e400", "nan"])
+def test_clob_huge_timestamp_no_crash(ts: str) -> None:
+    from mercatrix.feeds.hub import FeedHub
+
+    book = {"timestamp": ts, "bids": [{"price": "0.4", "size": "10"}], "asks": [{"price": "0.6", "size": "10"}]}
+    hub = FeedHub([PolymarketFeed(_gamma('["1","2"]', book), 1.0)])
+    key = RefKey("polymarket", DIP_60K_SLUG, None)
+    hub.poll([RefRequest(key, NOW, None)])
+    assert hub.is_stale(key, NOW, Policy(mode="PAPER"))  # a bad venue time is not a usable quote
+
+
+@pytest.mark.parametrize("bad", [None, 7, "x", [1, 2], {"bids": "x", "asks": {"a": 1}}, {"bids": [None]}])
+def test_bad_book_shapes_are_feed_errors(bad: object) -> None:
+    def route(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "clob.polymarket.com":
+            return httpx.Response(200, json=bad)
+        return poly_router(req)
+
+    feed = _feed(route)
+    feed.refresh()
+    with pytest.raises(FeedError):
+        feed.quote(RefRequest(RefKey("polymarket", FED_SLUG, None), NOW, None))
