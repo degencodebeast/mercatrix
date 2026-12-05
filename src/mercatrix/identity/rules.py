@@ -9,7 +9,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import UTC, datetime
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Literal
 
 from mercatrix.domain import (
@@ -23,6 +24,7 @@ from mercatrix.domain import (
     TextHash,
     Usd,
 )
+from mercatrix.llm import worst_case_usd
 from mercatrix.store import StoreEvent
 
 if TYPE_CHECKING:
@@ -30,9 +32,8 @@ if TYPE_CHECKING:
     from mercatrix.secrets import Secrets
     from mercatrix.store import Store
 
-# Worst case of one Sonnet 5.5 read, checked against the cap BEFORE the call: about 3000 input
-# tokens at USD 2/M plus max_tokens 2000 at USD 10/M = 0.026 [I; prices from the P3 prototype].
-READ_ESTIMATE_USD = 0.03
+# A failed call is kept in the Store; the same text is called again only after this long [I].
+FAILED_RETRY_AFTER = timedelta(hours=1)
 
 # Problem codes (first element of ReadResult.problems when there is no usable read).
 NO_LLM_KEY = "no_llm_key"  # R122
@@ -105,8 +106,9 @@ class RuleBook:
     """Owner of the LLM rule cache (R59; persisted as `rule_read` events: parsed fields and gate
     problems only, no prompt history). Writes `rule_text` (R101) when `record_texts` is True.
 
-    A failed call (no read) is remembered in memory only, so one text costs at most one failed
-    call per process and a restart retries it.
+    The spend cap is checked against the worst case of the prompt BEFORE the call (gate 08 M2). A failed
+    call (no read) is charged and kept in the Store with its time: a restart does not call again, and the
+    same text is retried only after FAILED_RETRY_AFTER (gate 08 M3).
     """
 
     def __init__(
@@ -116,17 +118,24 @@ class RuleBook:
         store: Store,
         record_texts: bool,
         max_gap_h: float = 72.0,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.reader = reader
         self.spend = spend
         self.store = store
         self.record_texts = record_texts
         self.max_gap_h = max_gap_h
+        self.clock = clock
         self._cache: dict[TextHash, tuple[RuleRead, tuple[str, ...]]] = {}
-        self._failed: dict[TextHash, ReadResult] = {}
+        self._failed: dict[TextHash, tuple[datetime, tuple[str, ...]]] = {}
         for e in store.events("rule_read"):
             h = TextHash(str(e.data["h"]))
-            self._cache[h] = (RuleRead.model_validate(e.data["read"]), tuple(e.data["problems"]))  # type: ignore[arg-type]
+            problems = tuple(str(x) for x in e.data["problems"])  # type: ignore[attr-defined]
+            if e.data["read"] is None:
+                self._failed[h] = (e.at, problems)
+            else:
+                self._failed.pop(h, None)
+                self._cache[h] = (RuleRead.model_validate(e.data["read"]), problems)
         self._texts_seen: set[tuple[str, str, str]] = {
             (str(e.data["h"]), str(e.data["venue"]), str(e.data["key"])) for e in store.events("rule_text")
         }
@@ -149,23 +158,26 @@ class RuleBook:
         hit = self._cache.get(h)
         if hit is not None:
             return ReadResult(text_hash=h, read=hit[0], problems=hit[1], cost_usd=Usd(0.0), stop_reason="cached")
-        if h in self._failed:
-            return self._failed[h]
-        if not self.spend.can_spend(Usd(READ_ESTIMATE_USD)):
+        now = self.clock()
+        failed = self._failed.get(h)
+        if failed is not None and now - failed[0] < FAILED_RETRY_AFTER:
+            return ReadResult(text_hash=h, read=None, problems=failed[1], cost_usd=Usd(0.0), stop_reason="cached")
+        if not self.spend.can_spend(worst_case_usd(title, text, venue_metadata)):
             return ReadResult(text_hash=h, read=None, problems=(LLM_CAP,), cost_usd=Usd(0.0), stop_reason=LLM_CAP)
         read, cost, stop = self.reader.read(title, text, venue_metadata)
         self.spend.record(cost)
         if read is None:
-            code = NO_LLM_KEY if stop == NO_LLM_KEY else LLM_FAIL
-            failed = ReadResult(
-                text_hash=h, read=None, problems=(code, f"stop_reason {stop}"), cost_usd=cost, stop_reason=stop
-            )
-            self._failed[h] = failed
-            return failed
+            if stop == NO_LLM_KEY:  # no call was made: nothing to keep
+                return ReadResult(text_hash=h, read=None, problems=(NO_LLM_KEY,), cost_usd=cost, stop_reason=stop)
+            problems_f = (LLM_FAIL, f"stop_reason {stop}")
+            self._failed[h] = (now, problems_f)
+            self.store.append(StoreEvent("rule_read", now, {"h": h, "read": None, "problems": list(problems_f)}))
+            return ReadResult(text_hash=h, read=None, problems=problems_f, cost_usd=cost, stop_reason=stop)
         problems = tuple(check_read(read, title, text))
         self._cache[h] = (read, problems)
+        self._failed.pop(h, None)
         self.store.append(StoreEvent(
-            "rule_read", datetime.now(UTC), {"h": h, "read": read.model_dump(mode="json"), "problems": list(problems)}
+            "rule_read", now, {"h": h, "read": read.model_dump(mode="json"), "problems": list(problems)}
         ))
         return ReadResult(text_hash=h, read=read, problems=problems, cost_usd=cost, stop_reason=stop)
 
@@ -246,8 +258,8 @@ def classify(venue: RuleRead, ref: RuleRead | None, max_gap_h: float) -> tuple[M
         if tv is None or tr is None:
             return MatchClass.DIFFERENT, ["period end missing"]
         if tv != tr or v.reference_period != r.reference_period:
-            return MatchClass.DIFFERENT, [f"period end {v.observation_time_utc} vs {r.observation_time_utc} "
-                                          "(other period)"]
+            clause = f"period end {v.observation_time_utc} vs {r.observation_time_utc} (other period)"
+            return MatchClass.DIFFERENT, [clause]
     elif v.reference_period != r.reference_period:
         return MatchClass.DIFFERENT, [f"reference period {v.reference_period} vs {r.reference_period}"]
 

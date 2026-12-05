@@ -9,13 +9,13 @@ from identity_fakes import HAND, TEXTS, FakeRuleReader, hand_read, recorded
 
 from mercatrix.domain import MarketId, MatchClass, RefKey, Usd
 from mercatrix.identity.rules import (
-    READ_ESTIMATE_USD,
     RuleBook,
     SpendMeter,
     cache_key,
     check_read,
     classify,
 )
+from mercatrix.llm import worst_case_usd
 from mercatrix.store import SqliteStore
 
 MAX_GAP_H = float(HAND["max_gap_h"])
@@ -197,9 +197,9 @@ def test_spend_meter_buckets_and_cap(tmp_path: Path) -> None:
 def test_cap_reached_no_llm_call(tmp_path: Path) -> None:
     store = _store(tmp_path)
     meter = SpendMeter(store, "agent", Usd(4.0))
-    meter.record(Usd(4.0 - READ_ESTIMATE_USD / 2))
-    reader = FakeRuleReader()
     row = TEXTS["prism_btc_dec16"]
+    meter.record(Usd(4.0 - worst_case_usd(row["title"], row["text"], {}) / 2))
+    reader = FakeRuleReader()
     res = RuleBook(reader, meter, store, False).get_or_read(row["title"], row["text"], {}, "prism", MarketId("m1"))
     assert reader.calls == []
     assert res.read is None and res.problems == ("llm_cap",)
@@ -225,3 +225,21 @@ def test_any_time_different_months_not_same() -> None:
     no_time = dec.model_copy(update={"observation_time_utc": None})
     assert classify(dec, no_time, MAX_GAP_H)[0] == MatchClass.DIFFERENT
     assert classify(dec, dec, MAX_GAP_H)[0] == MatchClass.SAME
+
+
+def test_cap_never_exceeded(tmp_path: Path) -> None:
+    """Gate 08 M2: the cap check uses the worst case of THIS prompt (length and max_tokens), before the call."""
+    store = _store(tmp_path)
+    meter = SpendMeter(store, "agent", Usd(4.0))
+    meter.record(Usd(3.96))
+    reader = FakeRuleReader()
+    long_text = "Resolves YES at 60,000. " * 8000  # about 190 kB: worst case far above the USD 0.04 left
+    assert worst_case_usd("t", long_text, {}) > 0.04
+    res = RuleBook(reader, meter, store, False).get_or_read("t", long_text, {}, "prism", MarketId("m1"))
+    assert reader.calls == [] and res.problems == ("llm_cap",)
+    assert meter.spent() <= 4.0
+    # a short text whose worst case fits the remainder is read
+    row = TEXTS["prism_btc_dec16"]
+    assert worst_case_usd(row["title"], row["text"], {}) < 0.04
+    RuleBook(reader, meter, store, False).get_or_read(row["title"], row["text"], {}, "prism", MarketId("m2"))
+    assert len(reader.calls) == 1 and meter.spent() <= 4.0

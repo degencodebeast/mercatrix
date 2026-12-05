@@ -81,7 +81,7 @@ def test_venue_metadata_block_in_prompt() -> None:
         (_resp("end_turn", '{"underlying": "ETH"}'), "schema_error", True),
         (_resp("end_turn", "not json"), "schema_error", True),
         (anthropic.APITimeoutError(request=httpx.Request("POST", "https://api.invalid")), "error:APITimeoutError",
-         False),
+         True),  # no usage: charged at the worst case (gate 08 M3)
     ],
 )
 def test_llm_failure_fails_closed(tmp_path: Path, reply: Any, want_stop: str, paid: bool) -> None:
@@ -149,3 +149,74 @@ def test_rule_text_cannot_forge_metadata() -> None:
     assert '"2026-12-16T18:00:00Z"' in p.split("<venue_metadata>")[1]
     plain = _prompt("t", "Resolves YES if the price is < 60,000.", {})
     assert "Resolves YES if the price is < 60,000." in plain  # ordinary text is unchanged
+
+
+class _TimeoutMessages:
+    calls = 0
+
+    def create(self, **kw: Any) -> Any:
+        type(self).calls += 1
+        raise anthropic.APITimeoutError(request=httpx.Request("POST", "https://api.invalid"))
+
+
+def test_failed_call_is_charged_and_not_retried_on_restart(tmp_path: Path) -> None:
+    """Gate 08 M3: a failed call without usage is charged at its worst case; the failure is in the Store, so
+    restarts do not call again. Retry only after FAILED_RETRY_AFTER."""
+    from datetime import UTC, datetime, timedelta
+
+    from mercatrix.identity.rules import FAILED_RETRY_AFTER
+    from mercatrix.llm import worst_case_usd
+
+    store = SqliteStore(str(tmp_path / "s.db"))
+    msgs = _TimeoutMessages()
+    t0 = datetime(2026, 12, 5, 8, 0, tzinfo=UTC)
+    for _ in range(5):  # five process restarts
+        book = RuleBook(AnthropicRuleReader(SimpleNamespace(messages=msgs)), SpendMeter(store, "agent", Usd(4.0)),
+                        store, False, clock=lambda: t0)
+        res = book.get_or_read("t", "text", {}, "prism", MarketId("m"))
+        assert res.read is None and res.problems[0] == LLM_FAIL
+    assert _TimeoutMessages.calls == 1
+    assert SpendMeter(store, "agent", Usd(4.0)).spent() == pytest.approx(worst_case_usd("t", "text", {}))
+    later = t0 + FAILED_RETRY_AFTER + timedelta(seconds=1)
+    RuleBook(AnthropicRuleReader(SimpleNamespace(messages=msgs)), SpendMeter(store, "agent", Usd(4.0)), store,
+             False, clock=lambda: later).get_or_read("t", "text", {}, "prism", MarketId("m"))
+    assert _TimeoutMessages.calls == 2
+
+
+def test_failed_stop_charged_from_usage_incl_cache_tokens() -> None:
+    usage = SimpleNamespace(input_tokens=1000, output_tokens=2000, cache_read_input_tokens=50_000,
+                            cache_creation_input_tokens=20_000)
+    resp = SimpleNamespace(stop_reason="max_tokens", content=[], usage=usage)
+    read, cost, stop = _reader(resp)[0].read("t", "x", {})
+    assert read is None and stop == "max_tokens"
+    # cache tokens charged at the cache-write rate (the higher one): spend is never under-counted
+    assert cost == pytest.approx(1000 * 2e-6 + 70_000 * 2.5e-6 + 2000 * 10e-6)
+
+
+def test_request_has_no_cache_control() -> None:
+    reader, msgs = _reader(_resp("end_turn", GOOD))
+    reader.read("t", "x", {})
+    assert "cache_control" not in json.dumps(msgs.calls[0], default=str)
+
+
+def test_cost_never_above_worst_case() -> None:
+    """Any usage the API can report for this prompt (input <= prompt bytes, output <= max_tokens) costs at most
+    the worst case the cap check used."""
+    from hypothesis import given
+    from hypothesis import strategies as st
+
+    from mercatrix.llm import MAX_TOKENS, input_token_bound, worst_case_usd
+
+    title, text = "t", TEXTS["prism_btc_dec16"]["text"]
+    bound = input_token_bound(title, text, {})
+
+    @given(st.integers(0, bound), st.integers(0, bound), st.integers(0, MAX_TOKENS))
+    def check(fresh: int, cached: int, out: int) -> None:
+        cached = min(cached, bound - fresh)
+        usage = SimpleNamespace(input_tokens=fresh, output_tokens=out, cache_read_input_tokens=cached // 2,
+                                cache_creation_input_tokens=cached - cached // 2)
+        _, cost, _ = _reader(SimpleNamespace(stop_reason="max_tokens", content=[], usage=usage))[0].read(
+            title, text, {})
+        assert cost <= worst_case_usd(title, text, {}) + 1e-12
+
+    check()

@@ -29,6 +29,11 @@ MAX_RETRIES = 2  # SDK retries (spec 7.3)
 # USD per token, Sonnet 5.5 (P3 prototype constants; P3 mean USD 0.0087 per read).
 PRICE_IN = 2e-6
 PRICE_OUT = 10e-6
+# Cache tokens (read or write) are charged at the cache-write rate, the higher one, so spend is never
+# under-counted. The request sends no cache_control. [I: 1.25x input is the usual cache-write rate]
+PRICE_CACHE = 1.25 * PRICE_IN
+# Tokens the API may add around our prompt (structured-output instructions, message framing) [I].
+OVERHEAD_TOKENS = 2000
 
 READ_SCHEMA: dict[str, Any] = transformed_json_schema(TypeAdapter(RuleRead))
 
@@ -77,29 +82,46 @@ def _prompt(title: str, text: str, venue_metadata: dict[str, str]) -> str:
     return out
 
 
+def input_token_bound(title: str, text: str, venue_metadata: dict[str, str]) -> int:
+    """Upper bound on input tokens: a token is at least one byte, so the UTF-8 bytes of everything we send,
+    plus the API overhead."""
+    sent = SYSTEM + _prompt(title, text, venue_metadata) + json.dumps(READ_SCHEMA)
+    return len(sent.encode()) + OVERHEAD_TOKENS
+
+
+def worst_case_usd(title: str, text: str, venue_metadata: dict[str, str]) -> Usd:
+    """The most one read of this prompt can cost: every input token at the highest input rate, plus
+    max_tokens of output. The spend cap is checked against this BEFORE the call (gate 08 M2)."""
+    return Usd(input_token_bound(title, text, venue_metadata) * PRICE_CACHE + MAX_TOKENS * PRICE_OUT)
+
+
+def _cost(usage: Any) -> Usd:
+    cached = (getattr(usage, "cache_read_input_tokens", 0) or 0) + (getattr(usage, "cache_creation_input_tokens", 0)
+                                                                    or 0)
+    return Usd(usage.input_tokens * PRICE_IN + cached * PRICE_CACHE + usage.output_tokens * PRICE_OUT)
+
+
 class AnthropicRuleReader:
     """RuleReader over the plain SDK: one call per rule text, structured output (R55).
     Non-end_turn stop, refusal, schema error or API error -> (None, cost, stop_reason) (R56)."""
 
-    def __init__(self, client: Any, model: str = MODEL, max_tokens: int = MAX_TOKENS) -> None:
+    def __init__(self, client: Any, model: str = MODEL) -> None:
         self.client = client
         self.model = model
-        self.max_tokens = max_tokens
 
     def read(self, title: str, text: str, venue_metadata: dict[str, str]) -> tuple[RuleRead | None, Usd, str]:
         try:
             resp = self.client.messages.create(
                 model=self.model,
-                max_tokens=self.max_tokens,
+                max_tokens=MAX_TOKENS,  # worst_case_usd depends on it
                 system=SYSTEM,
                 messages=[{"role": "user", "content": _prompt(title, text, venue_metadata)}],
                 output_config={"format": {"type": "json_schema", "schema": READ_SCHEMA}},
             )
-        except anthropic.AnthropicError as exc:  # no answer: fail closed, cost unknown -> 0
-            return None, Usd(0.0), f"error:{type(exc).__name__}"
-        u = resp.usage
-        cost = Usd(u.input_tokens * PRICE_IN + u.output_tokens * PRICE_OUT)
-        if resp.stop_reason != "end_turn":
+        except anthropic.AnthropicError as exc:  # no answer: fail closed; usage unknown -> charge the worst case
+            return None, worst_case_usd(title, text, venue_metadata), f"error:{type(exc).__name__}"
+        cost = _cost(resp.usage)
+        if resp.stop_reason != "end_turn":  # charged from usage (R56)
             return None, cost, str(resp.stop_reason)
         raw = next((b.text for b in resp.content if getattr(b, "type", None) == "text"), "")
         try:
