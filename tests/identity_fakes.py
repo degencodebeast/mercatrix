@@ -93,6 +93,11 @@ def walking_reader() -> FakeRuleReader:
         (WALKING_REF_MARKET.title, WALKING_REF_MARKET.rules_text): deribit,
     }
     extra = {}
+    kalshi = json.loads((FX.parent / "kalshi" / "markets_KXFEDDECISION-26DEC.json").read_text())["markets"]
+    h0 = next(m for m in kalshi if m["ticker"].endswith("-H0"))
+    # the recorded Kalshi H0 market (ticket 7k): a valid Fed read, quoting its own title and rules_primary
+    extra[(h0["title"], h0["rules_primary"])] = recorded("kalshi_fed_h0").model_copy(
+        update={"evidence_quotes": [h0["title"], h0["rules_primary"]]})
     for (title, text), r in reads.items():
         hay = normalize(title + "\n" + text).lower()
         kept = [q for q in r.evidence_quotes if normalize(q).lower() in hay]

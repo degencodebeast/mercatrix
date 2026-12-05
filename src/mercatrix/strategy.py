@@ -482,7 +482,7 @@ def _cancel_why(names: Sequence[str], reason: str, hedge: str | None) -> str:
 def _is_fed(v: MarketView) -> bool:
     """R135: the Fed market is known by its Polymarket FED_SLUG or Kalshi H0 reference, not by a Prism id."""
     fed = {("polymarket", FED_SLUG), ("kalshi", KALSHI_FED_H0)}
-    return any(r.ref is not None and (r.ref.venue, r.ref.market) in fed for r in v.identity)
+    return any(r.match in _USABLE and r.ref is not None and (r.ref.venue, r.ref.market) in fed for r in v.identity)
 
 
 def _resumed(v: MarketView, p: Policy, side: Side) -> bool:

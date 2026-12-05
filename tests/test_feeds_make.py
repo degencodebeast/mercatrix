@@ -48,10 +48,9 @@ def router(request: httpx.Request) -> httpx.Response:
         return gamma_reply(request)
     if host == "clob.polymarket.com":
         return httpx.Response(200, json=json.loads((FX / "clob_book_fed_yes.json").read_text()))
-    if host == "api.elections.kalshi.com":
-        # Kalshi (ticket 7k) is down here: the recorded walking path has no read for its rule text. Its own
-        # tests (test_kalshi_feed.py) serve the recorded Kalshi replies.
-        return httpx.Response(503)
+    if host == "api.elections.kalshi.com":  # recorded Kalshi replies (ticket 7k)
+        name = "markets_KXFEDDECISION-26DEC.json" if request.url.path.endswith("/markets") else "orderbook_KXFEDDECISION-26DEC-H0.json"
+        return httpx.Response(200, json=json.loads((FX.parent / "kalshi" / name).read_text()))
     raise AssertionError(f"unexpected host {host}")
 
 
