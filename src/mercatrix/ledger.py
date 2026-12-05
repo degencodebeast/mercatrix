@@ -233,12 +233,18 @@ class OrderLedger:
                 state, sent_at, sends = (OrderState.UNKNOWN_SUBMIT if acks.get(i) in (None, "UNKNOWN")
                                          else OrderState.PARTIAL if got else OrderState.OPEN), None, 0
             tx = txs.get(i)
+            if got >= size:  # a crash between the last fill and its order_final: finish it now, never live
+                state = OrderState.FILLED
             self._orders[i] = OwnOrder(
                 intent=i, tx=TxId(str(tx)) if tx is not None else None, market=MarketId(str(d["market"])), side=side,
                 price=Micros(_int(d["price"])), size=Shares(size), filled=Shares(got), state=state, missed_reads=0,
                 created_at=e.at, ack_at=None, cancel_sent_at=sent_at, gone_at=None,
                 fair_at_quote=Prob(_num(d["fair"])), reprice_tag=None, cancel_sends=sends,
             )
+            if state == OrderState.FILLED:
+                self.store.append(StoreEvent("order_final", e.at, {"intent": i, "state": state.value,
+                                                                  "filled": size}))
+                continue
             if self._offset is None:
                 self._blind.add(i)
 
@@ -614,6 +620,7 @@ class OrderLedger:
             problem = f"{o.intent} gone; {key.outcome} position grew {growth}, over its {rest} micro-shares open"
         elif growth >= rest - SHARE_TOL:
             self._infer_fill(o, rest, now)
+            self._finish_full(o.intent, now)
             return
         else:
             if growth > SHARE_TOL:
@@ -627,6 +634,13 @@ class OrderLedger:
             if absorb:
                 self._absorb(key, now)
             problems.append(("reconcile_mismatch", problem))
+
+    def _finish_full(self, intent: IntentId, now: datetime) -> None:
+        """An order whose filled amount reached its size is FILLED even when the last fill was a duplicate (the crash
+        state between a fill and its order_final, gate 02 R2-F1)."""
+        o = self._orders[intent]
+        if o.state not in FINISHED and o.filled >= o.size:
+            self._set(o, state=OrderState.FILLED, gone_at=now)
 
     def _infer_fill(self, o: OwnOrder, size: int, now: datetime) -> None:
         """The inferred fill uses the order's limit price; its id comes from the cumulative filled size, so a
@@ -661,6 +675,7 @@ class OrderLedger:
                       o.price, Usd(0.0))
         if not self.on_fill(f, now):
             self._set(self._orders[o.intent], filled=Shares(max(o.filled, cumulative)))
+            self._finish_full(o.intent, now)
 
     def _fold(self, f: FillEvent) -> None:
         self._fills[f.fill_id] = f
