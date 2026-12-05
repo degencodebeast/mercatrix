@@ -278,11 +278,12 @@ class LiveTryPanel:
             return None
         if self._mono() >= h[0]:
             del self._held[key]
+            self.book.forget_failures()  # the hold is over: the next press reads again
             return None
         return h[1]
 
     def _hold(self, key: str, failed: TryAnswer) -> None:
-        self.book.forget_failures()  # the RuleBook would answer the same failure for an hour; the hold is ours
+        # the RuleBook keeps its text-keyed failure memory during the hold, so other keys on the same text cost nothing
         self._held[key] = (self._mono() + FAIL_HOLD_S, failed)
 
     # --- planted text -------------------------------------------------------------------------
