@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from test_tick import NOW
 from walking_feeds import use_recorded_feeds
 
 from mercatrix import agent as agent_mod
@@ -31,7 +32,7 @@ def test_paper_init_to_start_three_ticks(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.delenv("HEDERA_OPERATOR_KEY", raising=False)
 
     def three_ticks(self: agent_mod.Agent) -> None:
-        t0 = datetime.now(UTC)
+        t0 = NOW  # fixed: the walking market closes 2026-12-16, a real clock would age out of it
         for i in range(3):
             self.tick(t0 + timedelta(seconds=i * self.policy.tick_s))
 

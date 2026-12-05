@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -223,7 +223,7 @@ def test_tick_appends_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no
 class TwoMarketRead:
     """Two markets; the walking-path book holds one own order, one Seed bid, one foreign bid, one foreign NO."""
 
-    OTHER = PrismMarket(MarketId("m-other"), "Other market", "rules", NOW, Micros(10_000))
+    OTHER = PrismMarket(MarketId("m-other"), "Other market", "rules", NOW + timedelta(days=1), Micros(10_000))
 
     def get_markets(self) -> list[PrismMarket]:
         return [WALKING_PRISM_MARKET, self.OTHER]

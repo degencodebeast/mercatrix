@@ -21,7 +21,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import mercatrix.feeds.hub
@@ -56,6 +56,7 @@ from mercatrix.domain import (
     MarketView,
     MatchClass,
     Micros,
+    Portfolio,
     PreflightReport,
     PrismMarket,
     RefQuote,
@@ -102,6 +103,25 @@ ACTING_KINDS = frozenset({DecisionKind.QUOTE, DecisionKind.REPRICE, DecisionKind
 
 STARTUP_READ_BACKOFF_S: tuple[float, ...] = (2.0, 4.0, 8.0, 16.0)  # waits between the 5 startup read tries
 STARTUP_HALT_DETAIL_MAX = 200
+BOOK_ERROR_DETAIL_MAX = 120
+BOOK_UNAVAILABLE = "book_unavailable"  # Hold code: this market's book could not be read this tick
+
+
+class _OpenMarkets:
+    """The read port the startup cancel-all sees: the same reads, but only markets that are still open."""
+
+    def __init__(self, read: PrismRead, open_markets: Callable[[Sequence[PrismMarket], datetime], list[PrismMarket]],
+                 clock: Callable[[], datetime]) -> None:
+        self._read, self._open, self._clock = read, open_markets, clock
+
+    def get_markets(self) -> Sequence[PrismMarket]:
+        return self._open(list(self._read.get_markets()), self._clock())
+
+    def get_book(self, market: MarketId) -> Book:
+        return self._read.get_book(market)
+
+    def get_portfolio(self, evm_address: str) -> Portfolio:
+        return self._read.get_portfolio(evm_address)
 
 
 class Agent:
@@ -196,16 +216,27 @@ class Agent:
         for delay in STARTUP_READ_BACKOFF_S:
             try:
                 return executor_mod.cancel_all_and_wait(
-                    self.read, self.ex, self.rt.evm_address or "", self.policy.gone_after_missed_reads,
-                    self.policy.cancel_all_timeout_s,
+                    _OpenMarkets(self.read, self._open_markets, self.clock), self.ex, self.rt.evm_address or "",
+                    self.policy.gone_after_missed_reads, self.policy.cancel_all_timeout_s,
                 )
             except PrismReadError:
                 if self.wait(delay):
                     raise
         return executor_mod.cancel_all_and_wait(
-            self.read, self.ex, self.rt.evm_address or "", self.policy.gone_after_missed_reads,
-            self.policy.cancel_all_timeout_s,
+            _OpenMarkets(self.read, self._open_markets, self.clock), self.ex, self.rt.evm_address or "",
+            self.policy.gone_after_missed_reads, self.policy.cancel_all_timeout_s,
         )
+
+    def _open_markets(self, markets: Sequence[PrismMarket], now: datetime) -> list[PrismMarket]:
+        """Q-06e-1 A: no market that closes within one tick (closes_at <= now + tick_s): never polled, never quoted.
+        Prism lists closed markets and answers GetBook "not found" for them. PAPER and LIVE alike."""
+        cutoff = now + timedelta(seconds=self.policy.tick_s)
+        return [m for m in markets if m.closes_at > cutoff]
+
+    def _book_hold(self, market: MarketId, detail: str) -> Decision:
+        f = self.prices.latest(market)
+        return Decision(market, DecisionKind.HOLD, BOOK_UNAVAILABLE, f"book read failed: {detail}", None, None,
+                        f.fair if f else None, f.u if f else None, None, None, None)
 
     def _halt_startup_read(self, e: PrismReadError) -> None:
         """A Prism read kept failing at startup: HALT with `startup_read_failed` and stay up (a crash loop would
@@ -305,14 +336,19 @@ class Agent:
     def tick(self, now: datetime) -> list[Decision]:
         """One tick in the spec 7.1 order (R109). Later tickets replace parts, never this order."""
         changes = self.apply_requests(now)
-        markets = list(self.read.get_markets())
+        markets = self._open_markets(list(self.read.get_markets()), now)
         ids = self._identity(markets, now)
         requests = identity.check.ref_requests([r for m in markets for r in ids[m.market]])
         self.feeds.poll(requests)
 
         books: dict[MarketId, Book] = {}
+        unreadable: dict[MarketId, str] = {}  # Q-06e-1 B: one market's failed book read never ends the tick
         for m in markets:
-            book = self.read.get_book(m.market)
+            try:
+                book = self.read.get_book(m.market)
+            except PrismReadError as e:
+                unreadable[m.market] = str(e)[:BOOK_ERROR_DETAIL_MAX]
+                continue  # not read: no miss for its own orders (R22), no tracker observation
             self.tracker.observe(book)
             books[m.market] = book
         portfolio = self.read.get_portfolio(self.rt.evm_address or "")
@@ -341,6 +377,9 @@ class Agent:
         view = self.ledger.view()
         decisions: list[Decision] = []
         for m in markets:
+            if m.market in unreadable:  # a Hold the RiskGate still sees (its exit step runs for live orders)
+                decisions.append(self._book_hold(m.market, unreadable[m.market]))
+                continue
             decisions += self.strategy.decide(self._market_view(m, ids[m.market], view, now, fairs[m.market]),
                                               self.policy)
         loss = self.risk.loss_view(self.prices, now)  # R96: the RiskGate owns the loss fold
@@ -511,7 +550,7 @@ class Agent:
         for m in markets:
             mine = [o for o in live if o.market == m.market]
             own_ids = {o.intent for o in mine}
-            book = books[m.market]
+            book = books.get(m.market) or Book(market=m.market, orders=(), read_at=now)  # unreadable this tick
             last = self._last.get(m.market)
             f = self.prices.latest(m.market)
             rows.append(

@@ -78,7 +78,7 @@ def test_expired_market_never_polled(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def test_bad_book_holds_and_does_not_crash(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str,
                                            no_network: None) -> None:
     """B, 3 ticks with one bad market: no crash, the bad market Holds `book_unavailable`, the good one quotes."""
-    t, polled = _live(mode, {BAD: timedelta(days=10)})
+    t, _ = _live(mode, {BAD: timedelta(days=10)})
     ag = _agent(tmp_path, monkeypatch, t)
     ag.startup()
     for i in range(3):
