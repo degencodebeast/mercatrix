@@ -18,6 +18,8 @@ const cfg = {
   MIRROR_BASE_URL: (env.MIRROR_BASE_URL ?? "https://mainnet.mirrornode.hedera.com").replace(/\/+$/, ""),
   MODE: mode,
   REPO_URL: env.REPO_URL ?? "",
+  ENS_NAME: env.ENS_NAME ?? "",
+  ENS_RPC_URL: (env.ENS_RPC_URL ?? "").replace(/\/+$/, ""),
 };
 writeFileSync(new URL("./config.js", import.meta.url), `window.MX_CONFIG = ${JSON.stringify(cfg, null, 2)};\n`);
 console.log(`config.js written: MODE=${cfg.MODE}`);

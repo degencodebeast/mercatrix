@@ -14,6 +14,7 @@ export const MORE = [
   { id: "rules", text: "Rule diff", href: "#rules" },
   { id: "policy", text: "Policy", href: "#policy" },
   { id: "proof", text: "Proof and identity", href: "#proof" },
+  { id: "verify", text: "Verify this agent", href: "#verify" },
 ];
 
 export function renderHeader(ctx, view, startedAtMs, nowMs) {

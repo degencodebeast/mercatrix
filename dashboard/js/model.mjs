@@ -242,7 +242,7 @@ export function parseHash(hash) {
     const n = Number(arg);
     return { view: "board", arg, receipt: Number.isInteger(n) && n > 0 ? n : null };
   }
-  const view = ["try", "rules", "audit", "receipts", "markets", "proof", "policy", "proves"].includes(name) ? name : "board";
+  const view = ["try", "rules", "audit", "receipts", "markets", "proof", "policy", "proves", "verify"].includes(name) ? name : "board";
   return { view, arg: name === "rules" ? arg : null, receipt: null };
 }
 

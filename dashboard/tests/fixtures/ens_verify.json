@@ -1,0 +1,319 @@
+{
+ "_about": "Made once by Python (throwaway keys). Both mercatrix.ens.verify_agent and dashboard/js/ens_verify.mjs must give `expected` and `expected_detail` on every case.",
+ "name": "mercatrix.eth",
+ "cases": [
+  {
+   "name": "match",
+   "records": {
+    "text": {
+     "agent-context": "{\"config_ref\":\"0.0.7001#3\",\"dashboard\":\"https://d.example/\",\"description\":\"agent\",\"hcs_topic\":\"0.0.7001\",\"policy_hash\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"uaid\":\"uaid:aid:abc123;uid=0.0.11\"}",
+     "agent-endpoint[web]": "https://d.example/",
+     "description": "agent"
+    },
+    "data": {
+     "accounts[295]": "000000000000000000000000c1396b4757067c2b15af256ea93fbbf260313e83",
+     "accounts[295][0xc1396b4757067c2b15af256ea93fbbf260313e83]": "000000000000000000000000000000000000000000000000000000006b4b238000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000041eb6bc5d033ae5f7455eebf7547c3345e5c958151713c65a636712568f6b662ef602ca64daf351a72415ed14313a95288144bf6bd1470ffa01d14f07428cc7bdc1b00000000000000000000000000000000000000000000000000000000000000"
+    }
+   },
+   "params": {
+    "running_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_config_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_uaid": "uaid:aid:abc123;uid=0.0.11",
+    "hcs_ens": "mercatrix.eth",
+    "account": "c1396b4757067c2b15af256ea93fbbf260313e83",
+    "now": 1800000000
+   },
+   "expected": [
+    true,
+    true,
+    true
+   ],
+   "expected_detail": [
+    "ENS = HCS config = running",
+    "UAID matches and the HCS config names the ENS name",
+    "consent signature valid for the trading account"
+   ]
+  },
+  {
+   "name": "hash_mismatch",
+   "records": {
+    "text": {
+     "agent-context": "{\"config_ref\":\"0.0.7001#3\",\"dashboard\":\"https://d.example/\",\"description\":\"agent\",\"hcs_topic\":\"0.0.7001\",\"policy_hash\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"uaid\":\"uaid:aid:abc123;uid=0.0.11\"}",
+     "agent-endpoint[web]": "https://d.example/",
+     "description": "agent"
+    },
+    "data": {
+     "accounts[295]": "000000000000000000000000c1396b4757067c2b15af256ea93fbbf260313e83",
+     "accounts[295][0xc1396b4757067c2b15af256ea93fbbf260313e83]": "000000000000000000000000000000000000000000000000000000006b4b238000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000041879be8a81bedd6392cf34b2ade90e0a51827e310e1650c7ad62afd0c87e53a4109b86f1d6dcf162aa70edbcf4b5d3b9d5feb5f70feb1b9642ee17d1e37f5d9601c00000000000000000000000000000000000000000000000000000000000000"
+    }
+   },
+   "params": {
+    "running_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "hcs_config_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_uaid": "uaid:aid:abc123;uid=0.0.11",
+    "hcs_ens": "mercatrix.eth",
+    "account": "c1396b4757067c2b15af256ea93fbbf260313e83",
+    "now": 1800000000
+   },
+   "expected": [
+    false,
+    true,
+    true
+   ],
+   "expected_detail": [
+    "ENS, HCS config and running Policy hashes differ",
+    "UAID matches and the HCS config names the ENS name",
+    "consent signature valid for the trading account"
+   ]
+  },
+  {
+   "name": "ens_hash_mismatch",
+   "records": {
+    "text": {
+     "agent-context": "{\"config_ref\":\"0.0.7001#3\",\"dashboard\":\"https://d.example/\",\"description\":\"agent\",\"hcs_topic\":\"0.0.7001\",\"policy_hash\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"uaid\":\"uaid:aid:abc123;uid=0.0.11\"}",
+     "agent-endpoint[web]": "https://d.example/",
+     "description": "agent"
+    },
+    "data": {
+     "accounts[295]": "000000000000000000000000c1396b4757067c2b15af256ea93fbbf260313e83",
+     "accounts[295][0xc1396b4757067c2b15af256ea93fbbf260313e83]": "000000000000000000000000000000000000000000000000000000006b4b2380000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000412289f3d7305ceab7e1cb114d898d73a7ec912214dca6fd687952a59b44ac8c104509158ccb099abb22e9fe516e8479b41cdebb2cb1aa4212c5b69baba6a6062a1b00000000000000000000000000000000000000000000000000000000000000"
+    }
+   },
+   "params": {
+    "running_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_config_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_uaid": "uaid:aid:abc123;uid=0.0.11",
+    "hcs_ens": "mercatrix.eth",
+    "account": "c1396b4757067c2b15af256ea93fbbf260313e83",
+    "now": 1800000000
+   },
+   "expected": [
+    false,
+    true,
+    true
+   ],
+   "expected_detail": [
+    "ENS, HCS config and running Policy hashes differ",
+    "UAID matches and the HCS config names the ENS name",
+    "consent signature valid for the trading account"
+   ]
+  },
+  {
+   "name": "uaid_mismatch",
+   "records": {
+    "text": {
+     "agent-context": "{\"config_ref\":\"0.0.7001#3\",\"dashboard\":\"https://d.example/\",\"description\":\"agent\",\"hcs_topic\":\"0.0.7001\",\"policy_hash\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"uaid\":\"uaid:aid:other\"}",
+     "agent-endpoint[web]": "https://d.example/",
+     "description": "agent"
+    },
+    "data": {
+     "accounts[295]": "000000000000000000000000c1396b4757067c2b15af256ea93fbbf260313e83",
+     "accounts[295][0xc1396b4757067c2b15af256ea93fbbf260313e83]": "000000000000000000000000000000000000000000000000000000006b4b23800000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000004117d532af0e505c2a5152b52ce0c6c16773c6f72970412737f1e700312b6d2f8d656435d85fcf0eb1da824ae2c2efd62010c0f86625e1bda92dc4744186309a8b1b00000000000000000000000000000000000000000000000000000000000000"
+    }
+   },
+   "params": {
+    "running_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_config_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_uaid": "uaid:aid:abc123;uid=0.0.11",
+    "hcs_ens": "mercatrix.eth",
+    "account": "c1396b4757067c2b15af256ea93fbbf260313e83",
+    "now": 1800000000
+   },
+   "expected": [
+    true,
+    false,
+    true
+   ],
+   "expected_detail": [
+    "ENS = HCS config = running",
+    "agent-context UAID is not the HCS identity UAID",
+    "consent signature valid for the trading account"
+   ]
+  },
+  {
+   "name": "hcs_ens_missing",
+   "records": {
+    "text": {
+     "agent-context": "{\"config_ref\":\"0.0.7001#3\",\"dashboard\":\"https://d.example/\",\"description\":\"agent\",\"hcs_topic\":\"0.0.7001\",\"policy_hash\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"uaid\":\"uaid:aid:abc123;uid=0.0.11\"}",
+     "agent-endpoint[web]": "https://d.example/",
+     "description": "agent"
+    },
+    "data": {
+     "accounts[295]": "000000000000000000000000c1396b4757067c2b15af256ea93fbbf260313e83",
+     "accounts[295][0xc1396b4757067c2b15af256ea93fbbf260313e83]": "000000000000000000000000000000000000000000000000000000006b4b2380000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000412021401439ca401de7a9fd8741aeefd7bcbf8c862c4e80852a727e6cb343a29300cd34deafa567adcdc9c38be5309a0453f2c2ae1dc5e39f6218dd240252572a1b00000000000000000000000000000000000000000000000000000000000000"
+    }
+   },
+   "params": {
+    "running_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_config_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_uaid": "uaid:aid:abc123;uid=0.0.11",
+    "hcs_ens": null,
+    "account": "c1396b4757067c2b15af256ea93fbbf260313e83",
+    "now": 1800000000
+   },
+   "expected": [
+    true,
+    false,
+    true
+   ],
+   "expected_detail": [
+    "ENS = HCS config = running",
+    "the HCS config record does not name this ENS name",
+    "consent signature valid for the trading account"
+   ]
+  },
+  {
+   "name": "bad_signature",
+   "records": {
+    "text": {
+     "agent-context": "{\"config_ref\":\"0.0.7001#3\",\"dashboard\":\"https://d.example/\",\"description\":\"agent\",\"hcs_topic\":\"0.0.7001\",\"policy_hash\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"uaid\":\"uaid:aid:abc123;uid=0.0.11\"}",
+     "agent-endpoint[web]": "https://d.example/",
+     "description": "agent"
+    },
+    "data": {
+     "accounts[295]": "000000000000000000000000c1396b4757067c2b15af256ea93fbbf260313e83",
+     "accounts[295][0xc1396b4757067c2b15af256ea93fbbf260313e83]": "000000000000000000000000000000000000000000000000000000006b4b2380000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000417002e65e42c16d1ee596fd0c51dc0e33786ade962874b0c6fcc0b70d9a1a6c49686c7354bb281bde07c9a08a4fa6d268e8f9325a6c50cea85efbedd3bf2781b01b00000000000000000000000000000000000000000000000000000000000000"
+    }
+   },
+   "params": {
+    "running_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_config_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_uaid": "uaid:aid:abc123;uid=0.0.11",
+    "hcs_ens": "mercatrix.eth",
+    "account": "c1396b4757067c2b15af256ea93fbbf260313e83",
+    "now": 1800000000
+   },
+   "expected": [
+    true,
+    true,
+    false
+   ],
+   "expected_detail": [
+    "ENS = HCS config = running",
+    "UAID matches and the HCS config names the ENS name",
+    "the signature does not recover to the trading account"
+   ]
+  },
+  {
+   "name": "signed_other_message",
+   "records": {
+    "text": {
+     "agent-context": "{\"config_ref\":\"0.0.7001#3\",\"dashboard\":\"https://d.example/\",\"description\":\"agent\",\"hcs_topic\":\"0.0.7001\",\"policy_hash\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"uaid\":\"uaid:aid:abc123;uid=0.0.11\"}",
+     "agent-endpoint[web]": "https://d.example/",
+     "description": "agent"
+    },
+    "data": {
+     "accounts[295]": "000000000000000000000000c1396b4757067c2b15af256ea93fbbf260313e83",
+     "accounts[295][0xc1396b4757067c2b15af256ea93fbbf260313e83]": "000000000000000000000000000000000000000000000000000000006b4b238000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000041e1e626ceb5a4e65c0492ea81629bceb0d8ffcbab60ac6a436dbcb5ad1ac1dc5c628655d7ea304b1cd89e1df0b94cbf26cd311ec410f3a4edb29a45eecb746f811b00000000000000000000000000000000000000000000000000000000000000"
+    }
+   },
+   "params": {
+    "running_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_config_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_uaid": "uaid:aid:abc123;uid=0.0.11",
+    "hcs_ens": "mercatrix.eth",
+    "account": "c1396b4757067c2b15af256ea93fbbf260313e83",
+    "now": 1800000000
+   },
+   "expected": [
+    true,
+    true,
+    false
+   ],
+   "expected_detail": [
+    "ENS = HCS config = running",
+    "UAID matches and the HCS config names the ENS name",
+    "the signature does not recover to the trading account"
+   ]
+  },
+  {
+   "name": "expired",
+   "records": {
+    "text": {
+     "agent-context": "{\"config_ref\":\"0.0.7001#3\",\"dashboard\":\"https://d.example/\",\"description\":\"agent\",\"hcs_topic\":\"0.0.7001\",\"policy_hash\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"uaid\":\"uaid:aid:abc123;uid=0.0.11\"}",
+     "agent-endpoint[web]": "https://d.example/",
+     "description": "agent"
+    },
+    "data": {
+     "accounts[295]": "000000000000000000000000c1396b4757067c2b15af256ea93fbbf260313e83",
+     "accounts[295][0xc1396b4757067c2b15af256ea93fbbf260313e83]": "000000000000000000000000000000000000000000000000000000006b49d1ff000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000419fe6175d873c71e47e77f26c2214afd5cf7c91008bc2f2051b1a6b82156e9294001e125bab2eda1d4200a3687d3c73e43753866e5bdc673e663981413891e6f21c00000000000000000000000000000000000000000000000000000000000000"
+    }
+   },
+   "params": {
+    "running_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_config_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_uaid": "uaid:aid:abc123;uid=0.0.11",
+    "hcs_ens": "mercatrix.eth",
+    "account": "c1396b4757067c2b15af256ea93fbbf260313e83",
+    "now": 1800000000
+   },
+   "expected": [
+    true,
+    true,
+    false
+   ],
+   "expected_detail": [
+    "ENS = HCS config = running",
+    "UAID matches and the HCS config names the ENS name",
+    "the consent has expired or runs over two years"
+   ]
+  },
+  {
+   "name": "not_listed",
+   "records": {
+    "text": {
+     "agent-context": "{\"config_ref\":\"0.0.7001#3\",\"dashboard\":\"https://d.example/\",\"description\":\"agent\",\"hcs_topic\":\"0.0.7001\",\"policy_hash\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"uaid\":\"uaid:aid:abc123;uid=0.0.11\"}",
+     "agent-endpoint[web]": "https://d.example/",
+     "description": "agent"
+    },
+    "data": {
+     "accounts[295]": "0000000000000000000000002222222222222222222222222222222222222222",
+     "accounts[295][0x2222222222222222222222222222222222222222]": "000000000000000000000000000000000000000000000000000000006b4b23800000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000004141c6d5473f10d7f1edddab64b401649bf4bfcb6d50019e3371de72d7f20600ed231e20564383a68b87edac8f111650039cce4d60a8f1d43164ccc0e77bfce0441c00000000000000000000000000000000000000000000000000000000000000"
+    }
+   },
+   "params": {
+    "running_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_config_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_uaid": "uaid:aid:abc123;uid=0.0.11",
+    "hcs_ens": "mercatrix.eth",
+    "account": "c1396b4757067c2b15af256ea93fbbf260313e83",
+    "now": 1800000000
+   },
+   "expected": [
+    true,
+    true,
+    false
+   ],
+   "expected_detail": [
+    "ENS = HCS config = running",
+    "UAID matches and the HCS config names the ENS name",
+    "the trading account is not in the ENS accounts list"
+   ]
+  },
+  {
+   "name": "empty",
+   "records": {
+    "text": {},
+    "data": {}
+   },
+   "params": {
+    "running_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_config_hash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "hcs_uaid": "uaid:aid:abc123;uid=0.0.11",
+    "hcs_ens": "mercatrix.eth",
+    "account": "c1396b4757067c2b15af256ea93fbbf260313e83",
+    "now": 1800000000
+   },
+   "expected": [
+    false,
+    false,
+    false
+   ],
+   "expected_detail": [
+    "agent-context is missing or not JSON",
+    "agent-context is missing or not JSON",
+    "no accounts list for the Hedera chain"
+   ]
+  }
+ ]
+}

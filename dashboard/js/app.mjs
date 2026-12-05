@@ -4,6 +4,7 @@ import { renderHeader } from "./header.mjs";
 import { createController } from "./controller.mjs";
 import { splitRun, boardRows, staleness, parseHash } from "./model.mjs";
 import { renderBoard, renderLadders, renderReceiptsList } from "./views_board.mjs";
+import { renderVerify } from "./views_verify.mjs";
 import { renderTry, renderRules, renderAudit, renderProof, renderPolicy, renderProves } from "./views_panels.mjs";
 
 const cfg = window.MX_CONFIG;
@@ -57,6 +58,7 @@ async function render() {
   else if (view === "proof") content = renderProof(ctx);
   else if (view === "policy") content = renderPolicy(ctx);
   else if (view === "proves") content = renderProves();
+  else if (view === "verify") content = await renderVerify(ctx);
   else if (view === "markets") content = renderLadders(ctx);
   else if (view === "receipts") content = renderReceiptsList(ctx);
   else content = renderBoard(ctx);
