@@ -55,6 +55,7 @@ EXIT_CAUSES: frozenset[str] = frozenset({"shutdown", "leave_orders"})
 STILL_STALE = "still_stale"
 STALE_RESUME = "stale_resume_wait"
 STALE_PULL = "stale_reference"
+BOOK_UNAVAILABLE = "book_unavailable"  # Hold code of the agent for a market whose book read failed (Q-06e-1/2)
 HOUR = timedelta(hours=1)
 CANCELABLE = frozenset({OrderState.PENDING_CREATE, OrderState.UNKNOWN_SUBMIT, OrderState.OPEN, OrderState.PARTIAL})
 
@@ -96,6 +97,7 @@ class RiskGate:
         self._cause: CauseTag | None = None
         self._changes: list[StateChange] = []  # made inside check(); the agent drains them (take_changes)
         self._pulled: dict[MarketId, int] = {}  # stale-Pulled market -> fresh ticks in a row (R31)
+        self._book_pulled: set[MarketId] = set()  # the Pulled markets whose book read failed (Q-06e-2)
         self._resume: dict[MarketId, dict[Side, int]] = {}  # R134(a): side -> quotable ticks since its cancel
         self._last_take: dict[MarketId, datetime] = {}
         for e in store.events("state_change"):
@@ -245,7 +247,8 @@ class RiskGate:
         code), plus the gate's own stale Pulls and Holds. `refs`: per market, the references that price it."""
         fired: list[str] = []
         self._loss(loss, now)
-        gate_own = self._stale(refs or {}, ledger, feeds, now, fired)
+        book_bad = {d.market for d in decisions if d.kind == DecisionKind.HOLD and d.code == BOOK_UNAVAILABLE}
+        gate_own = self._stale(refs or {}, ledger, feeds, now, fired, book_bad)
         out: list[Decision] = []
         used = usd_micros(ledger.exposure())
         for d in decisions:
@@ -278,18 +281,24 @@ class RiskGate:
                                              f"session loss USD {loss.session_usd:.2f} >= USD {frac:.2f}", now))
 
     def _stale(self, refs: Mapping[MarketId, Iterable[RefKey]], ledger: LedgerView, feeds: FeedHub,
-               now: datetime, fired: list[str]) -> dict[MarketId, Decision]:
+               now: datetime, fired: list[str], book_bad: frozenset[MarketId] | set[MarketId] = frozenset()
+               ) -> dict[MarketId, Decision]:
         """R30, R31: a market is stale when any reference that prices it is stale. Entry: one Pull and one
         `stale_episode` event; later stale ticks: Hold `still_stale` (or a Pull again when an own order is still
-        cancellable); fresh again: Hold `stale_resume_wait` until stale_resume_ticks fresh ticks in a row."""
+        cancellable); fresh again: Hold `stale_resume_wait` until stale_resume_ticks fresh ticks in a row.
+        Q-06e-2: a market whose book read failed this tick (`book_bad`, the agent's Hold `book_unavailable`) is
+        stale the same way, whether or not references price it: the Pull cancels its live orders (the R134 exit
+        path), and it resumes after stale_resume_ticks good ticks."""
         out: dict[MarketId, Decision] = {}
-        for m, keys in refs.items():
-            keys = list(keys)
-            if not keys:
+        self._book_pulled |= set(book_bad)
+        for m in [*refs, *(x for x in self._book_pulled if x not in refs)]:
+            keys = list(refs.get(m, ()))
+            if not keys and m not in self._book_pulled:
                 continue
             stale = [k for k in keys if feeds.is_stale(k, now, self.policy)]
-            if stale:
-                what = ", ".join(self._stale_text(k, feeds) for k in stale)
+            if stale or m in book_bad:
+                what = ", ".join([*(self._stale_text(k, feeds) for k in stale),
+                                  *(["book unavailable"] if m in book_bad else [])])
                 open_left = any(o.market == m and o.state in CANCELABLE for o in ledger.orders)
                 if m not in self._pulled:
                     out[m] = _gate_decision(m, DecisionKind.PULL, STALE_PULL, f"stale reference: {what}")
@@ -310,6 +319,7 @@ class RiskGate:
                 n = self._pulled[m] + 1
                 if n >= self.policy.stale_resume_ticks:
                     del self._pulled[m]  # resumes this tick: the strategy's decisions go through the gate
+                    self._book_pulled.discard(m)
                 else:
                     self._pulled[m] = n
                     out[m] = _gate_decision(m, DecisionKind.HOLD, STALE_RESUME,

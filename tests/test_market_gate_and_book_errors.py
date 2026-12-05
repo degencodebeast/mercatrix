@@ -14,7 +14,7 @@ from walking_feeds import use_recorded_feeds
 
 from mercatrix import review as review_mod
 from mercatrix import venue as venue_mod
-from mercatrix.domain import MarketId
+from mercatrix.domain import MarketId, Usd
 from mercatrix.venue import prism_wire as w
 from mercatrix.venue.fake import FakePrism
 from mercatrix.venue.prism_read import StubPrismRead
@@ -52,6 +52,7 @@ def _agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transport: httpx.Moc
     monkeypatch.setattr(venue_mod, "PAPER_READ_TRANSPORT", lambda: transport)
     ag = _build(tmp_path)
     ag.strategy = QuoteStrategy()  # the REAL RiskGate stays (Q-06e-2)
+    ag.policy = ag.risk.policy = dataclasses.replace(ag.policy, capital_cap_usd=Usd(100.0))  # not under test here
     ag.reviewer = Proceed(ag.policy, ag.reviewer.llm, ag.store)
     monkeypatch.setattr(review_mod, "recheck", lambda d, *a, **k: d)
     return ag
@@ -84,12 +85,13 @@ def test_bad_book_holds_and_does_not_crash(tmp_path: Path, monkeypatch: pytest.M
     recs = _records(tmp_path)
     bad = [r for r in recs if r.get("m") == BAD]
     good = [r for r in recs if r.get("m") == WALKING_MARKET and r["k"] in ("quote", "reprice")]
-    assert bad and {r["k"] for r in bad} <= {"hold", "pull"}  # holds are logged once per hold_log_every
-    assert bad[0]["k"] == "hold" and bad[0]["code"] == "book_unavailable"
+    # the real gate turns the Hold into its stale Pull at entry (Q-06e-2), then Holds while it stays bad
+    assert bad and {(r["k"], r["code"]) for r in bad} <= {("pull", "stale_reference"), ("hold", "still_stale"),
+                                                          ("hold", "book_unavailable")}
     assert len(good) >= 1  # the other market keeps quoting
     assert [e.data["trading_state"] for e in ag.store.events("status")] == ["ACTIVE"] * 3  # no HALT
     rows = [{m["market"]: m for m in e.data["markets"]} for e in ag.store.events("status")]
-    assert next(r[BAD]["last_code"] for r in rows) == "book_unavailable"
+    assert next(r[BAD]["last_code"] for r in rows) in ("stale_reference", "still_stale", "book_unavailable")
 
 
 def test_bad_book_pulls_live_orders_then_resumes_through_the_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
