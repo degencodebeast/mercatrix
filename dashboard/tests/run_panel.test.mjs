@@ -63,3 +63,22 @@ test("the ops approve row carries the exact LIVE warning label", () => {
   const el = P.renderRunPanel({ copyText: async () => {} });
   assert.ok(textOf(el).includes(row.note));
 });
+
+test("the approve warning shows at every width: own line, not in the .run-note column, never hidden", () => {
+  const el = P.renderRunPanel({ copyText: async () => {} });
+  let warn = null;
+  const inNote = [];
+  walk(el, (n) => {
+    if (n.className === "small run-warn") warn = n;
+    if (String(n.className).includes("run-note")) inNote.push(textOf(n));
+  });
+  assert.ok(warn, "a run-warn element");
+  assert.ok(textOf(warn).startsWith("LIVE only: approves a USD 4 USDC"));
+  assert.ok(!inNote.some((t) => t.includes("LIVE only")));
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  const rules = [...css.matchAll(/([^{}]*\.run-warn[^{}]*)\{([^}]*)\}/g)];
+  assert.ok(rules.length >= 1);
+  for (const [, , body] of rules) assert.doesNotMatch(body, /display\s*:\s*none/);
+  assert.doesNotMatch(css, /\.run-warn[^{]*\{[^}]*max-width/);
+  assert.match(css, /\.run-warn\s*\{[^}]*flex:\s*0 0 100%/);
+});

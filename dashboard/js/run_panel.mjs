@@ -12,18 +12,19 @@ export const COMMANDS = [
   { cmd: "uv run python -m mercatrix.kit start", note: "run the agent" },
   { cmd: "uv run python -m mercatrix.kit status", note: "newest status" },
   { cmd: "uv run python -m mercatrix.kit stop", note: "ask it to stop" },
-  { cmd: "python -m mercatrix.ops approve --usd 4 --yes", note: "LIVE only: approves a USD 4 USDC spend allowance from YOUR account to the Prism contract. Read the README first." },
+  { cmd: "python -m mercatrix.ops approve --usd 4 --yes", note: "LIVE only: approves a USD 4 USDC spend allowance from YOUR account to the Prism contract. Read the README first.", warn: true },
 ];
 
 const defaultCopy = (t) => navigator.clipboard.writeText(t);
 
-function row({ cmd, note }, copyText) {
+function row({ cmd, note, warn }, copyText) {
   const status = h("span", { class: "small", role: "status" });
   const btn = h("button", { type: "button", class: "btn ghost copy-cmd", "aria-label": `Copy: ${cmd}`,
     onclick: async () => {
       try { await copyText(cmd); status.textContent = "Copied"; } catch { status.textContent = `Copy failed: ${cmd}`; }
     } }, "Copy");
-  return h("li", { class: "run-row" }, h("code", { class: "mono" }, cmd), h("span", { class: "small run-note" }, note), btn, status);
+  return h("li", { class: "run-row" }, h("code", { class: "mono" }, cmd), warn ? null : h("span", { class: "small run-note" }, note), btn, status,
+    warn ? h("p", { class: "small run-warn" }, note) : null);
 }
 
 export function renderRunPanel({ copyText = defaultCopy } = {}) {
