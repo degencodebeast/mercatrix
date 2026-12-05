@@ -121,9 +121,9 @@ def test_refuse_with_cancel_reaches_executor(tmp_path: Path, monkeypatch: pytest
     use_recorded_feeds(monkeypatch)
     ag = _build(tmp_path)  # the stub RiskGate: it drops new orders, never a cancel
     ag.strategy = Scripted([refuse, hold, plain])  # type: ignore[assignment]
+    ag.startup()  # the startup cancel-all uses the real executor; the spy replaces it after
     ex = SpyEx()
     ag.ex = ex  # type: ignore[assignment]
-    ag.startup()
     out = ag.tick(NOW)
     assert ex.applied == [refuse, hold]
     assert [d.code for d in out] == ["rejected_reference", "no_fair_price", "resting"]
