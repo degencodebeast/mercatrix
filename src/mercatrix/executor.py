@@ -152,7 +152,12 @@ class Executor:
             return self._refuse(d, "non_positive_size")
         if usd_micros(q.size) < usd_micros(MIN_ORDER_USD):
             return self._refuse(d, "below_min_size")
-        tick = self._tick(d.market)
+        if self._halts:
+            return self._refuse(d, "halt_pending")  # a HALT is queued this tick: no new order before it applies
+        try:
+            tick = self._tick(d.market)
+        except Exception:  # noqa: BLE001 - no market metadata, no send
+            tick = None
         if tick is None or tick <= 0:
             return self._refuse(d, "no_market_tick")
         held: dict[Side, str] = {}
@@ -198,8 +203,8 @@ class Executor:
                 except PlaceRefused:
                     fail = "ledger_refused"  # IntentReused included: a refusal, never a retry (R16, R24)
                     break
+                in_flight = intent  # gate L-c: from the send on the order may rest, even if place() is interrupted
                 r = self._place(intent, d.market, leg)
-                in_flight = intent  # may rest at the venue from here on
                 self.ledger.on_submit(intent, r, self.clock())
                 results.append(r)
                 if r.status != "ACCEPTED":
@@ -217,7 +222,9 @@ class Executor:
             self._cancel_or_halt([i for _, i in placed] + ([in_flight] if in_flight else []), "interrupted")
             raise
         if fail is not None and placed:
-            self.cancel_intents([i for _, i in placed])  # R13: the first leg never rests alone after a failure
+            # R13: the first leg never rests alone after a failure. Gate M-a: the same guard as the error path, so
+            # a Store or venue error here queues a HALT and never escapes the tick.
+            self._cancel_or_halt([i for _, i in placed], fail)
             placed = []
         self._remember(d, _as_sent(d, q, {s for s, _ in placed}, held, fail))
         return results
