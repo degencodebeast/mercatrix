@@ -230,3 +230,10 @@ footer.site { margin: 40px 0 24px; padding-top: 10px; border-top: 1px solid var(
 .strip .label { display: flex; justify-content: space-between; gap: 8px; border-top: 2px solid var(--ink); padding-top: 8px; margin-bottom: 6px; }
 .strip .label span + span { letter-spacing: 0; font-weight: 500; text-transform: none; }
 .board-note { display: none; }
+
+/* 390 px (12f): the nav wraps, the timeline keeps its drawn width and scrolls in its box; ladder text is larger so the scaled drawing stays readable */
+@media (max-width: 639px) {
+  .hdr-row.r2 .nav { flex: 1 1 100%; flex-wrap: wrap; overflow-x: visible; }
+  .scroll > svg { min-width: 1000px; }
+  .ladder svg text { font-size: 14px; }
+}

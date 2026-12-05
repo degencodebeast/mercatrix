@@ -39,7 +39,7 @@ export function ladderSvg(row) {
   });
   if (row.pulled) g.push(s("text", { x: L + 10, y: T + 18, style: `fill:${ACC};font-weight:700;font-size:13px` }, "PULLED: no order"));
   const lastKind = row.last?.rec.k;
-  const svg = s("svg", { viewBox: "0 0 500 282", role: "img", "aria-label": `Ladder for ${row.title ?? row.market}: ${lastKind ? kindWord(lastKind) : "no decision yet"}` }, ...g);
+  const svg = s("svg", { viewBox: "0 0 500 296", role: "img", "aria-label": `Ladder for ${row.title ?? row.market}: ${lastKind ? kindWord(lastKind) : "no decision yet"}` }, ...g);
   return svg;
 }
 

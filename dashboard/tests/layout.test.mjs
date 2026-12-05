@@ -27,9 +27,9 @@ test("390: the timeline keeps its drawn width and scrolls inside its box", () =>
   assert.match(rule(".scroll > svg"), /min-width:\s*1000px/);
 });
 
-test("390: each ladder keeps its drawn width and scrolls inside its box", () => {
-  assert.match(rule(".ladder"), /overflow-x:\s*auto/);
-  assert.match(rule(".ladder svg"), /min-width:\s*500px/);
+test("390: ladder text is enlarged so the drawing, scaled to fit, stays readable and uncut", () => {
+  assert.match(rule(".ladder svg text"), /font-size:\s*14px/);
+  assert.equal(rule(".ladder svg"), "");
 });
 
 test("ladder: a fair label near 0c stays inside the viewBox", async () => {
