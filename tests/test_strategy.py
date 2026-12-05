@@ -626,3 +626,45 @@ def test_hedge_line_survives_long_reason() -> None:
     out = strategy_mod._with_hedge(d, "Hedge: skipped, below minimum (USD 2)")
     assert len(out.reason.encode()) <= 120 and out.reason.endswith("; Hedge: skipped, below minimum (USD 2)")
     assert str(record(out)["why"]).endswith("Hedge: skipped, below minimum (USD 2)")
+
+
+def test_live_order_cancelled_when_side_has_no_legal_price() -> None:
+    """H1 (R66, R12, R10): a live order on a side with no legal new price is cancelled (Reprice cancel phase, no
+    new order), and the Hold reason stays on the record. Hummingbot pure market making also cancels orders that
+    leave their refresh tolerance."""
+    bid = own("i-a", "BUY_YES", 50, 0.52)
+    # band: F falls to 3c (no bid allowed), the new ask 5c would touch a foreign 6c bid: no side at all
+    out = STRAT.decide(view(fair(0.03, u=0.005), own_orders=[bid],
+                            foreign=[(border("f-1", "BUY_YES", 6), NOW - timedelta(minutes=1))]), P)
+    cancels = [d for d in out if d.kind == DecisionKind.REPRICE]
+    assert [(d.reprice_phase, d.reprice_id, d.quote) for d in cancels] == [("cancel", "i-a", None)]
+    assert any(d.code == "would_cross" for d in out)
+    assert "outside_tick_band" in cancels[0].reason or "tick band" in cancels[0].reason
+    # no side fits the tick band at all (u 0.7): the 50c bid is cancelled, the reason names the band
+    out2 = STRAT.decide(view(fair(0.30, u=0.70), own_orders=[bid]), P)
+    assert kinds(out2) == [(DecisionKind.REPRICE, "reprice_cancel")]
+    assert out2[0].reprice_id == "i-a" and out2[0].quote is None and "tick band" in out2[0].reason
+    # without live orders the same view is a plain Hold (nothing to cancel)
+    assert kinds(STRAT.decide(view(fair(0.30, u=0.70)), P)) == [(DecisionKind.HOLD, "outside_tick_band")]
+
+
+@given(
+    f=st.floats(0.0, 1.0), u=st.floats(0.0, 0.8), book=st.lists(orders, max_size=4),
+    mine=st.lists(st.tuples(st.sampled_from(["BUY_YES", "BUY_NO"]), st.integers(1, 99)), min_size=1, max_size=2,
+                  unique_by=lambda t: t[0]),
+)
+def test_no_live_order_rests_on_an_illegal_side(
+    f: float, u: float, book: list[tuple[str, int, str, float, int]], mine: list[tuple[str, int]]
+) -> None:
+    """Property (H1): after decide(), a live order on a side that has no legal price at the current F is always
+    in a Reprice cancel; decide() never leaves it resting silently."""
+    foreign = [(border(f"i{i}", side, c, owner=who, remaining=size), NOW - timedelta(seconds=age))  # type: ignore[arg-type]
+               for i, (side, c, who, size, age) in enumerate(book)]
+    own_orders = [own(f"o{i}", side, c, 0.5) for i, (side, c) in enumerate(mine)]  # type: ignore[arg-type]
+    v = view(fair(f, u=u), foreign=foreign, own_orders=own_orders)
+    out = STRAT.decide(v, P)
+    probe = STRAT.decide(view(fair(f, u=u), foreign=foreign), P)  # the legal sides at F with no own orders
+    sides = {"BUY_YES": any(d.quote is not None and d.quote.bid is not None for d in probe),
+             "BUY_NO": any(d.quote is not None and d.quote.ask is not None for d in probe)}
+    if any(not sides[o.side] for o in own_orders):
+        assert any(d.kind == DecisionKind.REPRICE and d.reprice_phase == "cancel" for d in out), kinds(out)
