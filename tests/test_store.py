@@ -10,8 +10,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-
 from conftest import REPO_ROOT
+
 from mercatrix.store import SqliteStore, StoreEvent
 
 T0 = datetime(2026, 12, 5, 7, 0, tzinfo=UTC)

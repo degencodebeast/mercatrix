@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import httpx
 import pytest
-
 from conftest import LIVE_POLICY, PAPER_POLICY
+
 from mercatrix import runtime as runtime_mod
 from mercatrix import secrets as secrets_mod
 from mercatrix.runtime import ConfigMissing, load_runtime
