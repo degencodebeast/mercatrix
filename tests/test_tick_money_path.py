@@ -4,6 +4,7 @@ never sends; the executor gets exactly what review.recheck returns."""
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,19 @@ from walking_feeds import use_recorded_feeds
 
 from mercatrix import agent as agent_mod
 from mercatrix import review as review_mod
-from mercatrix.domain import Decision, DecisionKind, Micros, ReviewResult, SubmitResult, Usd
+from mercatrix.domain import (
+    Decision,
+    DecisionKind,
+    GateVerdict,
+    LedgerView,
+    LossView,
+    Micros,
+    ReviewResult,
+    SubmitResult,
+    Usd,
+)
+from mercatrix.feeds.hub import FeedHub
+from mercatrix.pricer import PriceBook
 from mercatrix.review import Reviewer
 from mercatrix.risk import RiskGate
 
@@ -91,3 +104,34 @@ def test_executor_gets_recheck_result(tmp_path: Path, monkeypatch: pytest.Monkey
     assert len(rechecked) == 1
     assert len(ex.applied) == 1 and ex.applied[0] is rechecked[0]
     assert _records(tmp_path)[-1]["code"] == "after_recheck"
+
+
+def test_tick_takes_loss_from_risk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
+    """L3 (R96, R109): the tick asks the RiskGate for the loss once and passes that value to check()."""
+    use_recorded_feeds(monkeypatch)
+    ag = _build(tmp_path)
+    ag.startup()
+    marker = LossView(session_usd=Usd(1.25), daily_usd=Usd(2.5), rebuilt_at=NOW)
+    seen: dict[str, list[object]] = {"loss_view": [], "check": []}
+
+    class SpyRisk(RiskGate):
+        def loss_view(self, prices: PriceBook, now: datetime) -> LossView:
+            seen["loss_view"].append((prices, now))
+            return marker
+
+        def check(self, decisions: Sequence[Decision], ledger: LedgerView, feeds: FeedHub, loss: LossView,
+                  now: datetime) -> GateVerdict:
+            seen["check"].append(loss)
+            return super().check(decisions, ledger, feeds, loss, now)
+
+    ag.risk = SpyRisk(ag.policy, ag.store)
+    ag.tick(NOW)
+    assert seen["loss_view"] == [(ag.prices, NOW)]
+    assert len(seen["check"]) == 1 and seen["check"][0] is marker
+
+
+def test_risk_stub_loss_view_zero(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    use_recorded_feeds(monkeypatch)
+    ag = _build(tmp_path)
+    lv = ag.risk.loss_view(ag.prices, NOW)
+    assert (lv.session_usd, lv.daily_usd, lv.rebuilt_at) == (0.0, 0.0, NOW)

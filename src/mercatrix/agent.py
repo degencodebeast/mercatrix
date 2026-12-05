@@ -46,7 +46,6 @@ from mercatrix.domain import (
     IdentityResult,
     IntentId,
     LedgerView,
-    LossView,
     MarketId,
     MarketStatus,
     MarketView,
@@ -201,7 +200,7 @@ class Agent:
         decisions: list[Decision] = []
         for m in markets:
             decisions += self.strategy.decide(self._market_view(m, ids[m.market], view, now), self.policy)
-        loss = LossView(session_usd=Usd(0.0), daily_usd=Usd(0.0), rebuilt_at=now)  # ticket 4b: the fill fold
+        loss = self.risk.loss_view(self.prices, now)  # R96: the RiskGate owns the loss fold
         verdict = self.risk.check(decisions, view, self.feeds, loss, now)
 
         final: list[tuple[Decision, dict[str, str] | None]] = []

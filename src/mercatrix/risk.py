@@ -19,11 +19,13 @@ from mercatrix.domain import (
     PreflightReport,
     StateChange,
     TradingState,
+    Usd,
 )
 
 if TYPE_CHECKING:
     from mercatrix.feeds.hub import FeedHub
     from mercatrix.policy import Policy
+    from mercatrix.pricer import PriceBook
     from mercatrix.store import Store
 
 STUB = True
@@ -37,6 +39,11 @@ class RiskGate:
     def __init__(self, policy: Policy, store: Store) -> None:
         self.policy = policy
         self.store = store
+
+    def loss_view(self, prices: PriceBook, now: datetime) -> LossView:
+        """Session and daily loss, folded from the fills in the Store (R96, ticket 4b). The tick and
+        rearm both take the loss from here; no caller passes fills or PnL. Stub: zero loss."""
+        return LossView(session_usd=Usd(0.0), daily_usd=Usd(0.0), rebuilt_at=now)
 
     def state(self) -> tuple[TradingState, CauseTag | None]:
         return TradingState.ACTIVE, None
