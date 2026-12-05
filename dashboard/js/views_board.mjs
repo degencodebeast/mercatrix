@@ -206,9 +206,10 @@ export function renderTimeline(ctx) {
   const pts = timelinePoints(ctx.run.decisions, ctx.run.states, rec.m);
   return h("section", { class: "sec tl", "aria-label": "Market timeline" },
     h("div", { class: "sec-head" }, h("h2", {}, `Timeline: ${row?.title ? ticker(row.title, rec.m) : shortMarket(rec.m)}`),
-      h("span", { class: "small" }, "fair price and band, our bid and ask, one marker per decision (Q quote, R reprice, H hold, X refuse, P pull, T take, S state)")),
-    h("div", { class: "scroll" }, timelineSvg(pts, row, null, ctx.selRec.seq)),
-    h("p", { class: "note" }, "The time axis is spaced by record, not to time scale."));
+      h("span", { class: "small" }, "fair price and band, our orders with their age, one marker per decision of this market")),
+    h("div", { class: "scroll" }, timelineSvg(pts, row, null, ctx.selRec.seq, {
+      nowMs: ctx.nowMs ?? Date.now(), txUrl: (tx) => hashscanTx(ctx, tx), live: row?.hasStatus ? { bid: row.ourBid, ask: row.ourAsk } : {} })),
+    h("p", { class: "note" }, "The time axis is to scale. The right edge is now. Markers are only this market's decisions."));
 }
 
 // The decision feed: every market, newest first, flap word per row, HashScan per row, new rows marked, filters.

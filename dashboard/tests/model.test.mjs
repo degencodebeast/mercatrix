@@ -133,9 +133,9 @@ test("hashscanBase: testnet mirror -> testnet HashScan", () => {
   assert.equal(hashscanBase("https://mainnet-public.mirrornode.hedera.com"), "https://hashscan.io/mainnet");
 });
 
-test("timelinePoints: one marker per Decision of the market and per state record, by seq", () => {
+test("timelinePoints: one marker per Decision of the market and per state record that names it, by seq", () => {
   const d = [dec(2, "r", { k: "quote", f: 30, u: 3, b: 27, a: 33 }), dec(5, "r", { k: "hold", code: "x" })];
-  const s = [{ seq: 3, rec: { k: "state", cz: "stale_ref", to: "REDUCING", t: "t" } }];
+  const s = [{ seq: 3, rec: { k: "state", m: "mkt-1", cz: "stale_ref", to: "REDUCING", t: "t" } }, { seq: 4, rec: { k: "state", cz: "x", to: "HALTED", t: "t" } }];
   assert.deepEqual(timelinePoints(d, s, "mkt-1").map((p) => [p.seq, p.kind]), [[2, "quote"], [3, "state"], [5, "hold"]]);
 });
 

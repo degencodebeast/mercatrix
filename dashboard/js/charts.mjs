@@ -1,6 +1,6 @@
 // SVG ladder (1.4 #1) and timeline (1.4 #2). Drawn from rows built by model.mjs; all text via text nodes.
 import { s } from "./dom.mjs";
-import { cents, kindWord, ACCENT_KINDS } from "./model.mjs";
+import { cents, kindWord, ACCENT_KINDS, orderLines, ageText } from "./model.mjs";
 import { utc } from "./dom.mjs";
 
 const INK = "var(--ink)";
@@ -71,70 +71,117 @@ function spreadLabels(labels, min, max) {
   return out;
 }
 
-// Timeline of one market: F with the u band, our bid and ask as step lines, one marker per Decision and per state.
-export function timelineSvg(points, venue, onPick, selSeq = null) {
-  const W = 1000, L = 44, R = 800, TOP = 44, H = 62, B = TOP + H, AX = B + 32;
-  const n = points.length;
-  const x = (i) => (n <= 1 ? (L + R) / 2 : L + (i * (R - L)) / (n - 1));
+// Timeline of one market (D2): spaced by TIME up to a NOW edge. Word markers per Decision, our orders as labelled lines
+// with their age, ghosts of what a Reprice moved and a Pull took away, and a fair price tag at the right edge.
+// opts: nowMs (default: the newest point), txUrl (HashScan link of a transaction), live ({bid, ask} from /status).
+export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
+  const W = 1000, L = 44, R = 800;
+  const ms = (p) => Date.parse(p.t);
+  const times = points.map(ms).filter(Number.isFinite);
+  const nowMs = opts.nowMs ?? (times.length ? Math.max(...times) : Date.now());
+  const t0 = times.length ? Math.min(...times, nowMs - 60_000) : nowMs - 60_000;
+  const span = Math.max(1000, nowMs - t0);
+  const x = (t) => L + 8 + ((Math.min(Math.max(t, t0), nowMs) - t0) / span) * (R - L - 8);
+  const px = (p) => x(ms(p));
+  const orders = orderLines(points, nowMs, opts.live ?? {});
+
+  // marker lanes: a word marker is as wide as its word; overlapping ones stack
+  const mk = points.map((p) => ({ p, w: `${p.kind === "state" ? "STATE" : kindWord(p.kind)} #${p.seq}`.length * 7 + 12, cx: px(p) }));
+  const laneEnd = [];
+  for (const m of mk) {
+    let lane = laneEnd.findIndex((e) => e <= m.cx - m.w / 2);
+    if (lane < 0) { lane = laneEnd.length < 3 ? laneEnd.length : laneEnd.indexOf(Math.min(...laneEnd)); }
+    laneEnd[lane] = m.cx + m.w / 2 + 4;
+    m.lane = lane;
+  }
+  const lanes = Math.max(1, laneEnd.length);
+  const TOP = 14 + lanes * 22 + 8, H = 96, B = TOP + H, AX = B + 32;
+
   const vals = [];
   for (const p of points) for (const v of [p.f !== undefined && p.u !== undefined ? p.f + p.u : p.f, p.f !== undefined && p.u !== undefined ? p.f - p.u : p.f, p.b, p.a]) if (typeof v === "number") vals.push(v);
   for (const v of [venue?.venueBid, venue?.venueAsk]) if (typeof v === "number") vals.push(v);
+  for (const sd of [orders.bid, orders.ask]) for (const gh of sd.ghosts) vals.push(gh.price);
   const lo = vals.length ? Math.max(0, Math.floor(Math.min(...vals) - 4)) : 0;
   const hi = vals.length ? Math.min(100, Math.ceil(Math.max(...vals) + 4)) : 100;
-  const span = Math.max(8, hi - lo);
-  const y = (c) => TOP + ((lo + span - c) / span) * H;
+  const range = Math.max(8, hi - lo);
+  const y = (c) => TOP + ((lo + range - c) / range) * H;
   const g = [];
-  const step = span > 40 ? 20 : span > 16 ? 10 : 5;
-  for (let t = Math.ceil(lo / step) * step; t <= lo + span; t += step) {
+  const step = range > 40 ? 20 : range > 16 ? 10 : 5;
+  for (let t = Math.ceil(lo / step) * step; t <= lo + range; t += step) {
     g.push(s("line", { x1: L, x2: R, y1: y(t), y2: y(t), style: `stroke:${INK2};stroke-opacity:0.25` }));
     g.push(s("text", { x: L - 6, y: y(t) + 4, "text-anchor": "end" }, `${t}c`));
   }
-  const fPts = points.map((p, i) => ({ i, p })).filter(({ p }) => typeof p.f === "number");
+
+  const fPts = points.filter((p) => typeof p.f === "number");
+  const lastF = fPts[fPts.length - 1];
   if (fPts.length) {
-    const up = fPts.map(({ i, p }) => `${x(i)},${y(p.f + (p.u ?? 0))}`);
-    const dn = fPts.map(({ i, p }) => `${x(i)},${y(p.f - (p.u ?? 0))}`).reverse();
-    if (fPts.length > 1) g.push(s("polygon", { points: [...up, ...dn].join(" "), style: "fill:var(--band)" }));
-    else g.push(s("rect", { x: x(fPts[0].i) - 6, y: y(fPts[0].p.f + (fPts[0].p.u ?? 0)), width: 12, height: Math.max(1, y(fPts[0].p.f - (fPts[0].p.u ?? 0)) - y(fPts[0].p.f + (fPts[0].p.u ?? 0))), style: "fill:var(--band)" }));
-    g.push(s("polyline", { points: fPts.map(({ i, p }) => `${x(i)},${y(p.f)}`).join(" "), fill: "none", "stroke-dasharray": "6 4", "stroke-width": 1.5, style: `stroke:${INK}` }));
-    for (const { i, p } of fPts) g.push(s("circle", { cx: x(i), cy: y(p.f), r: 2.5, style: `fill:${INK}` }));
+    const up = fPts.map((p) => `${px(p)},${y(p.f + (p.u ?? 0))}`);
+    const dn = fPts.map((p) => `${px(p)},${y(p.f - (p.u ?? 0))}`).reverse();
+    const endX = x(nowMs);
+    const edgeUp = `${endX},${y(lastF.f + (lastF.u ?? 0))}`, edgeDn = `${endX},${y(lastF.f - (lastF.u ?? 0))}`;
+    g.push(s("polygon", { points: [...up, edgeUp, edgeDn, ...dn].join(" "), style: "fill:var(--band)" }));
+    const used = [...new Set(fPts.flatMap((p) => p.ref ?? []))], rejected = [...new Set(fPts.flatMap((p) => p.rj ?? []))];
+    g.push(s("polyline", { "data-fair": "1", points: [...fPts.map((p) => `${px(p)},${y(p.f)}`), `${endX},${y(lastF.f)}`].join(" "), fill: "none", "stroke-dasharray": "6 4", "stroke-width": 1.5, style: `stroke:${INK}` },
+      s("title", {}, `Fair price. Used: ${used.length ? used.join(", ") : "none recorded"}. Rejected: ${rejected.length ? rejected.join(", ") : "none"}.`)));
+    for (const p of fPts) g.push(s("circle", { cx: px(p), cy: y(p.f), r: 2.5, style: `fill:${INK}` }));
   }
+
   const edge = [];
-  const stepLine = (key, dash) => {
-    const pts = points.map((p, i) => ({ i, v: p[key] })).filter((q) => typeof q.v === "number");
-    if (!pts.length) return;
-    let d = "";
-    pts.forEach((q, k) => { d += `${k === 0 ? "M" : "L"}${x(q.i)},${y(pts[k - 1]?.v ?? q.v)} L${x(q.i)},${y(q.v)} `; });
-    d += `L${R},${y(pts[pts.length - 1].v)}`;
-    g.push(s("path", { d, fill: "none", "stroke-width": 2.5, ...(dash ? { "stroke-dasharray": "2 3" } : {}), style: `stroke:${INK}` }));
-    edge.push({ y: y(pts[pts.length - 1].v) + 4, text: `our ${key === "b" ? "bid" : "ask"} ${cents(pts[pts.length - 1].v)}`, style: `fill:${INK};font-weight:600` });
+  const orderGroup = (name, sd) => {
+    const grp = s("g", { "data-order": name });
+    for (const seg of sd.segments) {
+      grp.append(s("line", { x1: x(seg.from), x2: x(seg.to ?? nowMs), y1: y(seg.price), y2: y(seg.price), "stroke-width": 3, ...(name === "ask" ? { "stroke-dasharray": "8 3" } : {}), style: `stroke:${INK}` }));
+    }
+    if (sd.standing) {
+      const st = sd.standing, age = nowMs - st.sinceMs;
+      grp.append(s("title", {}, `our ${name} ${cents(st.price)}: standing ${Math.round(age / 60000)} min · repriced ${st.repriced}× · HCS #${st.seq}`));
+      edge.push({ y: y(st.price) + 4, text: `OUR ${name.toUpperCase()} ${cents(st.price)} · ${ageText(age)}`, style: `fill:${INK};font-weight:600` });
+    }
+    g.push(grp);
+    for (const gh of sd.ghosts) {
+      const gx = x(gh.atMs), word = gh.kind === "moved" ? `MOVED ${gh.dir === "up" ? "↑" : "↓"} ${cents(gh.delta)}` : `PULLED ${cents(gh.price)}`;
+      g.push(s("line", { x1: gx, x2: Math.min(R, gx + 70), y1: y(gh.price), y2: y(gh.price), "stroke-dasharray": "3 3", "stroke-width": 2, style: `stroke:${INK2}` }));
+      const label = s("text", { x: gx + 3, y: y(gh.price) - 4, style: `font-size:10px;fill:${gh.kind === "pulled" ? ACC : INK2}` }, `${word}${gh.tx && opts.txUrl ? " · " : ""}`);
+      if (gh.tx && opts.txUrl) label.append(s("a", { href: opts.txUrl(gh.tx), target: "_blank", rel: "noopener" }, "cancel on-chain ↗"));
+      g.push(label);
+    }
   };
-  stepLine("b", false);
-  stepLine("a", true);
+  orderGroup("bid", orders.bid);
+  orderGroup("ask", orders.ask);
   if (typeof venue?.venueBid === "number") {
     g.push(s("line", { x1: L, x2: R, y1: y(venue.venueBid), y2: y(venue.venueBid), "stroke-width": 1.5, style: `stroke:${INK2}` }));
     edge.push({ y: y(venue.venueBid) + 4, text: `venue best bid ${cents(venue.venueBid)}${venue.seed ? " (seed)" : ""}${venue.stale ? ` as of ${venue.asOf}` : ""}` });
   }
   edge.push({ y: B - 2, text: `venue best ask: ${typeof venue?.venueAsk === "number" ? cents(venue.venueAsk) : "none"}` });
+  if (lastF) edge.push({ y: y(lastF.f) + 4, text: `FAIR ${cents(lastF.f)}${lastF.u !== undefined ? ` ±${+Number(lastF.u).toFixed(1)}` : ""}`, style: `fill:${INK};font-weight:700` });
   for (const { y: ly, text, style } of spreadLabels(edge, TOP + 4, B + 8)) g.push(s("text", { x: R + 8, y: ly, ...(style ? { style } : {}) }, text));
-  points.forEach((p, i) => {
+
+  // the NOW edge
+  g.push(s("line", { "data-now": "1", x1: R, x2: R, y1: TOP - 6, y2: B + 8, "stroke-width": 2, style: `stroke:${INK}` }));
+
+  for (const m of mk) {
+    const p = m.p;
     const hot = p.kind === "state" ? true : ACCENT_KINDS.has(p.kind); // a Hold is neutral (v3)
+    const word = `${p.kind === "state" ? "STATE" : kindWord(p.kind)} #${p.seq}`;
     const label = `${p.kind === "state" ? `state to ${p.to}` : kindWord(p.kind)} #${p.seq}`;
     const sel = p.seq === selSeq;
+    const rx = Math.min(Math.max(m.cx - m.w / 2, L), R - m.w), ry = 8 + m.lane * 22;
     const a = s("a", { href: `#receipt=${p.seq}`, "aria-label": label, ...(sel ? { "aria-current": "true" } : {}), style: "cursor:pointer" },
       s("title", {}, `${label}${p.code ? `, ${p.code}` : ""}`),
-      s("line", { x1: x(i), x2: x(i), y1: 26, y2: B, "stroke-dasharray": "2 3", style: `stroke:${INK2};stroke-opacity:0.5` }),
-      sel ? s("line", { x1: x(i), x2: x(i), y1: 26, y2: B, "stroke-width": 3, style: `stroke:${ACC}` }) : null,
-      s("rect", { x: x(i) - 9, y: 8, width: 18, height: 18, "stroke-width": sel ? 3 : 1, style: `fill:var(--board);stroke:${sel ? ACC : hot ? "var(--flap-accent)" : "var(--board-edge)"}` }),
-      s("text", { x: x(i), y: 21, "text-anchor": "middle", style: `fill:${hot ? "var(--flap-accent)" : "var(--flap-ch)"};font-weight:700` }, KIND_LETTER[p.kind] ?? "?"));
+      s("line", { x1: m.cx, x2: m.cx, y1: ry + 18, y2: B, "stroke-dasharray": "2 3", style: `stroke:${INK2};stroke-opacity:0.5` }),
+      sel ? s("line", { x1: m.cx, x2: m.cx, y1: ry + 18, y2: B, "stroke-width": 3, style: `stroke:${ACC}` }) : null,
+      s("rect", { x: rx, y: ry, width: m.w, height: 18, "stroke-width": sel ? 3 : 1, style: `fill:var(--board);stroke:${sel ? ACC : hot ? "var(--flap-accent)" : "var(--board-edge)"}` }),
+      s("text", { x: rx + m.w / 2, y: ry + 13, "text-anchor": "middle", style: `fill:${hot ? "var(--flap-accent)" : "var(--flap-ch)"};font-weight:700` }, word));
     if (onPick) a.addEventListener("click", () => onPick(p.seq));
     g.push(a);
-  });
-  const every = Math.max(1, Math.ceil(n / 10));
-  points.forEach((p, i) => {
-    if (i % every !== 0 && i !== n - 1) return;
-    g.push(s("text", { x: x(i), y: AX - 10, "text-anchor": "middle" }, utc(p.t)));
-    g.push(s("text", { x: x(i), y: AX + 3, "text-anchor": "middle", style: "font-size:10px" }, `#${p.seq}`));
-  });
+  }
+
+  // time axis: five ticks spaced by time, then NOW
+  for (let i = 0; i < 5; i++) {
+    const t = t0 + (span * i) / 5;
+    g.push(s("text", { x: x(t), y: AX - 8, "text-anchor": "middle" }, utc(new Date(t).toISOString())));
+  }
+  g.push(s("text", { x: R, y: AX - 8, "text-anchor": "middle", style: "font-weight:700" }, `NOW ${utc(new Date(nowMs).toISOString())}`));
   g.push(s("line", { x1: L, x2: R, y1: B + 8, y2: B + 8, style: `stroke:${INK}` }));
-  return s("svg", { viewBox: `0 0 ${W} ${AX + 12}`, role: "img", "aria-label": "Market timeline: fair price with its band, our bid and ask, one marker per decision" }, ...g);
+  return s("svg", { viewBox: `0 0 ${W} ${AX + 12}`, role: "img", "aria-label": "Market timeline: fair price with its band, our orders with their age, one marker per decision, spaced by time to now" }, ...g);
 }

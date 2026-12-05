@@ -348,14 +348,72 @@ export function boardRows(status, decisions, st = { stale: false, asOf: null }) 
 
 // --- timeline (1.4 #2) -----------------------------------------------------------------------------------
 
-// Points are spaced by record, not by clock time (the design says so on the axis).
+// Points of one market. A state record belongs to the account, not to a market: it is on this timeline only if it
+// names this market (`m`). Other markets' records never leak in.
 export function timelinePoints(decisions, states, market) {
   const mine = decisions.filter((d) => d.rec.m === market);
+  const own = states.filter((s) => s.rec.m === market);
   const marks = [
-    ...mine.map((d) => ({ seq: d.seq, t: d.rec.t, kind: d.rec.k, code: d.rec.code, f: d.rec.f, u: d.rec.u, b: d.rec.b, a: d.rec.a })),
-    ...states.map((s) => ({ seq: s.seq, t: s.rec.t, kind: "state", code: s.rec.cz, to: s.rec.to })),
+    ...mine.map((d) => ({ seq: d.seq, t: d.rec.t, kind: d.rec.k, code: d.rec.code, f: d.rec.f, u: d.rec.u, b: d.rec.b, a: d.rec.a,
+      ref: d.rec.ref, rj: d.rec.rj, tx: d.rec.tx, why: d.rec.why, rph: d.rec.rph })),
+    ...own.map((s) => ({ seq: s.seq, t: s.rec.t, kind: "state", code: s.rec.cz, to: s.rec.to })),
   ].sort((x, y) => x.seq - y.seq);
   return marks;
+}
+
+export function ageText(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.round(s / 60)}m`;
+  return `${Math.floor(s / 3600)}h`;
+}
+
+const cancelledSides = (p) => {
+  const named = /(?:^|\s)cancelled ([^;]*)/.exec(String(p.why ?? ""));
+  if (!named || !(p.rph === "cancel" || String(p.why).startsWith("cancelled "))) return [];
+  return ["bid", "ask"].filter((x) => new RegExp(`\\b${x}\\b`).test(named[1]));
+};
+
+// Our orders over time, from the records only. Per side: segments (a price held from a time to a time, `to` null = to now),
+// ghosts (the old price after a Reprice, or the price a Pull took away) and the order that stands now, with how long it has
+// stood and how often it moved. `live` is the /status view of this market ({bid, ask}, null = no order, undefined = unknown).
+export function orderLines(points, nowMs, live = {}) {
+  const side = (key, name) => {
+    const segments = [], ghosts = [];
+    let cur = null, pending = null;
+    const close = (ms) => { if (cur) { cur.to = ms; segments.push(cur); } };
+    for (const p of points) {
+      const ms = Date.parse(p.t);
+      if (p.kind === "state") continue;
+      if (p.kind === "pull") {
+        if (cur) { ghosts.push({ kind: "pulled", price: cur.price, atMs: ms, seq: p.seq, tx: p.tx }); close(ms); }
+        cur = null; pending = null;
+        continue;
+      }
+      const price = p[key];
+      if (typeof price === "number") {
+        if (cur && cur.price === price) continue;
+        const old = cur?.price ?? pending?.price;
+        const repriced = (cur?.repriced ?? pending?.repriced ?? -1) + 1;
+        if (cur) close(ms);
+        if (typeof old === "number") ghosts.push({ kind: "moved", price: old, atMs: ms, seq: p.seq, tx: p.tx ?? pending?.tx, dir: price > old ? "up" : "down", delta: Math.round(Math.abs(price - old) * 10) / 10 });
+        cur = { price, from: ms, to: null, seq: p.seq, repriced };
+        pending = null;
+      } else if (cur && cancelledSides(p).includes(name)) {
+        pending = { price: cur.price, repriced: cur.repriced, tx: p.tx };
+        close(ms);
+        cur = null;
+      }
+    }
+    let standing = null;
+    if (cur) {
+      const gone = live[name] === null;
+      if (gone) close(points.length ? Date.parse(points[points.length - 1].t) : nowMs);
+      else { standing = { price: cur.price, sinceMs: cur.from, repriced: cur.repriced, seq: cur.seq }; segments.push(cur); }
+    }
+    return { segments, ghosts, standing };
+  };
+  return { bid: side("b", "bid"), ask: side("a", "ask") };
 }
 
 export const hashscanBase = (mirrorBase) => `https://hashscan.io/${/testnet/.test(mirrorBase ?? "") ? "testnet" : "mainnet"}`;
