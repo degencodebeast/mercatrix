@@ -179,6 +179,9 @@ def test_a_valid_entry_loads(tmp_path: Path) -> None:
         {"at": '"2026-12-09 19:00"'},  # no Z
         {"at": '"2026-13-09T19:00:00Z"'},  # not a date
         {"at": "5"},
+        {"at": '"2026-12-09Z"'},  # partial ISO text
+        {"at": '"2026-12-09T19Z"'},
+        {"at": '"2026-12-09T19:00Z"'},  # no seconds
         {"at": '"2026-12-09T19:00:00+05:00Z"'},  # an offset is not UTC text
         {"window_before_s": "-1"},
         {"window_after_s": "-1"},
@@ -270,3 +273,28 @@ def test_forced_reprice_is_cancel_only_then_a_wider_place_on_base_sides_only() -
     foreign = [(border("i-seed", "BUY_NO", 38), AT - timedelta(minutes=30))]
     crossed = quote_of(decide_at(AT, with_events(event()), foreign=foreign, **ready)).quote
     assert crossed is not None and crossed.bid is None  # a side the base quote would not place is not placed
+
+
+def test_inside_a_window_the_size_equals_the_no_event_size() -> None:
+    base = quote_of(decide_at(AT, P)).quote
+    wide = quote_of(decide_at(AT, with_events(event()))).quote
+    assert base is not None and wide is not None and wide.size == base.size == P.unit_usd
+
+
+def test_overlapping_events_on_one_market_apply_the_widest() -> None:
+    small, big = event("small", widen=Prob(0.03)), event("big", widen=Prob(0.06))
+    for order in ((small, big), (big, small)):
+        d = quote_of(decide_at(AT, with_events(*order)))
+        assert d.event == "big" and d.delta == pytest.approx(0.065)
+        assert d.quote is not None and (d.quote.bid, d.quote.ask) == (330_000, 470_000)
+
+
+def test_the_live_fomc_window_has_margin_for_a_one_hour_time_error() -> None:
+    live, _ = load_policy(str(LIVE_POLICY))
+    fomc = live.scheduled_events[0]
+    assert fomc.before >= timedelta(hours=3) and fomc.after >= timedelta(hours=2)
+
+
+def test_the_live_fomc_comment_gives_the_date_and_time_sources() -> None:
+    assert ("Dec 9 2026, date confirmed on the Fed calendar; 19:00 UTC from the market rules "
+            "[I: time not on the Fed page]") in LIVE_POLICY.read_text()
