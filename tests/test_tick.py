@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from conftest import PAPER_POLICY
+from identity_fakes import walking_dated_key
 from walking_feeds import use_recorded_feeds
 
 import mercatrix.identity.check
@@ -44,7 +45,7 @@ from mercatrix.risk import RiskGate
 from mercatrix.runtime import RuntimeConfig
 from mercatrix.secrets import Secrets
 from mercatrix.venue.chain import StubChain
-from mercatrix.walking_path import WALKING_MARKET, WALKING_PRISM_MARKET, WALKING_REF_KEY
+from mercatrix.walking_path import WALKING_MARKET, WALKING_PRISM_MARKET
 
 NOW = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
 SEED = "0.0.10942344"
@@ -191,7 +192,7 @@ def test_tick_appends_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no
     assert isinstance(rows, list) and len(rows) == 1
     assert rows[0]["market"] == WALKING_MARKET
     assert rows[0]["last_kind"] == "hold"
-    q = ag.feeds.latest(WALKING_REF_KEY)
+    q = ag.feeds.latest(walking_dated_key())  # identity keys it with the target time
     assert q is not None
     assert rows[0]["fair"] == q.yes_prob  # F from the recorded Deribit quote (stub pricer passes it through)
 
@@ -261,7 +262,7 @@ def test_e2e_tick_real_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no
     recs = _records(tmp_path)
     assert [r["k"] for r in recs] == ["config", out[0].kind.value]
     assert recs[1]["m"] == WALKING_MARKET
-    q = ag.feeds.latest(WALKING_REF_KEY)
+    q = ag.feeds.latest(walking_dated_key())  # identity keys it with the target time
     assert q is not None
     assert recs[1]["f"] == round(q.yes_prob * 100, 1)  # F came through the feeds and the pricer
     assert recs[1]["ph"] == ag.policy_hash_hex[:8]

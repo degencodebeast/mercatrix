@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 from conftest import PAPER_POLICY, REPO_ROOT
-from identity_fakes import walking_reader
+from identity_fakes import walking_dated_key, walking_reader
 from test_feeds_make import router as feed_router
 
 import mercatrix
@@ -25,7 +25,7 @@ from mercatrix.identity.rules import RuleBook, SpendMeter
 from mercatrix.pricer import fair_price
 from mercatrix.runtime import RuntimeConfig
 from mercatrix.secrets import Secrets
-from mercatrix.walking_path import WALKING_CLOSES_AT, WALKING_MARKET, WALKING_REF_KEY
+from mercatrix.walking_path import WALKING_CLOSES_AT, WALKING_MARKET
 
 FACTORIES = {
     "mercatrix.store": "make_store",
@@ -117,7 +117,7 @@ def test_stub_path_gives_one_fair_price(tmp_path: Path, monkeypatch: pytest.Monk
     for m in markets:
         ids = identity_check(m, ag.feeds.markets(), ag.rules, ag.store)
         if m.market == WALKING_MARKET:
-            deribit = [r for r in ids if r.ref == WALKING_REF_KEY]
+            deribit = [r for r in ids if r.ref == walking_dated_key()]
             assert len(deribit) == 1 and deribit[0].match == MatchClass.ADJUSTABLE
         reqs = ref_requests(ids)
         ag.feeds.poll(reqs)
@@ -128,12 +128,12 @@ def test_stub_path_gives_one_fair_price(tmp_path: Path, monkeypatch: pytest.Monk
     assert len(fairs) == 1
     assert fairs[0].market == WALKING_MARKET
     # The stub pricer passes the quote through, so F is the feed's N(d2) from the fixture's own numbers.
-    q = ag.feeds.latest(WALKING_REF_KEY)
+    q = ag.feeds.latest(walking_dated_key())  # identity keys it with the target time
     assert q is not None
     t_years = (WALKING_CLOSES_AT - q.read_at).total_seconds() / YEAR_S
     assert fairs[0].fair == pytest.approx(digital_prob(48800.0, 60000.0, 0.525, t_years), abs=1e-6)
     assert fairs[0].fair == q.yes_prob
-    assert fairs[0].sources == (WALKING_REF_KEY,)
+    assert fairs[0].sources == (walking_dated_key(),)
 
 
 def test_every_module_has_stub_flag_or_is_contract() -> None:
@@ -143,7 +143,7 @@ def test_every_module_has_stub_flag_or_is_contract() -> None:
             "mercatrix.feeds.hub", "mercatrix.feeds.model", "mercatrix.feeds.deribit", "mercatrix.feeds.chainlink",
             "mercatrix.feeds.saucerswap", "mercatrix.feeds.price_model", "mercatrix.feeds.spot",
             "mercatrix.feeds._http", "mercatrix.identity", "mercatrix.secrets", "mercatrix.runtime", "mercatrix.store",
-            "mercatrix.agent", "mercatrix.feeds.polymarket", "mercatrix.identity.check", "mercatrix.identity.rules"}
+            "mercatrix.agent", "mercatrix.feeds.polymarket", "mercatrix.feeds.keys", "mercatrix.identity.check", "mercatrix.identity.rules"}
     names = [m.name for m in pkgutil.walk_packages(mercatrix.__path__, "mercatrix.")] + ["mercatrix"]
     for name in names:
         mod = importlib.import_module(name)
