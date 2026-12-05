@@ -15,7 +15,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from mercatrix import pricer as pricer_mod
@@ -227,7 +227,8 @@ class LiveTryPanel:
         self.clock = clock
         tstore = _TryStore(store)
         self.book = RuleBook(reader, SpendMeter(tstore, "try", Usd(p.llm_cap_try_usd)), tstore, False,
-                             max_gap_h=p.max_gap_h, clock=clock)
+                             max_gap_h=p.max_gap_h, clock=clock,
+                             failed_retry_after=timedelta(seconds=FAIL_HOLD_S))
         self._limit = _RateLimit(RATE_MAX, RATE_WINDOW_S, mono)
         self._cache: dict[PlantedId, TryAnswer] = {}
         self._mono = mono
@@ -278,12 +279,11 @@ class LiveTryPanel:
             return None
         if self._mono() >= h[0]:
             del self._held[key]
-            self.book.forget_failures()  # the hold is over: the next press reads again
             return None
         return h[1]
 
     def _hold(self, key: str, failed: TryAnswer) -> None:
-        # the RuleBook keeps its text-keyed failure memory during the hold, so other keys on the same text cost nothing
+        # the try RuleBook's own failed-retry time (FAIL_HOLD_S) holds the TEXT; this holds the button (no rate hit)
         self._held[key] = (self._mono() + FAIL_HOLD_S, failed)
 
     # --- planted text -------------------------------------------------------------------------

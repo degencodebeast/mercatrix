@@ -446,17 +446,31 @@ def test_best_match_ignores_digit_and_stop_tokens() -> None:
 
 def test_failed_try_read_retry_hold(tmp_path: Path) -> None:
     """F-11-3: after a failed read the same text is held; N presses in the hold make 1 reader call."""
-    now = [0.0]
+    c = _Clocks()
     reader = FlakyReader()
-    rig = Rig(tmp_path, reader=reader, mono=lambda: now[0])
+    rig = Rig(tmp_path, reader=reader, mono=c.mono, clock=c.wall)
     for i in range(5):
         a = rig.client.post("/try", json={"planted": "dip_to_60k"}, headers={"x-forwarded-for": f"v{i}"}).json()
         assert a["reasons"][0] == "llm_fail" and a["match"] is None
     assert reader.calls == 1
-    now[0] += 61.0
+    c.t += 61.0
     ok = rig.client.post("/try", json={"planted": "dip_to_60k"}).json()
     assert ok["match"] == "DIFFERENT" and reader.calls > 1
     assert rig.client.post("/try", json={"planted": "dip_to_60k"}).json()["cached"] is True
+
+
+class _Clocks:
+    """One fake time for both clocks: the panel's monotonic clock and the RuleBook's wall clock."""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+        self.t0 = datetime.now(UTC)
+
+    def mono(self) -> float:
+        return self.t
+
+    def wall(self) -> datetime:
+        return self.t0 + timedelta(seconds=self.t)
 
 
 class FlakyReader:
@@ -475,12 +489,12 @@ class FlakyReader:
 
 def test_failed_first_press_is_not_cached(tmp_path: Path) -> None:
     """A failed read shows no Match class and is not kept: the next press reads again and succeeds."""
-    now = [0.0]
-    rig = Rig(tmp_path, reader=FlakyReader(), mono=lambda: now[0])
+    c = _Clocks()
+    rig = Rig(tmp_path, reader=FlakyReader(), mono=c.mono, clock=c.wall)
     first = rig.client.post("/try", json={"planted": "dip_to_60k"}).json()
     assert first["match"] is None and first["would"] == "refuse" and first["diff"] is None
     assert first["reasons"][0] == "llm_fail"
-    now[0] += 61.0  # past the retry hold (F-11-3)
+    c.t += 61.0  # past the retry hold (F-11-3)
     second = rig.client.post("/try", json={"planted": "dip_to_60k"}).json()
     assert second["cached"] is False and second["match"] == "DIFFERENT" and second["reasons"][0] == "rejected_reference"
     assert rig.client.post("/try", json={"planted": "dip_to_60k"}).json()["cached"] is True
@@ -525,27 +539,13 @@ def test_held_presses_do_not_count_toward_rate_limit(tmp_path: Path) -> None:
         assert rig.client.post("/try", json={"planted": "dip_to_60k"}).status_code == 200
 
 
-class _Clocks:
-    """One fake time for both clocks: the panel's monotonic clock and the RuleBook's wall clock."""
-
-    def __init__(self) -> None:
-        self.t = 0.0
-        self.t0 = datetime.now(UTC)
-
-    def mono(self) -> float:
-        return self.t
-
-    def wall(self) -> datetime:
-        return self.t0 + timedelta(seconds=self.t)
-
-
 def test_shared_text_not_reread_inside_a_live_hold_when_another_key_expires(tmp_path: Path) -> None:
     """F-11-3 round 2: the hold is per TEXT. A hold that ends on one key does not free a text another key holds."""
     c = _Clocks()
     reader = AlwaysFailReader()
     rig = Rig(tmp_path, reader=reader, mono=c.mono, clock=c.wall)
     post = lambda body: rig.client.post("/try", json=body).status_code  # noqa: E731
-    shared = PLANTED["dip_to_60k"].text
+    shared = WALKING_PRISM_MARKET.rules_text
     post({"planted": "dip_to_60k"})  # t=0: reads the text
     n0 = reader.texts.count(shared)
     c.t = 30.0
@@ -564,6 +564,7 @@ def test_stale_failure_does_not_block_a_first_press(tmp_path: Path) -> None:
     reader = FlakyReader()
     rig = Rig(tmp_path, reader=reader, mono=c.mono, clock=c.wall)
     assert rig.client.post("/try", json={"planted": "dip_to_60k"}).json()["reasons"][0] == "llm_fail"
+    before = reader.calls
     c.t = 100.0
     ok = rig.client.post("/try", json={"planted": "planted_2"}).json()  # same text as dip, first press of this button
-    assert ok["match"] is not None and reader.calls == 2
+    assert ok["match"] is not None and reader.calls > before

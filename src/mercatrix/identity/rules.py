@@ -120,7 +120,9 @@ class RuleBook:
         record_texts: bool,
         max_gap_h: float = 72.0,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        failed_retry_after: timedelta = FAILED_RETRY_AFTER,
     ) -> None:
+        self.failed_retry_after = failed_retry_after
         self.reader = reader
         self.spend = spend
         self.store = store
@@ -146,10 +148,6 @@ class RuleBook:
             d = e.data
             self.last_identity[(str(d["market"]), str(d["ref"]))] = _identity_sig(d)
 
-    def forget_failures(self) -> None:
-        """Drop the kept failed reads, so the next ask calls the reader again (judge-try: a visitor's retry)."""
-        self._failed.clear()
-
     def get_or_read(
         self,
         title: str,
@@ -165,7 +163,7 @@ class RuleBook:
             return ReadResult(text_hash=h, read=hit[0], problems=hit[1], cost_usd=Usd(0.0), stop_reason="cached")
         now = self.clock()
         failed = self._failed.get(h)
-        if failed is not None and now - failed[0] < FAILED_RETRY_AFTER:
+        if failed is not None and now - failed[0] < self.failed_retry_after:
             return ReadResult(text_hash=h, read=None, problems=failed[1], cost_usd=Usd(0.0), stop_reason="cached")
         if not self.spend.can_spend(worst_case_usd(title, text, venue_metadata)):
             return ReadResult(text_hash=h, read=None, problems=(LLM_CAP,), cost_usd=Usd(0.0), stop_reason=LLM_CAP)
