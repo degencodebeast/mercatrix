@@ -323,3 +323,15 @@ def test_code_cap_counts_json_escapes() -> None:
     assert not any(ord(ch) < 0x20 for ch in rec["code"])
     print(f"escape-heavy code+why+cl worst HOLD: {len(raw)} B")
     assert len(raw) < MAX_RECORD_BYTES
+
+
+def test_rv_code_cap_counts_json_escapes() -> None:
+    """rv.c comes from model output: capped on its encoded form like code; the worst HOLD with escape-heavy code,
+    why, cl AND rv.c stays < 1024 B."""
+    esc = '"\\\\\\n\\x01' * 100
+    d = dataclasses.replace(_worst_decision(DecisionKind.HOLD), code=esc, reason=esc, clause=esc)
+    raw = encode(d, HASH, UAID, {**EXTRAS[DecisionKind.HOLD], "rv": {"v": "hold", "c": esc}})
+    rec = json.loads(raw)
+    assert _field_bytes(rec["rv"]["c"]) <= CODE_MAX_BYTES and not any(ord(ch) < 0x20 for ch in rec["rv"]["c"])
+    print(f"escape-heavy code+why+cl+rv.c worst HOLD: {len(raw)} B")
+    assert len(raw) < MAX_RECORD_BYTES
