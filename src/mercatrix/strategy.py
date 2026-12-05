@@ -68,6 +68,8 @@ VENUE_SEED = "venue_seed"
 TAKE_PATH_OFF = "take_path_off"
 CHECK_MAPPING = "check_mapping"
 BAD_TICK = "bad_tick"
+RESUME_WAIT = "resume_wait"  # R134(a)
+LIVE_ORDER_CANCEL = "live_order_cancel"  # R134: the exit step's own Hold when no Refuse/Hold can carry it
 
 
 # --- unit helpers (the only places that read an order's price or size) -----------------------
@@ -355,7 +357,7 @@ def _quote_why(f: FairPrice, u: Prob, delta: Prob, q: QuotePair, band: tuple[str
 
 def _main(
     v: MarketView, p: Policy, f: FairPrice, u: Prob, delta: Prob, q: QuotePair | None, sides: _Sides,
-    crossed: bool,
+    crossed: bool, wait: tuple[str, ...] = (),
 ) -> Decision | None:
     """Quote, Reprice or Hold for the market's own orders (R23, R66)."""
     live = [o for o in v.own if o.state in LIVE_STATES]
@@ -375,7 +377,8 @@ def _main(
                 tag = min(x.intent for x in live)  # R23: the lowest IntentId tags every cancelled order
                 old = _mc(yes_price(o.side, o.price))
                 if new is None:
-                    cause = "outside the tick band" if name in sides.band_dropped else "would cross"
+                    cause = ("outside the tick band" if name in sides.band_dropped
+                             else "resume wait" if name in wait else "would cross")
                     moved = f"{name} {old}: no legal price at F {_c(f.fair)} ({cause}); cancel only"
                 else:
                     moved = f"F {_c(o.fair_at_quote)} -> {_c(f.fair)}; {old} -> {_mc(new)}"
@@ -384,11 +387,17 @@ def _main(
                     reprice_id=tag, reprice_phase="cancel",
                 )
     if q is None:
+        if wait and not sides.band_dropped and not crossed:
+            return _decision(v, DecisionKind.HOLD, RESUME_WAIT,
+                             f"{'/'.join(wait)} resume wait: {p.stale_resume_ticks} quotable ticks after a cancel", f,
+                             u, delta, None)
         if crossed and not sides.band_dropped:
             return None  # the would_cross Hold(s) are this market's record
         return _decision(v, DecisionKind.HOLD, OUTSIDE_TICK_BAND,
                          f"F {_c(f.fair)}: no quote side inside the tick band", f, u, delta, None)
     why = _quote_why(f, u, delta, q, sides.band_dropped)
+    if wait:
+        why += f"; {'/'.join(wait)} resume wait"
     if v.repricing == "ready":
         return _decision(v, DecisionKind.REPRICE, "reprice_place", why, f, u, delta, q, reprice_phase="place")
     if not live:
@@ -409,25 +418,56 @@ class MercatrixStrategy:
 
     def decide(self, v: MarketView, p: Policy) -> list[Decision]:
         hedge = _hedge_line(v, p)
-        return [_with_hedge(d, hedge) for d in _decide(v, p)]
+        out, bid, ask = _decide(v, p)
+        return [_with_hedge(d, hedge) for d in _exit_step(v, out, bid, ask)]
 
 
-def _decide(v: MarketView, p: Policy) -> list[Decision]:
+def _exit_step(v: MarketView, out: list[Decision], bid: Micros | None, ask: Micros | None) -> list[Decision]:
+    """R134: the ONE exit step, run after every path of _decide (its early returns give no legal side). A live
+    order (not already PENDING_CANCEL, R134 b) on a side with no legal quote now is cancelled: the market's Refuse
+    or Hold carries the cancel (one decision, one record, R134 d), else a Hold `live_order_cancel` does. Pure: it
+    never raises on a stuck cancel (R134 c; the ledger's cancel_not_working path owns resends)."""
+    cancelable = [o for o in v.own if o.state in LIVE_STATES and o.state != OrderState.PENDING_CANCEL]
+    legal = {"BUY_YES": bid is not None, "BUY_NO": ask is not None}
+    exposed = [o for o in cancelable if not legal[o.side]]
+    if not exposed or any(d.reprice_phase == "cancel" for d in out):
+        return out
+    tag = min(o.intent for o in cancelable)  # R23: the lowest IntentId tags every cancelled order
+    note = "cancelled " + ", ".join(
+        f"{'bid' if o.side == 'BUY_YES' else 'ask'} {_mc(yes_price(o.side, o.price))}" for o in exposed)
+    for i in range(len(out) - 1, -1, -1):
+        d = out[i]
+        if d.kind in (DecisionKind.REFUSE, DecisionKind.HOLD) and d.take is None and d.reprice_phase is None:
+            out[i] = dataclasses.replace(d, reason=f"{d.reason}; {note}", reprice_id=tag, reprice_phase="cancel")
+            return out
+    hold = _decision(v, DecisionKind.HOLD, LIVE_ORDER_CANCEL, f"no legal quote for a live order; {note}", v.fair,
+                     None, None, None)
+    return [*out, dataclasses.replace(hold, reprice_id=tag, reprice_phase="cancel")]
+
+
+def _resumed(v: MarketView, p: Policy, side: Side) -> bool:
+    """R134(a): a side cancelled by R134 comes back only after stale_resume_ticks quotable ticks in a row."""
+    n = v.side_resume.get(side)
+    return n is None or n >= p.stale_resume_ticks
+
+
+def _decide(v: MarketView, p: Policy) -> tuple[list[Decision], Micros | None, Micros | None]:
+    """The market's decisions and the legal (bid, ask) at this tick. Every early return gives (None, None)."""
     code = refuse_code(v.identity)
     if code is not None:
         clause = _rejected_clause(v.identity) or code
         return [_decision(v, DecisionKind.REFUSE, code, f"no usable reference: {code}", None, None, None, None,
-                          clause=clause)]
+                          clause=clause)], None, None
     f = v.fair
     if f is None or not all(map(math.isfinite, (f.fair, f.u, f.sigma_f))):
         # no finite F: nothing to price from (controller ruling; a NaN is never clipped to a price)
         return [_decision(v, DecisionKind.REFUSE, NO_USABLE_REFERENCE, "no finite fair price from the references",
-                          None, None, None, None, clause=NO_USABLE_REFERENCE)]
+                          None, None, None, None, clause=NO_USABLE_REFERENCE)], None, None
     usable = {r.ref for r in v.identity if r.match in _USABLE and r.ref is not None}
     if not f.sources or not set(f.sources) <= usable:
         # R60: F built from a reference that is not usable now (Rejected since) adds nothing either
         return [_decision(v, DecisionKind.HOLD, NO_FAIR, "F came from a reference not usable now", None, None,
-                          None, None)]
+                          None, None)], None, None
     u = u_at_age(f, (v.now - f.at).total_seconds(), p)
     fa = dataclasses.replace(f, u=u)
     out: list[Decision] = []
@@ -438,16 +478,21 @@ def _decide(v: MarketView, p: Policy) -> list[Decision]:
     if tick <= 0 or MICROS_PER_UNIT % tick != 0:
         out.append(_decision(v, DecisionKind.HOLD, BAD_TICK, f"venue tick {tick} is not a legal grid", f, u, None,
                              None))
-        return out
+        return out, None, None
     delta = half_spread(fa, p, Prob(0.0))
     sides = _band_sides(fa, delta, v.inventory, p, tick)
     bid, ask, holds = _cross_holds(v, sides, f, u, delta)
     out += holds
+    wait: list[str] = []
+    if bid is not None and not _resumed(v, p, "BUY_YES"):
+        bid, wait = None, [*wait, "bid"]
+    if ask is not None and not _resumed(v, p, "BUY_NO"):
+        ask, wait = None, [*wait, "ask"]
     q = QuotePair(bid=bid, ask=ask, size=p.unit_usd) if bid is not None or ask is not None else None
-    main = _main(v, p, fa, u, delta, q, sides, bool(holds))
+    main = _main(v, p, fa, u, delta, q, sides, bool(holds), tuple(wait))
     if main is not None:
         out.append(main)
-    return out
+    return out, bid, ask
 
 
 def make_strategy(p: Policy) -> Strategy:
