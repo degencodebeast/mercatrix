@@ -188,3 +188,78 @@ def test_signer_key_forms(key_type: str) -> None:
     for text in (k.to_string_der(), k.to_string_raw()):
         s = AllowlistSigner(Secrets(role="agent", hedera_operator_key=text), ALLOW, CAP, key_type=key_type)  # type: ignore[arg-type]
         assert s.public_key().to_bytes_raw() == k.public_key().to_bytes_raw()
+
+
+# --- positive tests: each allowed LIVE signing kind, with the signer bound to our account (as make_venue binds it)
+
+OUR = "0.0.10976519"
+
+
+def _bound(key_text: str) -> AllowlistSigner:
+    return AllowlistSigner(Secrets(role="agent", hedera_operator_key=key_text), ALLOW, CAP, account_id=OUR)
+
+
+def _paid_by(body: bytes, account: str) -> bytes:
+    b = transaction_pb2.TransactionBody.FromString(body)
+    s, r, n = (int(x) for x in account.split("."))
+    b.transactionID.accountID.CopyFrom(bt.AccountID(shardNum=s, realmNum=r, accountNum=n))
+    return b.SerializeToString()
+
+
+def test_signer_signs_usdc_approve_at_cap() -> None:
+    """B4: USDC 0.0.456858 to the Prism contract 0.0.10942279, owner and payer = our account, amount = USD 4 cap."""
+    k, text = _key()
+    body = _paid_by(approve_body(USDC, OUR, PRISM, 4_000_000), OUR)
+    sig = _bound(text).sign(SignRequest("token_approve_usdc", USDC, body, CAP))
+    k.public_key().verify(sig, body)
+
+
+def test_signer_signs_cancel_authorization() -> None:
+    """The on-chain half of a Prism cancel: cancelAuthorization(uint128 tx id) on the Prism contract, no HBAR."""
+    from mercatrix.domain import IntentId
+    from mercatrix.venue.chain import cancel_authorization_params
+
+    k, text = _key()
+    params = cancel_authorization_params(IntentId("01a21f85-7676-7505-957a-962e3c1ac61c"))
+    body = _paid_by(contract_call_body(PRISM, params), OUR)
+    sig = _bound(text).sign(SignRequest("contract_call_prism", PRISM, body, None))
+    k.public_key().verify(sig, body)
+
+
+def test_signer_signs_hcs_submit_to_our_topic() -> None:
+    k, text = _key()
+    record = b'{"k":"hold","code":"stub"}'
+    body = _paid_by(topic_submit_body(TOPIC, record), OUR)
+    sig = _bound(text).sign(SignRequest("topic_message_submit", TOPIC, body, None))
+    k.public_key().verify(sig, body)
+
+
+def test_signer_signs_login_challenge_but_live_login_is_03w() -> None:
+    """The signer has the login kind today (a numeric challenge). The LIVE client never reaches it until 03w:
+    PendingOrderWire refuses login before any request or signature (test_live_wire_refuses_until_03w)."""
+    k, text = _key()
+    sig = _bound(text).sign(SignRequest("prism_login_challenge", "prism", b"4815162342", None))
+    k.public_key().verify(sig, b"4815162342")
+
+
+def test_bound_signer_signs_sdk_built_bodies() -> None:
+    """End to end through HieroChain and the SDK (fake client, offline): approve, cancelAuthorization and HCS
+    submit all sign with the account-bound signer, because the SDK sets payer = our account."""
+    import httpx
+    from test_chain_writes import FakeHederaClient
+
+    from mercatrix.domain import IntentId
+    from mercatrix.venue.chain import HieroChain
+
+    k = PrivateKey.generate("ed25519")
+    signer = AllowlistSigner(Secrets(role="agent", hedera_operator_key=k.to_string_der()), ALLOW, CAP,
+                             key_type="ED25519", account_id=OUR)
+    client = FakeHederaClient()
+    chain = HieroChain("mainnet", OUR, "https://mirror.invalid", USDC, PRISM, CAP, signer, 5.0,
+                       transport=httpx.MockTransport(lambda r: httpx.Response(404)), client_factory=lambda: client)
+    assert chain.approve_usdc(CAP).status == "SUCCESS"
+    assert chain.cancel_authorization(IntentId("01a21f85-7676-7505-957a-962e3c1ac61c")).status == "SUCCESS"
+    assert chain.hcs_submit(TOPIC, b'{"k":"hold"}', 5.0)[0].status == "SUCCESS"
+    assert [b.WhichOneof("data") for b in client.bodies] == ["cryptoApproveAllowance", "contractCall",
+                                                             "consensusSubmitMessage"]
+    assert client.sig_counts == [1, 1, 1]
