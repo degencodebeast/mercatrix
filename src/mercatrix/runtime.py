@@ -54,7 +54,10 @@ def load_runtime(role: Role) -> RuntimeConfig:
     policy_path = _env("POLICY_PATH")
     if policy_path is None:
         raise ConfigMissing(f"missing env vars for {role}: {', '.join(missing)}")
-    mode = load_policy(policy_path)[0].mode
+    try:
+        mode = load_policy(policy_path)[0].mode
+    except FileNotFoundError:
+        raise ConfigMissing(f"POLICY_PATH names no file (role {role})") from None
     if mode == "LIVE":
         missing += [n for n in _LIVE_REQUIRES[role] if _env(n) is None]
     network = _env("HEDERA_NETWORK")

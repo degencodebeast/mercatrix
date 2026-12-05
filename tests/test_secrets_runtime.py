@@ -146,7 +146,7 @@ def test_runtime_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "devnet-zz" not in str(ei.value)
 
 
-def test_runtime_missing_policy_file(monkeypatch: pytest.MonkeyPatch, tmp_path: object) -> None:
+def test_runtime_missing_policy_file(monkeypatch: pytest.MonkeyPatch) -> None:
     _set(monkeypatch, "/nonexistent/policy.paper.toml")
     with pytest.raises(ConfigMissing, match="POLICY_PATH"):
         load_runtime("agent")
