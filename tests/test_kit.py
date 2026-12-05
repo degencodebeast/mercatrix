@@ -1,0 +1,157 @@
+"""Ticket 6, R105 and R125: the kit CLI. Requests carry ids; init never signs; the wrapper runs."""
+
+from __future__ import annotations
+
+import ast
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import PAPER_POLICY, REPO_ROOT
+
+from mercatrix import kit
+from mercatrix.store import SqliteStore
+from mercatrix.venue.fake import FakeChain
+from mercatrix.venue.signer import AllowlistSigner
+
+ENV = {
+    "HEDERA_NETWORK": "testnet",
+    "MIRROR_BASE_URL": "https://mirror.invalid",
+    "HEDERA_ACCOUNT_ID": "0.0.1234",
+    "EVM_ADDRESS": "0x" + "ab" * 20,
+}
+
+
+@pytest.fixture
+def kit_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    for k, v in ENV.items():
+        monkeypatch.setenv(k, v)
+    store = tmp_path / "store.db"
+    monkeypatch.setenv("POLICY_PATH", str(PAPER_POLICY))
+    monkeypatch.setenv("STORE_PATH", str(store))
+    monkeypatch.setenv("JSONL_PATH", str(tmp_path / "records.jsonl"))
+    monkeypatch.delenv("HEDERA_OPERATOR_KEY", raising=False)
+    return store
+
+
+def _events(path: Path, kind: str) -> list[dict[str, object]]:
+    s = SqliteStore(str(path))
+    try:
+        return [e.data for e in s.events(kind)]  # type: ignore[arg-type]
+    finally:
+        s.close()
+
+
+def test_cash_adjust_cli(kit_env: Path) -> None:
+    """R105: agent stopped or running makes no difference (no lock branch): one request, one id, each call."""
+    assert kit.main(["cash-adjust", "--usd", "1.5", "--reason", "top-up"]) == 0
+    holder = SqliteStore(str(kit_env))  # a second open connection stands for a running agent
+    assert kit.main(["cash-adjust", "--usd", "-0.25", "--reason", "fee refund"]) == 0
+    holder.close()
+    got = _events(kit_env, "cash_adjust_request")
+    assert [(g["usd"], g["reason"]) for g in got] == [(1.5, "top-up"), (-0.25, "fee refund")]
+    assert len({g["request_id"] for g in got}) == 2
+    assert all(isinstance(g["request_id"], str) and g["request_id"] for g in got)
+
+
+def test_cash_adjust_refuses_zero_and_nan(kit_env: Path) -> None:
+    for bad in ("0", "nan", "inf"):
+        assert kit.main(["cash-adjust", "--usd", bad, "--reason", "x"]) == 2
+    assert _events(kit_env, "cash_adjust_request") == []
+
+
+def test_cli_requests_have_ids(kit_env: Path) -> None:
+    assert kit.main(["stop", "--reason", "pause"]) == 0
+    assert kit.main(["stop", "--reason", "pause"]) == 0  # same words twice: still two requests
+    assert kit.main(["rearm", "--reason", "checked the venue"]) == 0
+    stops = _events(kit_env, "stop_request")
+    rearms = _events(kit_env, "rearm_request")
+    assert len(stops) == 2 and len(rearms) == 1
+    ids = [d["request_id"] for d in stops + rearms]
+    assert len(set(ids)) == 3 and all(isinstance(i, str) and i for i in ids)
+    assert {d["source"] for d in stops + rearms} == {"cli"}  # Q-04a-1b contract
+    assert [d["reason"] for d in stops] == ["pause", "pause"]
+    assert rearms[0]["reason"] == "checked the venue"
+
+
+def test_init_never_signs(tmp_path: Path, kit_env: Path, monkeypatch: pytest.MonkeyPatch,
+                          capsys: pytest.CaptureFixture[str]) -> None:
+    """R105, F8: init prints the approve command and makes no chain write and no signature."""
+    calls: list[str] = []
+    monkeypatch.setattr(FakeChain, "approve_usdc", lambda *a, **k: calls.append("approve"))
+    monkeypatch.setattr(AllowlistSigner, "sign", lambda *a, **k: calls.append("sign"))
+    monkeypatch.setenv("HEDERA_OPERATOR_KEY", "0x" + "11" * 32)
+    kit.main(["init", "--dir", str(tmp_path / "clone")])
+    out = capsys.readouterr().out
+    assert calls == []
+    assert "python -m mercatrix.ops approve --usd" in out and "--yes" in out
+    assert "0x" + "11" * 32 not in out  # the key text never reaches the output
+
+
+def test_init_template_read_only(tmp_path: Path, kit_env: Path) -> None:
+    """R105: policy.toml is written only when absent, then read-only (0444, R3)."""
+    d = tmp_path / "clone"
+    assert kit.main(["init", "--dir", str(d)]) == 0
+    target = d / "policy.toml"
+    assert target.read_bytes() == PAPER_POLICY.read_bytes()
+    assert stat.S_IMODE(target.stat().st_mode) == 0o444
+    assert kit.main(["init", "--dir", str(d)]) == 0  # second run: nothing overwritten
+    assert target.read_bytes() == PAPER_POLICY.read_bytes()
+    target.chmod(0o644)
+    target.write_text("# edited by the operator\n")
+    target.chmod(0o444)
+    assert kit.main(["init", "--dir", str(d)]) == 0
+    assert target.read_text() == "# edited by the operator\n"
+
+
+def test_init_refuses_a_key_that_does_not_parse(tmp_path: Path, kit_env: Path, monkeypatch: pytest.MonkeyPatch,
+                                                capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("HEDERA_OPERATOR_KEY", "not-a-key-zzz")
+    assert kit.main(["init", "--dir", str(tmp_path / "c")]) == 2
+    assert "not-a-key-zzz" not in capsys.readouterr().err
+
+
+def test_kit_module_runs() -> None:
+    """R125: `python -m mercatrix.kit --help` with only PYTHONPATH set, and the ./kit wrapper."""
+    env = {"PYTHONPATH": str(REPO_ROOT / "src"), "PATH": os.environ.get("PATH", "")}
+    if "SYSTEMROOT" in os.environ:
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+    for cmd in ([sys.executable, "-m", "mercatrix.kit", "--help"], [str(REPO_ROOT / "kit"), "--help"]):
+        out = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60, cwd=str(REPO_ROOT.parent),
+                             check=False)
+        assert out.returncode == 0, out.stderr
+        assert "init" in out.stdout and "cash-adjust" in out.stdout
+
+
+def test_status_prints_last_status_event(kit_env: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert kit.main(["status"]) == 1  # no status yet
+    from datetime import UTC, datetime
+
+    from mercatrix.store import StoreEvent
+
+    s = SqliteStore(str(kit_env))
+    s.append(StoreEvent("status", datetime.now(UTC), {"trading_state": "ACTIVE", "run_id": "r1"}))
+    s.close()
+    capsys.readouterr()
+    assert kit.main(["status"]) == 0
+    assert '"trading_state": "ACTIVE"' in capsys.readouterr().out
+
+
+def test_agent_single_writer() -> None:
+    """R82: web process code writes no trading kind to the Store (agent is the only writer of trading state)."""
+    from mercatrix.web import WEB_KINDS
+
+    assert WEB_KINDS == {"stop_request", "llm_spend"}
+    src = REPO_ROOT / "src" / "mercatrix"
+    for rel in ("web.py", "trypanel.py"):
+        tree = ast.parse((src / rel).read_text())
+        kinds = {n.args[0].value for n in ast.walk(tree)
+                 if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "StoreEvent" and n.args
+                 and isinstance(n.args[0], ast.Constant)}
+        assert kinds <= WEB_KINDS, (rel, kinds)
+        imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
+        imported |= {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        assert not any(m.endswith(("executor", "prism_orders", "ledger", "risk")) for m in imported), rel
