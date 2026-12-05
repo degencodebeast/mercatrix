@@ -266,8 +266,8 @@ def main() -> int:
             home = go("/", "home", wide)
             check(home, "home", [">PAPER<", "Enter the live board", "The market maker that reads the fine print before it quotes.", "Judge path", "Prism and Polymarket both list a Bitcoin 60k market"], failures)
             board = go(f"/board#receipt={hbar_seq}", "board", tall)
-            check(board, "board", [">PAPER<", "EXPERIMENTAL \u00b7 NOT_PROVEN_EDGE", "reads the rules of each new market", "<tr><td>",
-                                   "Decision ladder per market", "Decision receipt", "Pipeline", "Timeline: HBAR", 'aria-label="ACTIVE"', "Quoting inside the limits"], failures)
+            check(board, "board", [">PAPER<", "EXPERIMENTAL \u00b7 NOT_PROVEN_EDGE", "reads the rules of each new market", "<tr data-seq=",
+                                   "Decision ladder", "Decision receipt", "Pipeline", "Timeline: HBAR", 'aria-label="ACTIVE"', "Quoting inside the limits"], failures)
             if board.count('class="ladder') < 2:
                 failures.append("board: the ladder grid shows fewer than 2 ladders")
             check(go(f"/board#receipt={hbar_seq}", "fold-hbar", wide), "fold-hbar", ["Timeline: HBAR"], failures)
