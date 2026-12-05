@@ -9,6 +9,8 @@ const api = (ctx) => (ctx.cfg.API_BASE_URL ?? "").replace(/\/+$/, "");
 
 // --- rule diff -------------------------------------------------------------------------------------------
 
+const VENUE_DEADLINE = /(?:at or before|on or before|before|by) [A-Z][a-z]+ \d{1,2}, \d{4}(?:,? at \d{1,2}:\d{2}(?::\d{2})? UTC)?/;
+
 // Both rule texts side by side. The clause is highlighted only when it is found verbatim in the text.
 export function renderDiff({ venueText, refText, clause, clauseKind, match, injected = [] }) {
   const mark = (text, spans) => {
@@ -30,12 +32,14 @@ export function renderDiff({ venueText, refText, clause, clauseKind, match, inje
     if (i >= 0) { const end = refText.indexOf("\n", i); spans.push([refText.slice(i, end < 0 ? undefined : end), "inject"]); }
   }
   const verbatim = clause && refText && refText.includes(clause);
+  // The Prism side has no recorded clause; its deadline phrase is the half of the diff to show (spec 1.3 row 3).
+  const venueSpans = clause ? [VENUE_DEADLINE.exec(venueText ?? "")].filter(Boolean).map((m) => [m[0], "clause"]) : [];
   return h("div", {},
     h("p", { class: "small" }, `Match class: `, h("b", {}, match ?? "none"),
       clause ? ` · Differing clause (${clauseKind ?? "unlabelled"}${clauseKind === "best-match quote" ? ", not proof" : ""}): ` : " · No differing clause recorded.",
       clause ? h("b", {}, clause) : null, clause && !verbatim ? " (this line is not a span of the reference text)" : null),
     h("div", { class: "diff" },
-      h("div", {}, h("div", { class: "label" }, "Venue rule text"), h("pre", {}, venueText || "(not stored)")),
+      h("div", {}, h("div", { class: "label" }, "Venue rule text"), h("pre", {}, ...(venueText ? mark(venueText, venueSpans) : ["(not stored)"]))),
       h("div", {}, h("div", { class: "label" }, "Reference rule text"), h("pre", {}, ...(refText ? mark(refText, spans) : ["(no reference text: price model or not stored)"])))));
 }
 

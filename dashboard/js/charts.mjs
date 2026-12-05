@@ -43,6 +43,18 @@ export function ladderSvg(row) {
   return svg;
 }
 
+// Right-edge labels: keep each one LABEL_GAP below the last (12f S1), then pull the stack back up if it ran past `max`.
+const LABEL_GAP = 14;
+function spreadLabels(labels, min, max) {
+  const out = labels.map((l) => ({ ...l })).sort((a, b) => a.y - b.y);
+  out.forEach((l, i) => { l.y = Math.max(l.y, i === 0 ? min : out[i - 1].y + LABEL_GAP); });
+  for (let i = out.length - 1; i >= 0; i--) {
+    const cap = i === out.length - 1 ? max : out[i + 1].y - LABEL_GAP;
+    if (out[i].y > cap) out[i].y = cap;
+  }
+  return out;
+}
+
 // Timeline of one market: F with the u band, our bid and ask as step lines, one marker per Decision and per state.
 export function timelineSvg(points, venue, onPick) {
   const W = 1000, L = 44, R = 800, TOP = 44, H = 62, B = TOP + H, AX = B + 32;
@@ -70,6 +82,7 @@ export function timelineSvg(points, venue, onPick) {
     g.push(s("polyline", { points: fPts.map(({ i, p }) => `${x(i)},${y(p.f)}`).join(" "), fill: "none", "stroke-dasharray": "6 4", "stroke-width": 1.5, style: `stroke:${INK}` }));
     for (const { i, p } of fPts) g.push(s("circle", { cx: x(i), cy: y(p.f), r: 2.5, style: `fill:${INK}` }));
   }
+  const edge = [];
   const stepLine = (key, dash) => {
     const pts = points.map((p, i) => ({ i, v: p[key] })).filter((q) => typeof q.v === "number");
     if (!pts.length) return;
@@ -77,15 +90,16 @@ export function timelineSvg(points, venue, onPick) {
     pts.forEach((q, k) => { d += `${k === 0 ? "M" : "L"}${x(q.i)},${y(pts[k - 1]?.v ?? q.v)} L${x(q.i)},${y(q.v)} `; });
     d += `L${R},${y(pts[pts.length - 1].v)}`;
     g.push(s("path", { d, fill: "none", "stroke-width": 2.5, ...(dash ? { "stroke-dasharray": "2 3" } : {}), style: `stroke:${INK}` }));
-    g.push(s("text", { x: R + 8, y: y(pts[pts.length - 1].v) + 4, style: `fill:${INK};font-weight:600` }, `our ${key === "b" ? "bid" : "ask"} ${cents(pts[pts.length - 1].v)}`));
+    edge.push({ y: y(pts[pts.length - 1].v) + 4, text: `our ${key === "b" ? "bid" : "ask"} ${cents(pts[pts.length - 1].v)}`, style: `fill:${INK};font-weight:600` });
   };
   stepLine("b", false);
   stepLine("a", true);
   if (typeof venue?.venueBid === "number") {
     g.push(s("line", { x1: L, x2: R, y1: y(venue.venueBid), y2: y(venue.venueBid), "stroke-width": 1.5, style: `stroke:${INK2}` }));
-    g.push(s("text", { x: R + 8, y: y(venue.venueBid) + 4 }, `venue best bid ${cents(venue.venueBid)}${venue.seed ? " (seed)" : ""}${venue.stale ? ` as of ${venue.asOf}` : ""}`));
+    edge.push({ y: y(venue.venueBid) + 4, text: `venue best bid ${cents(venue.venueBid)}${venue.seed ? " (seed)" : ""}${venue.stale ? ` as of ${venue.asOf}` : ""}` });
   }
-  g.push(s("text", { x: R + 8, y: B - 2 }, `venue best ask: ${typeof venue?.venueAsk === "number" ? cents(venue.venueAsk) : "none"}`));
+  edge.push({ y: B - 2, text: `venue best ask: ${typeof venue?.venueAsk === "number" ? cents(venue.venueAsk) : "none"}` });
+  for (const { y: ly, text, style } of spreadLabels(edge, TOP + 4, B + 8)) g.push(s("text", { x: R + 8, y: ly, ...(style ? { style } : {}) }, text));
   points.forEach((p, i) => {
     const hot = p.kind === "state" ? true : ACCENT_KINDS.has(p.kind); // a Hold is neutral (v3)
     const label = `${p.kind === "state" ? `state to ${p.to}` : kindWord(p.kind)} #${p.seq}`;
