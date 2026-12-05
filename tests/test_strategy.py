@@ -789,3 +789,64 @@ def test_side_resume_blocks_requote() -> None:
     blocked = STRAT.decide(view(fair(0.50), side_resume={"BUY_YES": 0, "BUY_NO": 1}), P)
     assert [d.code for d in blocked] == ["resume_wait"] and blocked[0].quote is None
     assert "resume" in blocked[0].reason
+
+
+# --- gate-09 Sonnet test gaps (each test kills one named mutant) ----------------------------
+
+
+def test_half_spread_uses_aged_u() -> None:
+    """F 1 h old, u 0.005: aged u = 0.005 + 0.02 (u_age_rate_min x sqrt(1 h)) -> delta 0.025, bid 47c."""
+    out = STRAT.decide(view(fair(0.50, u=0.005, at=NOW - timedelta(hours=1))), P)
+    d = out[-1]
+    assert d.delta == pytest.approx(0.025) and d.quote is not None and d.quote.bid == 470_000
+
+
+def test_decide_take_uses_aged_u() -> None:
+    """Gap 0.215 with F 1 h old: aged u 0.025 -> edge - u = 0.19, not a candidate (unaged it would be 0.21)."""
+    o = (border("i-x", "BUY_YES", 41.5), NOW - timedelta(hours=2))
+    assert decide_take(view(fair(0.20, u=0.005, at=NOW - timedelta(hours=1)), foreign=[o]), P) is None
+    assert decide_take(view(fair(0.20, u=0.005), foreign=[o]), P) is not None  # fresh F: a candidate
+
+
+def test_no_false_would_cross() -> None:
+    """R10: a foreign YES ask above our ask (BUY_NO at 40c = YES 60c) and a foreign bid below our bid cross nothing."""
+    out = STRAT.decide(view(fair(0.50), foreign=[(border("i-a", "BUY_NO", 60), NOW),
+                                                 (border("i-b", "BUY_YES", 40), NOW)]), P)
+    assert kinds(out) == [(DecisionKind.QUOTE, "quote")]
+    assert out[0].quote is not None and (out[0].quote.bid, out[0].quote.ask) == (480_000, 520_000)
+
+
+def test_side_mapping_keeps_legal_bid() -> None:
+    """F 97c (ask dropped by the band): our live 95c bid matches the new bid, so it rests (no cancel)."""
+    out = STRAT.decide(view(fair(0.97), own_orders=[own("i-a", "BUY_YES", 95, 0.97)]), P)
+    assert _cancel_of(out) == [] and kinds(out) == [(DecisionKind.HOLD, "resting")]
+
+
+def test_tick_edges_reachable_with_skew() -> None:
+    """R12: ask == tick and bid == 1 - tick are legal prices (reached with psi > 0 and inventory)."""
+    p = dataclasses.replace(P, psi=0.04)
+    low = quote_prices(fair(0.03), Prob(0.02), Usd(1.0), p, TICK)
+    assert low is not None and (low.bid, low.ask) == (None, 10_000)
+    high = quote_prices(fair(0.97), Prob(0.02), Usd(-1.0), p, TICK)
+    assert high is not None and (high.bid, high.ask) == (990_000, None)
+
+
+@pytest.mark.parametrize(("side", "yes_c"), [("BUY_YES", 60), ("BUY_NO", 10)])
+def test_staleness_tie_counts_as_moved(side: Side, yes_c: int) -> None:
+    """ff == the order's YES price: the order was at F when first seen, then F moved past it -> proven."""
+    o = border("i-t", side, yes_c)
+    f_now = 0.20 if side == "BUY_YES" else 0.45
+    hist = history((timedelta(minutes=30), yes_c / 100), (timedelta(0), f_now))
+    d = decide_take(view(fair(f_now), foreign=[(o, NOW - timedelta(minutes=30))], history=hist), P)
+    assert d is not None and d.code == "take_path_off" and d.take is not None
+    assert d.take.staleness.fair_at_first_seen == yes_c / 100
+
+
+def test_hedge_uses_abs_inventory() -> None:
+    short = view(fair(0.40, src=HBAR), (usable(HBAR),), inventory=-5.0)
+    assert STRAT.decide(short, P)[0].reason.endswith("Hedge: skipped, no hedge venue")
+
+
+def test_f_with_empty_sources_holds() -> None:
+    f = dataclasses.replace(fair(0.40), sources=())
+    assert kinds(STRAT.decide(view(f), P)) == [(DecisionKind.HOLD, "no_fair_price")]

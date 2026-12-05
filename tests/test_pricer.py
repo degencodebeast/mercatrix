@@ -460,3 +460,39 @@ def test_pricer_finite_over_policy_range(
         assert 0.0 <= f.fair <= 1.0 and 0.0 <= f.u <= 1.0
         assert math.isfinite(f.sigma_f) and f.sigma_f >= 0.0
         assert 0.0 <= u_at_age(f, dt, p) <= 1.0
+
+
+# --- gate-09 Sonnet test gaps ----------------------------------------------------------------
+
+
+def test_sigma_f_divides_by_elapsed_time() -> None:
+    """sigma_F^2 = lam x prev^2 + (1 - lam) x dF^2 / dt with dt = 30 s (not 1 s)."""
+    ids = [ident(DERIBIT, MatchClass.SAME)]
+    prev = FairPrice(M, Prob(0.40), Prob(0.02), SIGMA_F_FLOOR, (DERIBIT,), T0 - timedelta(seconds=30))
+    f = fair_price(M, ids, [quote(DERIBIT, 0.46)], prev, T0, P)
+    lam = 0.5 ** (30.0 / P.sigma_f_half_life_s)
+    want = math.sqrt(lam * SIGMA_F_FLOOR**2 + (1 - lam) * 0.06**2 / 30.0)
+    assert f is not None and f.sigma_f == pytest.approx(want, rel=1e-12)
+
+
+def test_one_source_and_basis_terms_each_matter() -> None:
+    """R87, R133: a single quote with model_u 0.03 gives u = model_u + one_source_u exactly (SAME); a listed
+    ADJUSTABLE reference adds adjustable_basis_u on top."""
+    p = dataclasses.replace(P, one_source_u=Prob(0.07), adjustable_basis_u=Prob(0.03))
+    same = fair_price(M, [ident(POLY, MatchClass.SAME)], [quote(POLY, 0.5, model_u=0.03)], None, T0, p)
+    adj = fair_price(M, [ident(POLY, MatchClass.ADJUSTABLE)], [quote(POLY, 0.5, model_u=0.03)], None, T0, p)
+    assert same is not None and same.u == pytest.approx(0.03 + 0.07)
+    assert adj is not None and adj.u == pytest.approx(0.03 + 0.03 + 0.07)
+
+
+def test_age_term_uses_previous_sigma() -> None:
+    """The quote's age term uses the previous F's sigma_F when it is above the floor: 0.01 x sqrt(100 s) = 0.1."""
+    prev = FairPrice(M, Prob(0.5), Prob(0.02), 0.01, (POLY,), T0 - timedelta(seconds=10))
+    f = fair_price(M, [ident(POLY, MatchClass.SAME)], [quote(POLY, 0.5, age_s=100.0)], prev, T0, P)
+    assert f is not None and f.u == pytest.approx(0.1 + ONE_SOURCE_U)
+
+
+def test_duplicate_quote_keys_counted_once() -> None:
+    ids = [ident(POLY, MatchClass.SAME)]
+    f = fair_price(M, ids, [quote(POLY, 0.40), quote(POLY, 0.90)], None, T0, P)
+    assert f is not None and f.sources == (POLY,) and f.fair == 0.40
