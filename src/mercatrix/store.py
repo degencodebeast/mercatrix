@@ -30,7 +30,7 @@ EventKind = Literal[
     "warning",  # a note for the Operator (R46 HCS fee warning, R131 blind spot); never a Trading state
 ]
 # stop_request, rearm_request and cash_adjust_request data carry a unique "request_id".
-# llm_spend data carries {"bucket": "agent" | "try"}. web writes ONLY stop_request and llm_spend(bucket=try).
+# llm_spend data carries {"bucket": "agent" | "try" | "ask"}. web writes ONLY stop_request and llm_spend(bucket=try or ask).
 
 
 @dataclass(frozen=True)

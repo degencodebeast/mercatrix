@@ -332,6 +332,17 @@ def test_ask_spend_does_not_touch_the_judge_try_bucket(tmp_path: Path) -> None:
     assert SpendMeter(rig.real, "ask", U(2.0)).spent() == pytest.approx(0.9)
 
 
+def test_ask_spend_does_not_touch_the_agent_bucket(tmp_path: Path) -> None:
+    from mercatrix.domain import Usd as U
+    from mercatrix.identity.rules import SpendMeter
+
+    rig = Rig(tmp_path, FakeAsk(cost=0.3), rate=50)
+    for _ in range(3):
+        rig.post()
+    assert SpendMeter(rig.real, "ask", U(2.0)).spent() == pytest.approx(0.9)
+    assert SpendMeter(rig.real, "agent", U(4.0)).spent() == 0.0
+
+
 def test_a_full_judge_try_bucket_does_not_block_ask(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     rig.real.append(StoreEvent("llm_spend", ask_mod.datetime.now(ask_mod.UTC), {"bucket": "try", "usd": 0.999}))

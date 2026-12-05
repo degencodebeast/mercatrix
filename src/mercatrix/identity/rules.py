@@ -76,7 +76,7 @@ def _ts(s: str | None) -> datetime | None:
 
 
 class SpendMeter:
-    """Owner of LLM spend for ONE bucket (agent USD 4, try USD 1). A fold over `llm_spend` events,
+    """Owner of LLM spend for ONE bucket (agent | try | ask: agent USD 4, try USD 1, ask USD 2). A fold over `llm_spend` events,
     so it survives restart and two processes never share a bucket."""
 
     def __init__(self, store: Store, bucket: Literal["agent", "try"], cap: Usd) -> None:
