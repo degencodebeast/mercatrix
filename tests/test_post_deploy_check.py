@@ -128,7 +128,7 @@ def test_cors_header_sent_to_a_foreign_origin_fails() -> None:
     assert "cors foreign origin refused" in failed(results)
 
 
-@pytest.mark.parametrize("route", ["/status", "/records"])
+@pytest.mark.parametrize("route", ["/status"])
 def test_missing_route_fails(route: str) -> None:
     results = run(Instance(routes_missing=(route,)))
     assert failed(results)
@@ -146,7 +146,8 @@ def test_starting_state_fails_the_mode_check() -> None:
 
 def test_frozen_agent_fails_the_movement_checks() -> None:
     bad = failed(run(Instance(frozen=True)))
-    assert {"status tick moves", "records newest seq moves"} <= bad
+    assert "status tick moves" in bad
+    assert not {r for r in bad if r.startswith("records")}  # records lines are INFO, never FAIL
 
 
 def test_dashboard_pointing_at_another_api_fails() -> None:
@@ -197,3 +198,18 @@ def test_table_prints_pass_and_fail(capsys: pytest.CaptureFixture[str]) -> None:
     pdc.print_table(results)
     out = capsys.readouterr().out
     assert "PASS" in out and "FAIL" in out and "cors preflight" in out
+
+
+def test_records_lines_are_info_and_never_fail() -> None:
+    for inst in (Instance(frozen=True), Instance(routes_missing=("/records",))):
+        results = run(inst)
+        recs = [r for r in results if r.name.startswith("records")]
+        assert recs and all(r.info and r.ok for r in recs)
+        assert "status tick moves" in failed(results) or inst.frozen is False
+    good = run(Instance())
+    assert pdc.exit_code(good) == 0
+
+
+def test_info_lines_print_as_info(capsys: pytest.CaptureFixture[str]) -> None:
+    pdc.print_table(run(Instance()))
+    assert "INFO  records" in capsys.readouterr().out

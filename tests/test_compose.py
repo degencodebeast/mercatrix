@@ -84,3 +84,8 @@ def test_smoke_script_counts_status_ticks_not_decisions() -> None:
 
 def test_operator_key_marked_live_only() -> None:
     assert "LIVE only" in COMPOSE and "LIVE only" in (REPO_ROOT / "deploy" / "COOLIFY.md").read_text()
+
+
+def test_agent_passes_ens_name_with_empty_default() -> None:
+    assert re.search(r"ENS_NAME:\s*\$\{ENS_NAME:-\}", _service("agent"))  # optional: PAPER and LIVE start without it
+    assert "ENS_NAME" not in _service("web")  # chain role only (runtime.py)
