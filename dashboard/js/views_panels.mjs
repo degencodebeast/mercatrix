@@ -12,7 +12,7 @@ const api = (ctx) => (ctx.cfg.API_BASE_URL ?? "").replace(/\/+$/, "");
 const VENUE_DEADLINE = /(?:at or before|on or before|before|by) [A-Z][a-z]+ \d{1,2}, \d{4}(?:,? at \d{1,2}:\d{2}(?::\d{2})? UTC)?/;
 
 // Both rule texts side by side. The clause is highlighted only when it is found verbatim in the text.
-export function renderDiff({ venueText, refText, clause, clauseKind, match, injected = [] }) {
+export function renderDiff({ venueText, refText, clause, clauseKind, match, injected = [], matchLabel = "Match class" }) {
   const mark = (text, spans) => {
     const out = [];
     let at = 0;
@@ -35,7 +35,7 @@ export function renderDiff({ venueText, refText, clause, clauseKind, match, inje
   // The Prism side has no recorded clause; its deadline phrase is the half of the diff to show (spec 1.3 row 3).
   const venueSpans = clause ? [VENUE_DEADLINE.exec(venueText ?? "")].filter(Boolean).map((m) => [m[0], "clause"]) : [];
   return h("div", {},
-    h("p", { class: "small" }, `Match class: `, h("b", {}, match ?? "none"),
+    h("p", { class: "small" }, `${matchLabel}: `, h("b", {}, match ?? "none"),
       clause ? ` · Differing clause (${clauseKind ?? "unlabelled"}${clauseKind === "best-match quote" ? ", not proof" : ""}): ` : " · No differing clause recorded.",
       clause ? h("b", {}, clause) : null, clause && !verbatim ? " (this line is not a span of the reference text)" : null),
     h("div", { class: "diff" },
@@ -121,7 +121,9 @@ export function renderAnswer(a, injected, testInput) {
       : h("p", { style: "font-size:20px;font-weight:600;margin:6px 0" }, `Match class ${a.match}. The agent would ${kindWord(a.would)}.`),
     a.fair !== null && a.fair !== undefined ? h("p", {}, `Fair price ${cents(Math.round(a.fair * 1000) / 10)} give or take ${cents(Math.round((a.u ?? 0) * 1000) / 10)}.`) : null,
     a.reasons?.length && !failed ? h("p", { class: "small" }, `Reasons: ${a.reasons.join(", ")}`) : null,
-    a.diff ? renderDiff({ venueText: a.diff.venue_text, refText: a.diff.ref_text, clause: a.diff.clause, clauseKind: a.diff.clause_kind, match: a.diff.match, injected }) : null);
+    a.diff ? renderDiff({ venueText: a.diff.venue_text, refText: a.diff.ref_text, clause: a.diff.clause, clauseKind: a.diff.clause_kind, match: a.diff.match, injected,
+      // the headline is the Decision's Match class; the diff is of the first rejected reference. If they differ, say so.
+      matchLabel: a.diff.match === a.match ? "Match class" : "Rejected reference, match class" }) : null);
 }
 
 // --- audit -----------------------------------------------------------------------------------------------
