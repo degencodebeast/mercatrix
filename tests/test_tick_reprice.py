@@ -164,6 +164,9 @@ class FakeEx:
     def resend_cancels(self, intents: Sequence[IntentId]) -> None:
         return None
 
+    def as_sent(self, d: Decision) -> Decision:  # ticket 3 executor API: the Decision as it went out
+        return d
+
 
 def test_ready_gate_drop_clears_same_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     ag = _agent(tmp_path, monkeypatch)
@@ -257,6 +260,9 @@ def test_tick_failed_portfolio_read_is_not_a_miss(tmp_path: Path, monkeypatch: p
     led.before_cancel(IntentId("i-c"), _t(-90))
     halts = _spy_halts(ag, monkeypatch)
     ag.read = FailedPortfolioRead(())  # type: ignore[assignment]
+    # Ticket 3: the real executor resends the due cancel; the venue double accepts it (an API REJECTED would
+    # reopen the order, R15, which is not what this test is about).
+    monkeypatch.setattr(ag.ex.orders, "cancel", lambda i, m=None: SubmitResult(i, None, "ACCEPTED"))
     for s in (0, 10, 20):
         ag.read.at = _t(s)  # type: ignore[attr-defined]
         ag.tick(_t(s))

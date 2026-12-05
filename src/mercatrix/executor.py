@@ -246,11 +246,11 @@ class Executor:
     def resend_cancels(self, intents: Sequence[IntentId]) -> None:
         """R106: one resend per due PENDING_CANCEL order, recorded first; none past cancel_resend_max."""
         for i in intents:
-            if self.ledger.on_resend(i, self.clock()):
-                continue
             try:
                 market = self.ledger.order(i).market
             except KeyError:
+                continue  # not an order of this ledger: nothing to resend
+            if self.ledger.on_resend(i, self.clock()):
                 continue
             self.ledger.on_cancel_result(i, self._cancel_send(i, market), self.clock())
 
@@ -316,6 +316,8 @@ def cancel_all_and_wait(
                     sent[i] = sent.get(i, 0) + 1
                     _cancel_one(ex, i, where.get(i))
             last_left = len(showing)
+            if not targets:
+                return 0  # the venue lists no own order: nothing to cancel or wait for
             clear_rounds = clear_rounds + 1 if not showing else 0
             if clear_rounds >= missed_reads:
                 return 0

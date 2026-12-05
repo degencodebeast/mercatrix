@@ -364,7 +364,7 @@ def test_resting_after_cancel_all_halts(tmp_path: Path, no_network: None) -> Non
 def test_cancel_all_with_nothing_open_returns_at_once(tmp_path: Path, no_network: None) -> None:
     r = rig(tmp_path)
     assert cancel_all_and_wait(r.read, r.ex, "0x" + "1" * 40, missed_reads=2, timeout_s=60) == 0
-    assert len(r.clock.sleeps) == 1 and r.fake.cancels == []
+    assert r.clock.sleeps == [] and r.fake.cancels == []
 
 
 def test_market_tick_from_cache(tmp_path: Path, no_network: None) -> None:

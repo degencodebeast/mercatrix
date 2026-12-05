@@ -14,6 +14,7 @@ kind and rule only; it never holds key text.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -56,6 +57,7 @@ class AllowlistSigner:
         self.allow = dict(allow)
         self.cap = cap
         self.key_type = key_type
+        self.key_type_source: Callable[[], KeyType] | None = None  # LIVE: the mirror node's key type, read once
         self._key: PrivateKey | None = None
 
     def __repr__(self) -> str:
@@ -68,6 +70,8 @@ class AllowlistSigner:
             text = self._secrets.hedera_operator_key
             if not text:
                 raise SignRefused("no operator key loaded (HEDERA_OPERATOR_KEY)")
+            if self.key_type is None and self.key_type_source is not None:
+                self.key_type = self.key_type_source()  # a raw 32-byte hex key is ED25519 or ECDSA: ask the chain
             try:
                 if self.key_type == "ECDSA_SECP256K1":
                     self._key = PrivateKey.from_string_ecdsa(text.removeprefix("0x"))

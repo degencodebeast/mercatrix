@@ -139,10 +139,22 @@ class Agent:
     # --- lifecycle ----------------------------------------------------------------------------
 
     def startup(self, commit_policy: bool = False) -> None:
-        """Writes the `config` record (R112) before the first tick. Ticket 4b adds preflight, the
-        process lock and the --commit-policy rule (R97); ticket 4a the cancel-all at start. Ticket 5
-        adds the `identity` record after this one (R47)."""
+        """LIVE: Prism login first (R123: after preflight, before cancel-all and before any order; the JWT stays
+        in memory). Then the `config` record (R112) before the first tick, then the startup cancel-all (R27):
+        own resting > 0 after the timeout halts `resting_after_cancel_all`. Ticket 4b adds preflight, the
+        process lock and the --commit-policy rule (R97). Ticket 5 adds the `identity` record (R47)."""
+        if self.policy.mode == "LIVE":
+            self.ex.login()  # raises until ticket 03w (PendingOrderWire): a LIVE start stops here
         self.log.commit_policy(self.policy, self.policy_hash_hex, self.run_id)
+        left = executor_mod.cancel_all_and_wait(
+            self.read, self.ex, self.rt.evm_address or "", self.policy.gone_after_missed_reads,
+            self.policy.cancel_all_timeout_s,
+        )
+        if left:
+            change = self.risk.halt("resting_after_cancel_all",
+                                    f"{left} own orders still resting {self.policy.cancel_all_timeout_s:g} s "
+                                    "after the startup cancel-all")
+            self._submit(change, {"ri": self.ri})
 
     def apply_requests(self, now: datetime) -> list[StateChange]:
         """Ticket 4a: stop, rearm and cash-adjust requests (R104). None applied yet."""
@@ -242,6 +254,7 @@ class Agent:
         for c in changes:
             self._submit(c, {"ri": self.ri})
         for d, rv in final:
+            d = self.ex.as_sent(d)  # R13: a one-sided quote or a Hold says so, with its code
             self._submit(d, {"t": now, "ri": self.ri, "rv": rv})
             self._last[d.market] = d
 
