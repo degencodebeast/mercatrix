@@ -234,6 +234,20 @@ class Agent:
                     d = _veto_hold(d, res.code)
             final.append((d, rv))
 
+        # M2b (R6, R114): encode every Decision record BEFORE any send; one that cannot be encoded becomes a Hold
+        # with no send and a short fixed-reason record. No encoding exception leaves the tick.
+        records: list[tuple[bytes | None, dict[str, object]]] = []
+        for i, (d, rv) in enumerate(final):
+            extras: dict[str, object] = {"t": now, "ri": self.ri, "rv": rv, **pricer_mod.record_extras(
+                ids.get(d.market, []), self.prices.latest(d.market) if d.fair is not None else None)}  # R130
+            raw = self._encode(d, extras)
+            if raw is None:
+                d = _record_error_hold(d)
+                final[i] = (d, None)
+                extras = {"t": now, "ri": self.ri}
+                raw = self._encode(d, extras)
+            records.append((raw, extras))
+
         # R23 (Q-02-4): a market `ready` at tick start ends its Reprice in this tick, whatever the place phase
         # did; an executor exception still clears the tags (outcome `error`) and then propagates.
         ready = {mk: rid for mk, (st, rid) in view.repricing.items() if st == "ready"}
@@ -255,10 +269,13 @@ class Agent:
 
         for c in changes:
             self._submit(c, {"ri": self.ri})
-        for d, rv in final:
-            d = self.ex.as_sent(d)  # R13: a one-sided quote or a Hold says so, with its code
-            self._submit(d, {"t": now, "ri": self.ri, "rv": rv, **pricer_mod.record_extras(
-                ids.get(d.market, []), self.prices.latest(d.market) if d.fair is not None else None)})  # R130
+        for (d, _), (raw, extras) in zip(final, records, strict=True):
+            sent_d = self.ex.as_sent(d)  # R13: a one-sided quote or a Hold says so, with its code
+            if sent_d is not d:  # the record shows what went out; re-encoded (never larger than the checked one)
+                raw = self._encode(sent_d, extras) or raw
+                d = sent_d
+            if raw is not None:
+                self.log.submit(raw, self.policy.net_timeout_s)
             self._last[d.market] = d
 
         status = self._status(now, markets, books, self.ledger.view())
@@ -338,8 +355,20 @@ class Agent:
             now=now,
         )
 
+    def _encode(self, r: RecordFields, extras: dict[str, object]) -> bytes | None:
+        """The record bytes, or None when the record cannot be encoded (too large, bad kind, text that is not
+        UTF-8, a value json cannot write)."""
+        try:
+            return encode(r, self.policy_hash_hex, self.uaid, extras)
+        except (ValueError, TypeError, UnicodeError):  # RecordTooLarge and UnknownRecordKind are ValueErrors
+            return None
+
     def _submit(self, r: RecordFields, extras: dict[str, object]) -> None:
-        self.log.submit(encode(r, self.policy_hash_hex, self.uaid, extras), self.policy.net_timeout_s)
+        raw = self._encode(r, extras)
+        if raw is None and isinstance(r, StateChange):  # M2b: a state record still goes out, with a fixed detail
+            raw = self._encode(dataclasses.replace(r, detail=RECORD_ERROR_WHY), extras)
+        if raw is not None:
+            self.log.submit(raw, self.policy.net_timeout_s)
 
     def _status(
         self, now: datetime, markets: Sequence[PrismMarket], books: dict[MarketId, Book], view: LedgerView
@@ -405,6 +434,16 @@ def _best(prices: Iterable[Micros], low: bool = False) -> Micros | None:
     if not vals:
         return None
     return min(vals) if low else max(vals)
+
+
+RECORD_ERROR = "record_error"
+RECORD_ERROR_WHY = "record could not be encoded; nothing sent"
+
+
+def _record_error_hold(d: Decision) -> Decision:
+    """M2b: a Decision whose record cannot be encoded becomes a Hold with fixed short fields; nothing is sent."""
+    return Decision(d.market, DecisionKind.HOLD, RECORD_ERROR, RECORD_ERROR_WHY, None, None, None, None, None, None,
+                    None)
 
 
 def _veto_hold(d: Decision, code: str) -> Decision:

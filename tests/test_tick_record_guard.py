@@ -42,6 +42,12 @@ class SpyEx:
     def resend_cancels(self, intents: Sequence[IntentId]) -> None:
         return None
 
+    def as_sent(self, d: Decision) -> Decision:  # ticket 3 executor API
+        return d
+
+    def take_halts(self) -> list[tuple[str, str]]:  # ticket 3 executor API
+        return []
+
 
 def _pull(market: MarketId, reason: str = "risk", clause: str | None = None) -> Decision:
     """A Pull: acting and never reviewed, so it reaches the executor straight from the gate."""
@@ -67,9 +73,9 @@ def _agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, out: list[Decision])
     ag = _build(tmp_path)
     ag.risk = ApproveAll(ag.policy, ag.store)
     ag.strategy = Scripted(out)
+    ag.startup()  # the startup cancel-all uses the real executor; the spy replaces it after
     ex = SpyEx()
     ag.ex = ex  # type: ignore[assignment]
-    ag.startup()
     return ag, ex
 
 
