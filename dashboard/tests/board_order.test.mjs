@@ -53,7 +53,7 @@ test("25-i1: the feed lists every market newest first, with HashScan-less PAPER 
   assert.deepEqual(seqs, [5, 4, 3, 2]);
   const btns = [];
   walk(feed, (n) => { if (n.tag === "button" && n.attrs?.["data-filter"]) btns.push(n.attrs["data-filter"]); });
-  assert.deepEqual(btns, ["all", "reprice", "pull", "refuse", "hold"]);
+  assert.deepEqual(btns, ["all", "reprice", "pull", "refuse", "hold", "state"]);
 });
 
 test("25-i1: a filter keeps only that kind", () => {

@@ -246,20 +246,23 @@ export function renderTimeline(ctx) {
 }
 
 // The decision feed: every market, newest first, flap word per row, HashScan per row, new rows marked, filters.
-export const FEED_FILTERS = [["all", "All"], ["reprice", "Reprice"], ["pull", "Pull"], ["refuse", "Refuse"], ["hold", "Hold"]];
+export const FEED_FILTERS = [["all", "All"], ["reprice", "Reprice"], ["pull", "Pull"], ["refuse", "Refuse"], ["hold", "Hold"], ["state", "Account"]];
 let feedFilter = "all";
 let feedSeen = null; // newest seq the previous draw showed; a row above it is new
 let feedNewAfter = null;
 
 export function renderFeedFor(ctx) {
-  const newest = ctx.run.decisions.length ? ctx.run.decisions[ctx.run.decisions.length - 1].seq : null;
+  const newest = feedRows(ctx).length ? feedRows(ctx)[feedRows(ctx).length - 1].seq : null;
   feedNewAfter = feedSeen;
   if (newest !== null) feedSeen = Math.max(feedSeen ?? 0, newest);
   return renderFeed(ctx, feedFilter);
 }
 
+// Decisions of every market plus the account-wide state records (HALTED, REDUCING, ACTIVE), in log order.
+const feedRows = (ctx) => [...ctx.run.decisions, ...ctx.run.states].sort((a, b) => a.seq - b.seq);
+
 export function renderFeed(ctx, filter = "all") {
-  const all = ctx.run.decisions.slice(-60).reverse();
+  const all = feedRows(ctx).slice(-60).reverse();
   const shown = filter === "all" ? all : all.filter((x) => x.rec.k === filter);
   const section = h("section", { class: "sec", "aria-label": "Decision feed" });
   const bar = h("div", { class: "filters", role: "group", "aria-label": "Filter decisions" }, FEED_FILTERS.map(([id, text]) =>
@@ -273,12 +276,14 @@ export function renderFeed(ctx, filter = "all") {
       h("tbody", {}, shown.map((x) => {
         const url = hashscanTopicMessage(ctx, x.seq);
         const fresh = feedNewAfter !== null && x.seq > feedNewAfter;
-        return h("tr", { "data-seq": String(x.seq), class: fresh ? "fresh" : null },
+        const isState = x.rec.k === "state";
+        return h("tr", { "data-seq": String(x.seq), "data-kind": x.rec.k, class: fresh ? "fresh" : null },
           h("td", {}, h("a", { href: `#receipt=${x.seq}` }, `#${x.seq}`), fresh ? h("span", { class: "newtag" }, " new") : null),
           h("td", { class: "nw" }, fmtTime(x.rec.t)),
-          h("td", {}, ticker(ctx.rows.find((r) => r.market === x.rec.m)?.title, x.rec.m)),
-          h("td", {}, flap(kindWord(x.rec.k), { size: "xs", accent: ACCENT_KINDS.has(x.rec.k), neutral: NEUTRAL_KINDS.has(x.rec.k) })),
-          h("td", { class: "whycell" }, headline(x.rec), x.rec.why ? ` ${x.rec.why}` : ""),
+          isState ? h("td", {}, "account") : h("td", {}, ticker(ctx.rows.find((r) => r.market === x.rec.m)?.title, x.rec.m)),
+          isState ? h("td", {}, flap(String(x.rec.to ?? "STATE").toUpperCase(), { size: "xs", accent: x.rec.to !== "ACTIVE", neutral: x.rec.to === "ACTIVE" }))
+            : h("td", {}, flap(kindWord(x.rec.k), { size: "xs", accent: ACCENT_KINDS.has(x.rec.k), neutral: NEUTRAL_KINDS.has(x.rec.k) })),
+          h("td", { class: "whycell" }, isState ? `Trading state ${x.rec.to ?? "changed"}${x.rec.cz ? `, cause: ${x.rec.cz}` : ""}${x.rec.why ? `. ${x.rec.why}` : ""}` : headline(x.rec), !isState && x.rec.why ? ` ${x.rec.why}` : ""),
           h("td", {}, url ? link(url, "HashScan") : h("span", { class: "sub" }, "PAPER log")));
       })))));
   return section;
