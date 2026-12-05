@@ -63,3 +63,24 @@ test("d2: app.mjs draws through needsRedraw and keepOpen", () => {
   assert.match(src, /needsRedraw\(/);
   assert.match(src, /keepOpen\(/);
 });
+
+test("12f L2: More stays open across a poll redraw of the same view, and is closed after a view change", async () => {
+  const mk = (open) => { const d = document.createElement("details"); d.attrs["data-key"] = "more"; if (open) d.attrs.open = ""; return d; };
+  const mkRoot = () => { const r = { kids: [mk(true)] }; r.querySelectorAll = (sel) => r.kids.filter((d) => sel === "details" || d.attrs.open !== undefined); return r; };
+  const same = mkRoot();
+  await D.redrawKeeping(same, async () => { same.kids = [mk(false)]; }, true);
+  assert.equal(same.kids[0].attrs.open !== undefined, true);
+  const changed = mkRoot();
+  await D.redrawKeeping(changed, async () => { changed.kids = [mk(false)]; }, false);
+  assert.equal(changed.kids[0].attrs.open !== undefined, false);
+  const src = readFileSync(new URL("../js/app.mjs", import.meta.url), "utf8");
+  assert.match(src, /redrawKeeping\(/);
+});
+
+test("12f L3: a changed topicCount or its error redraws the audit view with no new record", () => {
+  const base = data([1, 2]);
+  const a = M.redrawKey("audit", { ...base, topicCount: 5, topicError: null });
+  assert.notEqual(a, M.redrawKey("audit", { ...base, topicCount: 6, topicError: null }));
+  assert.notEqual(a, M.redrawKey("audit", { ...base, topicCount: 5, topicError: "boom" }));
+  assert.equal(M.needsRedraw({ drawn: true, view: "audit", lastKey: a, data: { ...base, topicCount: 6, topicError: null } }), true);
+});

@@ -44,3 +44,13 @@ test("ladder: a fair label near 0c stays inside the viewBox", async () => {
 test("tables: code cells never break mid-word", () => {
   assert.match(/table\.t td\.mono\s*\{([^}]*)\}/.exec(css)?.[1] ?? "", /white-space:\s*nowrap/);
 });
+
+test("390: tables keep a readable width and scroll sideways inside .scroll; time and why cells are set for it", () => {
+  assert.match(rule("table.t"), /min-width:\s*(\d+)px/);
+  assert.ok(Number(/min-width:\s*(\d+)px/.exec(rule("table.t"))[1]) >= 640);
+  assert.match(/table\.t td\.nw\s*\{([^}]*)\}/.exec(css)?.[1] ?? "", /white-space:\s*nowrap/);
+  assert.match(rule("table.t td.whycell"), /min-width:\s*(\d+)px/);
+  const src = readFileSync(new URL("../js/views_board.mjs", import.meta.url), "utf8");
+  assert.match(src, /h\("td", \{ class: "nw" \}, fmtTime\(x\.rec\.t\)\)/);
+  assert.match(src, /h\("td", \{ class: "whycell" \}, x\.rec\.why/);
+});
