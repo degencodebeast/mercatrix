@@ -43,25 +43,19 @@ def runtime(jsonl: Path, store: Path):
     )
 
 
-def run_agent(jsonl: Path, store: Path, ticks: int, start_offset_s: float = 0) -> bool:
-    """Run `ticks` Agent ticks in PAPER on a fake clock over the recorded feed transport. While the RiskGate is
-    still a stub (it drops every Quote), the run uses the pass-through test gate of test_e2e_tick_real_parts,
-    so the real strategy's Decision reaches the log; it says so, and returns True. Lifts by itself at 4a."""
+def run_agent(jsonl: Path, store: Path, ticks: int, start_offset_s: float = 0) -> None:
+    """Run `ticks` Agent ticks in PAPER on a fake clock over the recorded feed transport, through the real
+    RiskGate (ticket 4a removed the pass-through test gate)."""
     import pytest
     from walking_feeds import use_recorded_feeds
 
     from mercatrix import agent as agent_mod
-    from mercatrix import risk as risk_mod
     from mercatrix.secrets import Secrets
 
     mp = pytest.MonkeyPatch()
     use_recorded_feeds(mp)
     rt = runtime(jsonl, store)
     ag = agent_mod.build(rt, Secrets(role="agent"))
-    pass_through = bool(getattr(risk_mod, "STUB", False))
-    if pass_through:
-        print(PASS_THROUGH)
-        ag.risk = ApproveAll(ag.policy, ag.store)
     state = {"now": datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=start_offset_s), "waits": 0}  # real now: the page judges status age
 
     def wait(seconds: float) -> bool:
@@ -78,7 +72,6 @@ def run_agent(jsonl: Path, store: Path, ticks: int, start_offset_s: float = 0) -
     close = getattr(ag.store, "close", None)
     if close:
         close()
-    return pass_through
 
 
 STAND_IN = "[verify stand-in]"
@@ -233,9 +226,9 @@ def main() -> int:
     try:
         with tempfile.TemporaryDirectory() as tmp:
             jsonl, store = Path(tmp) / "r.jsonl", Path(tmp) / "s.db"
-            pass_through = run_agent(jsonl, store, a.ticks)
+            run_agent(jsonl, store, a.ticks)
             seqs = add_synthetic(jsonl, store)
-            banner = (PASS_THROUGH + " | " if pass_through else "") + SYNTH
+            banner = SYNTH
             server, thread = serve(jsonl, store, a.port, banner)
             recs = json.load(urllib.request.urlopen(base + "/records", timeout=5))
             fresh_status(store)
@@ -261,8 +254,6 @@ def main() -> int:
                                    "Decision ladder per market", "Decision receipt", "Pipeline", "Timeline: HBAR", 'aria-label="ACTIVE"', "Quoting inside the limits"], failures)
             if board.count('class="ladder') < 2:
                 failures.append("board: the ladder grid shows fewer than 2 ladders")
-            if pass_through and PASS_THROUGH not in board:
-                failures.append("risk pass-through label not shown in the page")
             check(go(f"/board#receipt={hbar_seq}", "fold-hbar", wide), "fold-hbar", ["Timeline: HBAR"], failures)
             check(go(f"/board#receipt={seqs['cut']}", "fold-btc", wide), "fold-btc", ["Timeline: BTC"], failures)
             cut = go(f"/board#receipt={seqs['cut']}", "receipt-cut-clause", tall)
@@ -286,7 +277,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as tmp:  # a stale /status: the agent ran 10 minutes ago and stopped (M1)
             jsonl, store = Path(tmp) / "r.jsonl", Path(tmp) / "s.db"
             run_agent(jsonl, store, a.ticks, start_offset_s=600)
-            server, thread = serve(jsonl, store, a.port, PASS_THROUGH if pass_through else None)
+            server, thread = serve(jsonl, store, a.port, None)
             stale = shoot(base, "/board", "stale", out, wide)
             check(stale, "stale", ["Agent not ticking since", "UNKNOWN (stale)", " as of "], failures)
             if "Quoting inside the limits" in stale or 'aria-label="ACTIVE"' in stale:
@@ -298,7 +289,7 @@ def main() -> int:
             jsonl.write_text("")
             from mercatrix.store import SqliteStore
             SqliteStore(str(store)).close()
-            server, thread = serve(jsonl, store, a.port, PASS_THROUGH if pass_through else None)
+            server, thread = serve(jsonl, store, a.port, None)
             starting = shoot(base, "/board", "starting", out, wide)
             check(starting, "starting", ["starting since", "STARTING"], failures)
     except Exception as e:  # noqa: BLE001
