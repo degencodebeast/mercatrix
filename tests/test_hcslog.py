@@ -263,3 +263,51 @@ def test_failed_config_skips_identity_cancel_all_runs_then_halts(
     ag.startup()
     assert order == ["cancel_all"]
     assert halts == ["hcs_config_failed"]
+
+
+class _RaisingChain(FakeChain):
+    def hcs_submit(self, topic: str, message: bytes, timeout_s: float) -> tuple[TxResult, int | None]:
+        raise TimeoutError("receipt lost")
+
+
+def _startup_on(chain: FakeChain, left: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+                ) -> tuple[list[str], list[str]]:
+    """Agent.startup over an HcsLog on `chain`, with a scripted cancel-all result. Returns (order, halts)."""
+    from walking_feeds import use_recorded_feeds
+
+    from mercatrix import agent as agent_mod
+    from mercatrix import executor as executor_mod
+    from mercatrix.runtime import RuntimeConfig
+    from mercatrix.secrets import Secrets
+
+    use_recorded_feeds(monkeypatch)
+    monkeypatch.setattr(hcslog_mod, "make_record_log", lambda p, _c, _t, _path, uaid: HcsLog(TOPIC, chain, uaid))
+    order: list[str] = []
+    monkeypatch.setattr(executor_mod, "cancel_all_and_wait", lambda *a, **k: order.append("cancel_all") or left)
+    rt = RuntimeConfig(
+        role="agent", mode="PAPER", policy_path=str(PAPER_POLICY), store_path=str(tmp_path / "s.db"),
+        jsonl_path=str(tmp_path / "r.jsonl"), hedera_network="testnet", account_id="0.0.1",
+        evm_address="0x" + "0" * 40, hcs_topic_id=TOPIC, mirror_base_url="https://mirror.invalid", cors_origin=None,
+    )
+    ag = agent_mod.build(rt, Secrets(role="agent"))
+    real_identity = ag.log.commit_identity
+    monkeypatch.setattr(ag.log, "commit_identity", lambda u: order.append("identity") or real_identity(u))
+    halts: list[str] = []
+    real_halt = ag.risk.halt
+    monkeypatch.setattr(ag.risk, "halt", lambda c, d: halts.append(c) or real_halt(c, d))
+    ag.startup()
+    return order, halts
+
+
+def test_unknown_config_skips_identity_and_halts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None
+                                                 ) -> None:
+    """Q-05-2 A: an UNKNOWN config receipt (the chain call raised) is not a SUCCESS: no identity, cancel-all, halt."""
+    order, halts = _startup_on(_RaisingChain(), 0, tmp_path, monkeypatch)
+    assert order == ["cancel_all"] and halts == ["hcs_config_failed"]
+
+
+def test_failed_config_and_resting_orders_halt_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                    no_network: None) -> None:
+    """Q-05-2 A: a failed config and own orders still resting give exactly one halt, `resting_after_cancel_all`."""
+    order, halts = _startup_on(FakeChain(fail_writes=True), 2, tmp_path, monkeypatch)
+    assert order == ["cancel_all"] and halts == ["resting_after_cancel_all"]
