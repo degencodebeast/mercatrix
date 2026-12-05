@@ -240,7 +240,7 @@ def test_stub_signer_refuses() -> None:
     from mercatrix.venue.signer import AllowlistSigner, SignRefused, SignRequest
 
     signer = AllowlistSigner(Secrets(role="agent", hedera_operator_key="k"), {"token_approve_usdc": "0.0.456858"},
-                             Usd(4.0))
+                             Usd(4.0), account_id="0.0.1001")
     with pytest.raises(SignRefused):
         signer.sign(SignRequest(kind="token_approve_usdc", target="0.0.1", body=b"x", amount_usd=Usd(1000.0)))
 

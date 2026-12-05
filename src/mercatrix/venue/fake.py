@@ -302,7 +302,7 @@ class FakeChain:
         return TxResult(tx=self._tx(), status="SUCCESS")
 
     def cancel_authorization(self, intent: IntentId) -> TxResult:
-        body = contract_call_body(self.prism_contract_id, cancel_authorization_params(intent))
+        body = contract_call_body(self.prism_contract_id, cancel_authorization_params(intent), payer=self.account_id)
         if self.fail_writes or not self._signed("contract_call_prism", self.prism_contract_id, body, None):
             return TxResult(tx=TxId(""), status="FAILED")
         self.cancelled.append(intent)
@@ -312,7 +312,7 @@ class FakeChain:
         return TxResult(tx=TxId(""), status="FAILED")
 
     def hcs_submit(self, topic: str, message: bytes, timeout_s: float) -> tuple[TxResult, int | None]:
-        if self.fail_writes or not self._signed("topic_message_submit", topic, topic_submit_body(topic, message),
+        if self.fail_writes or not self._signed("topic_message_submit", topic, topic_submit_body(topic, message, payer=self.account_id),
                                                 None):
             return TxResult(tx=TxId(""), status="FAILED"), None
         msgs = self.topics.setdefault(topic, [])

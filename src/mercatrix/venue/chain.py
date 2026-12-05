@@ -80,7 +80,16 @@ def _ids(text: str) -> tuple[int, int, int]:
     return s, r, n
 
 
-def approve_body(token: str, owner: str, spender: str, amount_base_units: int) -> bytes:
+def _payer(body: object, payer: str | None) -> None:
+    if payer is not None:
+        s, r, n = _ids(payer)
+        body.transactionID.accountID.shardNum = s  # type: ignore[attr-defined]
+        body.transactionID.accountID.realmNum = r  # type: ignore[attr-defined]
+        body.transactionID.accountID.accountNum = n  # type: ignore[attr-defined]
+
+
+def approve_body(token: str, owner: str, spender: str, amount_base_units: int, payer: str | None = None) -> bytes:
+    """The payer is the owner unless given (our account pays for its own approve)."""
     """A CryptoApproveAllowance TransactionBody with one token allowance (the B4 shape)."""
     from hiero_sdk_python.hapi.services import basic_types_pb2 as bt  # type: ignore[import-untyped]
     from hiero_sdk_python.hapi.services import crypto_approve_allowance_pb2 as ca  # type: ignore[import-untyped]
@@ -98,10 +107,11 @@ def approve_body(token: str, owner: str, spender: str, amount_base_units: int) -
     body = transaction_pb2.TransactionBody(
         cryptoApproveAllowance=ca.CryptoApproveAllowanceTransactionBody(tokenAllowances=[allowance])
     )
+    _payer(body, payer or owner)
     return body.SerializeToString()
 
 
-def contract_call_body(contract: str, params: bytes, amount_tinybars: int = 0) -> bytes:
+def contract_call_body(contract: str, params: bytes, amount_tinybars: int = 0, payer: str | None = None) -> bytes:
     from hiero_sdk_python.hapi.services import basic_types_pb2 as bt  # type: ignore[import-untyped]
     from hiero_sdk_python.hapi.services import contract_call_pb2 as cc  # type: ignore[import-untyped]
     from hiero_sdk_python.hapi.services import transaction_pb2  # type: ignore[import-untyped]
@@ -111,10 +121,11 @@ def contract_call_body(contract: str, params: bytes, amount_tinybars: int = 0) -
         contractID=bt.ContractID(shardNum=s, realmNum=r, contractNum=n), gas=300_000, amount=amount_tinybars,
         functionParameters=params,
     ))
+    _payer(body, payer)
     return body.SerializeToString()
 
 
-def topic_submit_body(topic: str, message: bytes) -> bytes:
+def topic_submit_body(topic: str, message: bytes, payer: str | None = None) -> bytes:
     from hiero_sdk_python.hapi.services import basic_types_pb2 as bt  # type: ignore[import-untyped]
     from hiero_sdk_python.hapi.services import consensus_submit_message_pb2 as cs  # type: ignore[import-untyped]
     from hiero_sdk_python.hapi.services import transaction_pb2  # type: ignore[import-untyped]
@@ -123,6 +134,7 @@ def topic_submit_body(topic: str, message: bytes) -> bytes:
     body = transaction_pb2.TransactionBody(consensusSubmitMessage=cs.ConsensusSubmitMessageTransactionBody(
         topicID=bt.TopicID(shardNum=s, realmNum=r, topicNum=n), message=message,
     ))
+    _payer(body, payer)
     return body.SerializeToString()
 
 

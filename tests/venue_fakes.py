@@ -31,7 +31,8 @@ ALLOW = {
 def throwaway_signer() -> AllowlistSigner:
     """A signer over a key made here; it holds no funds and is never stored."""
     key = PrivateKey.generate("ed25519").to_string_der()
-    return AllowlistSigner(Secrets(role="agent", hedera_operator_key=key), dict(ALLOW), Usd(4.0))  # type: ignore[arg-type]
+    return AllowlistSigner(Secrets(role="agent", hedera_operator_key=key), dict(ALLOW), Usd(4.0),  # type: ignore[arg-type]
+                           account_id=OWN_ACCOUNT)
 
 
 def http_over(fake: FakePrism) -> httpx.Client:

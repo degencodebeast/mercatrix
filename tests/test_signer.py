@@ -37,7 +37,7 @@ def _key() -> tuple[PrivateKey, str]:
 def _signer(key_text: str | None = None) -> AllowlistSigner:
     if key_text is None:
         key_text = _key()[1]
-    return AllowlistSigner(Secrets(role="agent", hedera_operator_key=key_text), ALLOW, CAP)
+    return AllowlistSigner(Secrets(role="agent", hedera_operator_key=key_text), ALLOW, CAP, account_id=OWNER)
 
 
 def _transfer_body() -> bytes:
@@ -64,8 +64,9 @@ def _account_update_body() -> bytes:
 
 GOOD = [
     SignRequest("token_approve_usdc", USDC, approve_body(USDC, OWNER, PRISM, 4_000_000), CAP),
-    SignRequest("contract_call_prism", PRISM, contract_call_body(PRISM, b"\x40\x52\x6e\x47" + bytes(32)), None),
-    SignRequest("topic_message_submit", TOPIC, topic_submit_body(TOPIC, b'{"k":"hold"}'), None),
+    SignRequest("contract_call_prism", PRISM, contract_call_body(PRISM, b"\x40\x52\x6e\x47" + bytes(32), payer=OWNER),
+                None),
+    SignRequest("topic_message_submit", TOPIC, topic_submit_body(TOPIC, b'{"k":"hold"}', payer=OWNER), None),
     SignRequest("prism_login_challenge", "prism", b"123456789012", None),
 ]
 
@@ -112,7 +113,8 @@ def test_signer_signs_allowed_kinds(req: SignRequest) -> None:
 
 
 def test_signer_refuses_kind_missing_from_allowlist() -> None:
-    s = AllowlistSigner(Secrets(role="agent", hedera_operator_key=_key()[1]), {"token_approve_usdc": USDC}, CAP)
+    s = AllowlistSigner(Secrets(role="agent", hedera_operator_key=_key()[1]), {"token_approve_usdc": USDC}, CAP,
+                       account_id=OWNER)
     with pytest.raises(SignRefused, match="not on the allowlist"):
         s.sign(GOOD[2])
 
@@ -121,7 +123,7 @@ def test_signer_empty_topic_entry_refuses() -> None:
     """PAPER has no HCS topic: an empty allowlist entry refuses every topic message."""
     allow = dict(ALLOW)
     allow["topic_message_submit"] = ""
-    s = AllowlistSigner(Secrets(role="agent", hedera_operator_key=_key()[1]), allow, CAP)
+    s = AllowlistSigner(Secrets(role="agent", hedera_operator_key=_key()[1]), allow, CAP, account_id=OWNER)
     with pytest.raises(SignRefused):
         s.sign(SignRequest("topic_message_submit", "", topic_submit_body(TOPIC, b"x"), None))
 
@@ -137,7 +139,7 @@ def test_key_parse_error_hides_key(bad_key: str) -> None:
 
 
 def test_no_key_refuses() -> None:
-    s = AllowlistSigner(Secrets(role="agent"), ALLOW, CAP)
+    s = AllowlistSigner(Secrets(role="agent"), ALLOW, CAP, account_id=OWNER)
     with pytest.raises(SignRefused, match="no operator key"):
         s.sign(GOOD[3])
 
@@ -162,10 +164,11 @@ def test_signer_signs_only_exact_allowed_shapes(kind: str, target: str, body_tar
                           Usd(amount / 1_000_000))
         ok = target == USDC and body_target == USDC and amount == 4_000_000
     elif kind == "contract_call_prism":
-        req = SignRequest("contract_call_prism", target, contract_call_body(body_target, bytes.fromhex("40526e47") + bytes(32), hbar), None)
+        req = SignRequest("contract_call_prism", target, contract_call_body(body_target, bytes.fromhex("40526e47") + bytes(32), hbar,
+                                                                          payer=OWNER), None)
         ok = target == PRISM and body_target == PRISM and hbar == 0
     elif kind == "topic_message_submit":
-        req = SignRequest("topic_message_submit", target, topic_submit_body(body_target, b"m"), None)
+        req = SignRequest("topic_message_submit", target, topic_submit_body(body_target, b"m", payer=OWNER), None)
         ok = target == TOPIC and body_target == TOPIC
     else:
         req = SignRequest("contract_call_prism", target, _transfer_body(), None)
@@ -186,7 +189,8 @@ def test_signer_key_forms(key_type: str) -> None:
     """A DER key parses whatever the account key type; a raw 32-byte hex key uses the mirror node's key type."""
     k = PrivateKey.generate("ed25519" if key_type == "ED25519" else "ecdsa")
     for text in (k.to_string_der(), k.to_string_raw()):
-        s = AllowlistSigner(Secrets(role="agent", hedera_operator_key=text), ALLOW, CAP, key_type=key_type)  # type: ignore[arg-type]
+        s = AllowlistSigner(Secrets(role="agent", hedera_operator_key=text), ALLOW, CAP, key_type=key_type,  # type: ignore[arg-type]
+                            account_id=OWNER)
         assert s.public_key().to_bytes_raw() == k.public_key().to_bytes_raw()
 
 

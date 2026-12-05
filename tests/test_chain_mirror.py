@@ -50,7 +50,7 @@ class Mirror:
 
 
 def _chain(m: Mirror) -> HieroChain:
-    signer = AllowlistSigner(Secrets(role="agent"), {}, Usd(4.0))
+    signer = AllowlistSigner(Secrets(role="agent"), {}, Usd(4.0), account_id=ACCT)
     return HieroChain("mainnet", ACCT, "https://mirror.invalid", "0.0.456858", "0.0.10942279", Usd(4.0), signer,
                       5.0, transport=httpx.MockTransport(m))
 
@@ -78,7 +78,7 @@ def test_topic_messages_after_seq_query(no_network: None) -> None:
 
 def test_mirror_error_names_status_only(no_network: None) -> None:
     c = HieroChain("mainnet", "0.0.5", "https://mirror.invalid", "0.0.456858", "0.0.10942279", Usd(4.0),
-                   AllowlistSigner(Secrets(role="agent"), {}, Usd(4.0)), 5.0, transport=httpx.MockTransport(Mirror()))
+                   AllowlistSigner(Secrets(role="agent"), {}, Usd(4.0), account_id=ACCT), 5.0, transport=httpx.MockTransport(Mirror()))
     with pytest.raises(RuntimeError, match="HTTP 404"):
         c.hbar_balance()
 
@@ -86,7 +86,7 @@ def test_mirror_error_names_status_only(no_network: None) -> None:
 def test_approve_other_than_cap_never_builds_a_client(no_network: None) -> None:
     built: list[int] = []
     c = HieroChain("mainnet", ACCT, "https://mirror.invalid", "0.0.456858", "0.0.10942279", Usd(4.0),
-                   AllowlistSigner(Secrets(role="agent"), {}, Usd(4.0)), 5.0, transport=httpx.MockTransport(Mirror()),
+                   AllowlistSigner(Secrets(role="agent"), {}, Usd(4.0), account_id=ACCT), 5.0, transport=httpx.MockTransport(Mirror()),
                    client_factory=lambda: built.append(1))
     assert c.approve_usdc(Usd(5.0)).status == "FAILED"
     assert c.approve_usdc(Usd(3.0)).status == "FAILED"

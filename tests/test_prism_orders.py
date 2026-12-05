@@ -111,7 +111,7 @@ def test_login_keeps_jwt_in_memory(no_network: None) -> None:
 class SpySigner(AllowlistSigner):
     def __init__(self) -> None:
         base = throwaway_signer()
-        super().__init__(base._secrets, base.allow, base.cap)
+        super().__init__(base._secrets, base.allow, base.cap, account_id=base.account_id)
         self.calls: list[SignRequest] = []
 
     def sign(self, req: SignRequest) -> bytes:

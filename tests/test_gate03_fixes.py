@@ -439,7 +439,8 @@ def test_signer_checks_selector() -> None:
     """Only cancelAuthorization(uint128) may be called on the Prism contract (Take settlement is below the cut)."""
     with pytest.raises(SignRefused, match="function"):
         throwaway_signer().sign(SignRequest("contract_call_prism", PRISM,
-                                            contract_call_body(PRISM, bytes.fromhex("a9059cbb") + bytes(64)), None))
+                                            contract_call_body(PRISM, bytes.fromhex("a9059cbb") + bytes(64),
+                                                                               payer="0.0.1001"), None))
 
 
 def test_signer_checks_approve_owner() -> None:

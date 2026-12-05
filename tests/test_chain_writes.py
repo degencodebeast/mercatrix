@@ -63,7 +63,7 @@ def _signer() -> tuple[AllowlistSigner, PrivateKey]:
     k = PrivateKey.generate("ed25519")  # throwaway, in memory only
     s = AllowlistSigner(Secrets(role="agent", hedera_operator_key=k.to_string_der()),
                         {"token_approve_usdc": USDC, "contract_call_prism": PRISM, "topic_message_submit": TOPIC},
-                        Usd(4.0), key_type="ED25519")
+                        Usd(4.0), key_type="ED25519", account_id=ACCT)
     return s, k
 
 

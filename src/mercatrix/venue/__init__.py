@@ -56,7 +56,7 @@ def make_venue(
         "topic_message_submit": rt.hcs_topic_id or "",  # PAPER: empty -> every topic message refused
         "prism_login_challenge": "prism",
     }
-    signer = AllowlistSigner(secrets, allow, p.capital_cap_usd, account_id=rt.account_id)
+    signer = AllowlistSigner(secrets, allow, p.capital_cap_usd, account_id=rt.account_id or "")  # none -> ValueError
     normalizer = AccountNormalizer(rt.mirror_base_url, p.net_timeout_s, transport=mirror_transport)
     account = rt.account_id or ""
     chain: Chain
