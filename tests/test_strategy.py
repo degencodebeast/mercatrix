@@ -108,9 +108,11 @@ def view(
     history: PriceBook | None = None,
     inventory: float = 0.0,
     market: PrismMarket = PRISM,
+    side_resume: dict[Side, int] | None = None,
 ) -> MarketView:
     return MarketView(market, tuple(identity), f, repricing, IntentId(reprice_id) if reprice_id else None,
-                      tuple(own_orders), Usd(inventory), tuple(foreign), frozenset(P.seed_accounts), history, NOW)
+                      tuple(own_orders), Usd(inventory), tuple(foreign), frozenset(P.seed_accounts), history, NOW,
+                      side_resume=side_resume or {})
 
 
 def kinds(ds: Sequence[Decision]) -> list[tuple[DecisionKind, str]]:
@@ -774,3 +776,16 @@ def test_no_live_order_rests_without_legal_quote(
     for d in _cancel_of(out):
         assert d.reprice_id is not None and d.reprice_id in {o.intent for o in own_orders
                                                             if o.state != OrderState.PENDING_CANCEL}
+
+
+def test_side_resume_blocks_requote() -> None:
+    """R134(a): after an R134 cancel a side is quoted again only when quotable for stale_resume_ticks in a row
+    (MarketView.side_resume, filled from the RiskGate); a side missing from the dict has no recent cancel."""
+    assert P.stale_resume_ticks == 3
+    for count, bid in ((0, None), (2, None), (3, 480_000)):
+        out = STRAT.decide(view(fair(0.50), side_resume={"BUY_YES": count}), P)
+        q = out[-1].quote
+        assert q is not None and q.bid == bid and q.ask == 520_000, (count, kinds(out))
+    blocked = STRAT.decide(view(fair(0.50), side_resume={"BUY_YES": 0, "BUY_NO": 1}), P)
+    assert [d.code for d in blocked] == ["resume_wait"] and blocked[0].quote is None
+    assert "resume" in blocked[0].reason
