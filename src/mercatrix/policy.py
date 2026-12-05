@@ -8,19 +8,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import tomllib
+import typing
 from dataclasses import dataclass, fields
 from datetime import timedelta
 from typing import Any, Literal
 
 from mercatrix.domain import Prob, Usd
-
-# Fields stored in the TOML as whole seconds and loaded as timedelta.
-_DURATION_FIELDS = frozenset(
-    {"take_per_market_every", "take_min_order_age", "hold_log_every", "review_cooldown", "metadata_refresh"}
-)
-
 
 @dataclass(frozen=True)
 class Policy:
@@ -75,26 +71,58 @@ def policy_hash(toml_text: str) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _base_type(t: Any) -> Any:
+    """Prob and Usd are NewTypes of float: check them as float."""
+    while hasattr(t, "__supertype__"):
+        t = t.__supertype__
+    return t
+
+
+def _check_field(name: str, annotation: Any, v: Any) -> Any:
+    """Check one TOML value against its Policy annotation. bool must be bool; int must be int
+    (not bool); float takes int or float (not bool), finite; numbers and durations >= 0."""
+    t = _base_type(annotation)
+    if name == "mode":
+        if v not in ("LIVE", "PAPER"):
+            raise ValueError("policy field mode must be LIVE or PAPER")
+        return v
+    if t is bool:
+        if not isinstance(v, bool):
+            raise ValueError(f"policy field {name} must be true or false")
+        return v
+    if t is str:
+        if not isinstance(v, str) or not v:
+            raise ValueError(f"policy field {name} must be a non-empty string")
+        return v
+    if name == "seed_accounts":
+        if not isinstance(v, list) or not all(isinstance(a, str) and a for a in v):
+            raise ValueError("policy field seed_accounts must be a list of strings")
+        return tuple(v)
+    if isinstance(v, bool):
+        raise ValueError(f"policy field {name} must be a number, not true/false")
+    if t is timedelta:
+        if not isinstance(v, int) or v < 0:
+            raise ValueError(f"policy field {name} must be whole seconds >= 0")
+        return timedelta(seconds=v)
+    if t is int:
+        if not isinstance(v, int) or v < 0:
+            raise ValueError(f"policy field {name} must be a whole number >= 0")
+        return v
+    if t is float:
+        if not isinstance(v, int | float) or not math.isfinite(v) or v < 0:
+            raise ValueError(f"policy field {name} must be a finite number >= 0")
+        return float(v)
+    raise ValueError(f"policy field {name} has an unchecked type")
+
+
 def _policy_from_parsed(parsed: dict[str, Any]) -> Policy:
     names = {f.name for f in fields(Policy)}
     unknown = sorted(set(parsed) - names)
     missing = sorted(names - set(parsed))
     if unknown or missing:
         raise ValueError(f"policy file fields: unknown {unknown}, missing {missing}")
-    if parsed["mode"] not in ("LIVE", "PAPER"):
-        raise ValueError("policy mode must be LIVE or PAPER")
-    values: dict[str, Any] = {}
-    for f in fields(Policy):
-        v = parsed[f.name]
-        if f.name in _DURATION_FIELDS:
-            if not isinstance(v, int) or isinstance(v, bool) or v < 0:
-                raise ValueError(f"{f.name} must be whole seconds")
-            v = timedelta(seconds=v)
-        elif f.name == "seed_accounts":
-            if not isinstance(v, list) or not all(isinstance(a, str) for a in v):
-                raise ValueError("seed_accounts must be a list of strings")
-            v = tuple(v)
-        values[f.name] = v
+    hints = typing.get_type_hints(Policy)
+    values: dict[str, Any] = {f.name: _check_field(f.name, hints[f.name], parsed[f.name]) for f in fields(Policy)}
     return Policy(**values)
 
 
