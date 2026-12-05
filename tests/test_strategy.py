@@ -527,3 +527,22 @@ def test_strategy_no_stub_and_factory() -> None:
     assert not hasattr(strategy_mod, "STUB")
     assert isinstance(strategy_mod.make_strategy(P), MercatrixStrategy)
     assert json.dumps(record(STRAT.decide(view(fair(0.4)), P)[0]))  # encodable
+
+
+def test_decide_ages_u() -> None:
+    """decide() widens u by the age of F (the one u_at_age formula): a 10 min old F quotes wider."""
+    fresh = STRAT.decide(view(fair(0.40, u=0.01)), P)[0]
+    old = STRAT.decide(view(fair(0.40, u=0.01, at=NOW - timedelta(minutes=10))), P)[0]
+    assert fresh.u == pytest.approx(0.01)
+    assert old.u is not None and old.u > 0.01 + 0.008  # floor rate x sqrt(600 s)
+    assert old.quote is not None and fresh.quote is not None
+    assert old.quote.bid is not None and fresh.quote.bid is not None and old.quote.bid <= fresh.quote.bid
+
+
+def test_scene_4_shape_at_decide() -> None:
+    """Scene 4 at the decide() seam (BTC F about 1c, Seed bid 52c): venue_seed Hold, then the ask's would_cross
+    Hold, then the bid's outside_tick_band Hold; each side that cannot quote has its own record."""
+    seed = border("i-seed", "BUY_YES", 52, owner=SEED, remaining=4.0)
+    out = STRAT.decide(view(fair(0.012, u=0.03), (usable(), rejected()), foreign=[(seed, NOW)]), P)
+    assert kinds(out) == [(DecisionKind.HOLD, "venue_seed"), (DecisionKind.HOLD, "would_cross"),
+                          (DecisionKind.HOLD, "outside_tick_band")]
