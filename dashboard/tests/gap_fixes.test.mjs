@@ -46,3 +46,30 @@ test("25-2: More lists a link for each extra view, and sits outside the clipping
   assert.ok(MORE.length >= 3);
   assert.equal(insideNav, false, "More must not sit in the overflow-clipped nav");
 });
+
+// 25-3: the verdict line and the diff line come from two Python fields (the Decision's match; the first rejected
+// reference's match). When they differ, the diff line must say it is about the rejected reference, not "Match class".
+const { renderAnswer } = await import("../js/views_panels.mjs");
+const { textOf } = await import("./helpers.mjs");
+const answer = (match, diffMatch, would) => ({
+  match, would, fair: 0.4, u: 0.02, reasons: ["r"], cached: false, label: "PAPER",
+  diff: diffMatch ? { venue_text: "v", ref_text: "r", clause: null, clause_kind: null, match: diffMatch } : null,
+});
+const paras = (el) => { const out = []; walk(el, (n) => { if (n.tag === "p") out.push(textOf(n)); }); return out; };
+
+test("25-3: the verdict and the diff line never both claim a different Match class", () => {
+  const cases = [["SAME", "SAME"], ["ADJUSTABLE", "ADJUSTABLE"], ["DIFFERENT", "DIFFERENT"], ["ADJUSTABLE", "DIFFERENT"], ["SAME", "DIFFERENT"]];
+  for (const [m, dm] of cases) {
+    const lines = paras(renderAnswer(answer(m, dm, m === "DIFFERENT" ? "refuse" : "quote"), [], false));
+    const claims = lines.flatMap((l) => [...l.matchAll(/(?<!Rejected reference, )[Mm]atch class:? (SAME|ADJUSTABLE|DIFFERENT)/g)].map((x) => x[1]));
+    assert.equal(new Set(claims).size, 1, `${m}/${dm}: ${claims.join(",")}`);
+    assert.equal(claims[0], m);
+  }
+  const mixed = paras(renderAnswer(answer("ADJUSTABLE", "DIFFERENT", "quote"), [], false)).join(" | ");
+  assert.match(mixed, /Rejected reference, match class: DIFFERENT/);
+});
+
+test("25-3: an unread answer (no match) shows no Match class at all", () => {
+  const lines = paras(renderAnswer({ match: null, would: "refuse", fair: null, reasons: ["no_llm_key"], cached: false, label: "PAPER", diff: null }, [], false));
+  assert.ok(lines.every((l) => !/Match class (SAME|ADJUSTABLE|DIFFERENT)/.test(l)));
+});

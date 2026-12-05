@@ -113,7 +113,7 @@ export function renderTry(ctx, fetchFn = fetch) {
     out);
 }
 
-function renderAnswer(a, injected, testInput) {
+export function renderAnswer(a, injected, testInput) {
   const failed = a.match === null;
   return h("div", { class: `box${testInput ? " test" : ""}`, style: "margin-top:14px" },
     h("div", { class: "label" }, `${a.label}${a.cached ? " · cached answer" : ""}`),
