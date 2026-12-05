@@ -44,10 +44,15 @@ export function renderDiff({ venueText, refText, clause, clauseKind, match, inje
 }
 
 const VENUE_NAMES = { polymarket: "Polymarket", kalshi: "Kalshi", deribit: "Deribit", chainlink: "Chainlink", prism: "Prism" };
-// "polymarket:7489d66e7b9f" -> "Polymarket reference for <market title>". The hash part of the key stays out of sight.
-export function refHeading(ref, marketName) {
-  const v = String(ref).split(":")[0].replace(/_s$/, "");
-  return `${VENUE_NAMES[v] ?? (v ? v[0].toUpperCase() + v.slice(1) : "Reference")} reference for ${marketName}`;
+// "Polymarket|will-bitcoin-dip-to-60k-in-december-2026|" -> "Polymarket: Will bitcoin dip to 60k in december 2026".
+// The key is venue|id (older records: venue:hash). A lower-case slug reads as words; an instrument name stays as it is.
+export function refHeading(ref) {
+  const [venueRaw = "", idRaw = ""] = String(ref).split(/[|:]/);
+  const v = venueRaw.toLowerCase().replace(/_s$/, "");
+  const venue = VENUE_NAMES[v] ?? (v ? v[0].toUpperCase() + v.slice(1) : "Reference");
+  const id = idRaw.split("@")[0];
+  const name = /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(id) ? id.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()) : id;
+  return name && !/^[0-9a-f]{8,}$/.test(name) ? `${venue}: ${name}` : venue;
 }
 
 export async function renderRules(ctx, market, fetchFn = fetch) {
@@ -66,7 +71,7 @@ export async function renderRules(ctx, market, fetchFn = fetch) {
   if (!res.ok) { root.append(h("p", { class: "banner" }, `GET /rules: HTTP ${res.status}`)); return root; }
   const rules = await res.json();
   for (const r of rules) {
-    root.append(h("div", { class: "box", style: "margin-top:14px" }, h("h3", {}, refHeading(r.ref, row?.title ?? shortMarket(market))),
+    root.append(h("div", { class: "box", style: "margin-top:14px" }, h("h3", {}, refHeading(r.ref)),
       renderDiff({ venueText: r.venue_text, refText: r.ref_text, clause: r.clause, clauseKind: r.clause_kind, match: r.match })));
   }
   return root;
