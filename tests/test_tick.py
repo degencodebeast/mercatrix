@@ -240,7 +240,7 @@ def test_status_has_market_rows(tmp_path: Path, no_network: None) -> None:
     assert (o["best_bid"], o["best_ask"], o["foreign"], o["fair"]) == (None, None, [], None)
 
 
-def test_e2e_tick_real_parts(tmp_path: Path, no_network: None) -> None:
+def test_e2e_tick_real_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     """R91: build -> startup -> tick through whatever parts are real today; one PAPER tick writes `config`
     then one record, both served by GET /records. Every merge keeps this green."""
     from fastapi.testclient import TestClient
@@ -258,6 +258,8 @@ def test_e2e_tick_real_parts(tmp_path: Path, no_network: None) -> None:
     assert recs[1]["ph"] == ag.policy_hash_hex[:8]
     assert recs[1]["t"] == "2026-12-05T12:00:00Z"
     assert len(list(ag.store.events("status"))) == 1
+    # the network block ends here: the in-process ASGI client needs asyncio's local socketpair
+    monkeypatch.undo()
     served = TestClient(make_app(ag.policy, ag.rt.jsonl_path)).get("/records").json()
     assert [s["rec"] for s in served] == recs
     assert [s["seq"] for s in served] == [1, 2]
