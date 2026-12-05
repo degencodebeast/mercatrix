@@ -1,0 +1,56 @@
+// Ticket 24: the "Run your own agent" home panel. Static text, Copy buttons, no network, no HTML parsing.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { installFakeDom, textOf, walk } from "./helpers.mjs";
+
+installFakeDom();
+const P = await import("../js/run_panel.mjs");
+const readme = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
+const readmeLines = readme.split("\n").map((l) => l.replace(/\s+#\s.*$/, "").trimEnd());
+
+const buttons = (el) => { const out = []; walk(el, (n) => { if (n.tag === "button") out.push(n); }); return out; };
+
+test("Failing test: every command in the panel appears verbatim in README.md", () => {
+  assert.ok(P.COMMANDS.length >= 5);
+  for (const c of P.COMMANDS) {
+    const inFence = readmeLines.includes(c.cmd);
+    const inInline = readme.includes("`" + c.cmd + "`");
+    assert.ok(inFence || inInline, `not in README: ${c.cmd}`);
+  }
+});
+
+test("Failing test: no invented flag, only the kit and ops commands that exist", () => {
+  const all = P.COMMANDS.map((c) => c.cmd).join("\n");
+  assert.doesNotMatch(all, /--paper|--live/);
+  for (const sub of ["kit init", "kit start", "kit status", "kit stop", "ops approve"]) assert.ok(all.includes(sub), sub);
+});
+
+test("Failing test: the panel renders each command as text with one Copy button each", () => {
+  const el = P.renderRunPanel({ copyText: async () => {} });
+  const text = textOf(el);
+  assert.ok(text.includes("Run your own agent"));
+  for (const c of P.COMMANDS) assert.ok(text.includes(c.cmd), c.cmd);
+  assert.equal(buttons(el).length, P.COMMANDS.length);
+});
+
+test("Failing test: Copy writes the exact command through the injected function", async () => {
+  const seen = [];
+  const el = P.renderRunPanel({ copyText: async (t) => { seen.push(t); } });
+  const bs = buttons(el);
+  for (let i = 0; i < bs.length; i++) await bs[i].listeners.click();
+  assert.deepEqual(seen, P.COMMANDS.map((c) => c.cmd));
+});
+
+test("Failing test: a failed clipboard write shows the command text", async () => {
+  const el = P.renderRunPanel({ copyText: async () => { throw new Error("denied"); } });
+  await buttons(el)[0].listeners.click();
+  assert.ok(textOf(el).includes(`Copy failed: ${P.COMMANDS[0].cmd}`));
+});
+
+test("Failing test: the panel source has no network call and no HTML write", () => {
+  const src = readFileSync(new URL("../js/run_panel.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /fetch\(|XMLHttpRequest|WebSocket|innerHTML|outerHTML|insertAdjacentHTML/);
+  const home = readFileSync(new URL("../js/home.mjs", import.meta.url), "utf8");
+  assert.ok(home.includes("renderRunPanel"));
+});
