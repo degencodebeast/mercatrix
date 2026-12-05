@@ -47,6 +47,12 @@ Fixed ids for LIVE (source: `policy/policy.live.toml`, and the builder's account
 
 ### 1. Coolify project and deploy key (B7a)
 
+Write this line first (fill the angle brackets; no value of a secret, no full private ID):
+
+```
+<UTC> | <session> | Coolify project create + deploy key | project mercatrix on <coolify-host> | yes: "<builder's words>"
+```
+
 **BUILDER STEP: needs the builder's yes and an ACTIONS.log line first.**
 
 1. In Coolify, create a project named `mercatrix` and add a resource of type Docker Compose.
@@ -59,6 +65,12 @@ Fixed ids for LIVE (source: `policy/policy.live.toml`, and the builder's account
 Expected: the resource shows two services, `agent` and `web`, and one volume `mercatrix-data`.
 
 ### 2. Secrets, PAPER first
+
+Write this line first (fill the angle brackets; no value of a secret, no full private ID):
+
+```
+<UTC> | <session> | Coolify secret entry PAPER | names only: POLICY_PATH, HEDERA_NETWORK, MIRROR_BASE_URL, HEDERA_ACCOUNT_ID, EVM_ADDRESS, ANTHROPIC_API_KEY, STOP_SECRET | yes: "<builder's words>"
+```
 
 **BUILDER STEP: needs the builder's yes and an ACTIONS.log line first.** The builder types each value in the Coolify
 secret store. Do not paste a value into this file, a chat or a shell.
@@ -81,6 +93,12 @@ Expected: Coolify lists the variables with values hidden.
 
 ### 3. Domain, FORWARDED_ALLOW_IPS, CORS_ORIGIN
 
+Write this line first (fill the angle brackets; no value of a secret, no full private ID):
+
+```
+<UTC> | <session> | DNS record + Coolify domain + CORS_ORIGIN + FORWARDED_ALLOW_IPS | <api-domain> | yes: "<builder's words>"
+```
+
 **BUILDER STEP: needs the builder's yes and an ACTIONS.log line first** (DNS change and secret entry).
 
 1. DNS: at the DNS provider, add an A record for `<api-domain>` that points to the Coolify host.
@@ -97,6 +115,12 @@ Expected: Coolify lists the variables with values hidden.
 Expected: the domain shows a valid certificate after the first deploy.
 
 ### 4. PAPER deploy (B8) and the check
+
+Write this line first (fill the angle brackets; no value of a secret, no full private ID):
+
+```
+<UTC> | <session> | Coolify deploy PAPER | agent+web at <api-domain> | yes: "<builder's words>"
+```
 
 **BUILDER STEP: needs the builder's yes and an ACTIONS.log line first** (deploy).
 
@@ -129,6 +153,12 @@ check proves the limit follows the real visitor and not the proxy. `/try` is a P
 lines. **BUILDER STEP: needs the builder's yes and an ACTIONS.log line first.** The calls use a stored text, not a
 live market, and they place no order (the panel has no order path).
 
+Write this line first (fill the angle brackets; no value of a secret, no full private ID):
+
+```
+<UTC> | <session> | POST /try x8 rate check from two networks | https://<api-domain>/try | yes: "<builder's words>"
+```
+
 Use two different networks: your computer on one network and a phone on mobile data (or a VPN exit).
 
 ```sh
@@ -148,6 +178,12 @@ failed; wait and retry once). Fail: network 2 also gets 429. That means every vi
 `FORWARDED_ALLOW_IPS` is wrong. Fix it before you tell anyone the URL. Do not set it to `*`.
 
 ### 5. Vercel dashboard (B7b)
+
+Write this line first (fill the angle brackets; no value of a secret, no full private ID):
+
+```
+<UTC> | <session> | Vercel project + env + deploy | dashboard at <dashboard-domain> | yes: "<builder's words>"
+```
 
 **BUILDER STEP: needs the builder's yes and an ACTIONS.log line first** (account change and public deploy).
 
@@ -185,6 +221,12 @@ Do this only when all of these are true. If one is not, stop.
 - Every item of the pre-LIVE checklist (section D) passes.
 - The builder said yes for this step.
 
+Write this line first (fill the angle brackets; no value of a secret, no full private ID):
+
+```
+<UTC> | <session> | Coolify LIVE switch: mainnet operator key entry + redeploy agent, web, dashboard | account <account-id-short> topic <topic-id> | yes: "<builder's words>"
+```
+
 **BUILDER STEP: needs the builder's yes and an ACTIONS.log line first** (secret entry, redeploy, first mainnet writes).
 
 1. In Coolify, change these for LIVE. Keep every PAPER variable not listed here.
@@ -218,6 +260,12 @@ Expected: `ALL PASS`. In LIVE, `GET /records` answers 404 on purpose (records ar
 ## C. Rollback
 
 Use this when a LIVE check fails, when a halt cause is unclear, or when the builder says stop.
+
+Write this line first (fill the angle brackets; no value of a secret, no full private ID):
+
+```
+<UTC> | <session> | Rollback to PAPER: kit stop + variable change + redeploy | agent+web+dashboard at <api-domain> | yes: "<builder's words>"
+```
 
 **BUILDER STEP: needs the builder's yes and an ACTIONS.log line first** (stop and redeploy). A stop of the agent
 protects money, so if you are unsure, stop first and ask after.
