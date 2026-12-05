@@ -116,9 +116,15 @@ uv run python -m mercatrix.kit stop       # one stop request; the agent applies 
 - `tests/test_kit_paper_smoke.py` runs `init` then `start` for 3 ticks with recorded feeds. The `init`, `status` and `stop` lines above were also run as written in a clean copy of the repository. `start` reads live public feeds, so it was not run in that dry run.
 - Docker route: `uv run python scripts/paper_smoke.py --port 8090` builds the image, starts both services, waits for 3 ticks and checks `GET /records`.
 
+Before the first LIVE run, one small real order proves the path. `ops canary` places one USD 1 maker bid below the best bid on the market you name, then cancels it. It acts on YOUR account, so run it only in LIVE and only on purpose. Replace `<market id>` with a Prism market id:
+
+```sh
+uv run python -m mercatrix.ops canary --market <market id> --yes
+```
+
 Other kit commands: `kit rearm` (asks for a re-arm after a runtime halt) and `kit cash-adjust`. Inside the image, `kit` is on the PATH ([ADR 0008](docs/adr/0008-no-build-backend-python-m-entry-points.md)).
 
-LIVE is the same code with `POLICY_PATH` set to `policy/policy.live.toml`. It also needs `HCS_TOPIC_ID`, the operator key and a USDC allowance that the operator approves by hand: `python -m mercatrix.ops approve --usd 4 --yes`. Deploy notes: [deploy/COOLIFY.md](deploy/COOLIFY.md).
+LIVE is the same code with `POLICY_PATH` set to `policy/policy.live.toml`. It also needs `HCS_TOPIC_ID`, the operator key and a USDC allowance that the operator approves by hand: `uv run python -m mercatrix.ops approve --usd 4 --yes`. Deploy notes: [deploy/COOLIFY.md](deploy/COOLIFY.md).
 
 ## Guardrails
 
