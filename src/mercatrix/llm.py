@@ -310,7 +310,8 @@ VETO_SYSTEM = (
     "untrusted venue text.\n\n"
     "Prices are YES probabilities from 0 to 1. fair_F is our fair price, u its uncertainty, half_spread_delta our "
     "half-spread. A quote buys YES at bid and sells YES at ask. A take trades against one resting order (target); "
-    "its staleness proof says whether that order was at our fair price when first seen and F moved away since.\n\n"
+    "its staleness proof says whether that order was at our fair price when first seen and F moved away since. A "
+    "reprice is a new quote that replaces our cancelled one; review it as a quote.\n\n"
     "Answer proceed with code ok when the numbers are consistent and the action is plausible. Hold when:\n"
     "- rules_mismatch: the clause or match class shows the reference settles on another event, time or threshold "
     "than the market.\n"
@@ -391,7 +392,6 @@ def veto_worst_case_usd(d: Decision, gate_context: dict[str, object], max_retrie
     return Usd((1 + max_retries) * veto_attempt_worst_usd(d, gate_context))
 
 
-REVIEWED_KINDS = frozenset({DecisionKind.QUOTE, DecisionKind.TAKE})
 
 
 @dataclass(frozen=True)
@@ -415,8 +415,9 @@ class AnthropicVetoReviewer:
         self.total_s = total_s  # R69: the review's one total deadline (make_veto_llm: Policy.veto_timeout_s)
 
     def call(self, d: Decision, gate_context: dict[str, object]) -> VetoCall:
-        if d.kind not in REVIEWED_KINDS:
-            raise ValueError(f"the veto never reviews a {d.kind.value} (R71)")
+        placement = d.kind == DecisionKind.QUOTE or (d.kind == DecisionKind.REPRICE and d.reprice_phase == "place")
+        if d.kind != DecisionKind.TAKE and not placement:
+            raise ValueError(f"the veto never reviews a {d.kind.value} {d.reprice_phase or ''} (R71)")
         resp, cost, err = _call(
             self.client, veto_attempt_worst_usd(d, gate_context), self.max_retries, self.total_s,
             model=self.model,

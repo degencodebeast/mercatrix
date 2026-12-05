@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_tick import NOW, ApproveAll, HoldAll, _build
+from test_tick import NOW, ApproveAll, HoldAll, Proceed, _build
 from walking_feeds import use_recorded_feeds
 
 from mercatrix import agent as agent_mod
@@ -69,6 +69,10 @@ def _own(intent: str, price: int) -> BookOrder:
 def _agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> agent_mod.Agent:
     use_recorded_feeds(monkeypatch)
     ag = _build(tmp_path)
+    # Q-10-5: the first Reprice place now goes through the veto review and the re-check; these tests are about the
+    # Reprice bookkeeping, so the review proceeds and the re-check passes the Decision through (as test_tick does)
+    ag.reviewer = Proceed(ag.policy, ag.reviewer.llm, ag.store)
+    monkeypatch.setattr("mercatrix.review.recheck", lambda d, *a, **k: d)
     ag.startup()
     assert isinstance(ag.ledger, OrderLedger)
     return ag

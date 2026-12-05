@@ -1,12 +1,14 @@
 """Veto review: owns the call, the cooldown and the `review` Store events. Lane 2, ticket 10.
 
-R68: the review runs after the risk gate, on every Take and on the first Quote of each market. R69: it can only
+R68: the review runs after the risk gate, on every Take and on the first PLACEMENT of each market per run: a Quote or
+a Reprice place (Q-10-5 A). R69: it can only
 turn an action into a Hold; any failure is a hold. A hold starts a cooldown for the market (Policy.review_cooldown,
 10 min): no LLM call in it. R70: `recheck` re-reads the book and the feeds after a proceed. R71: the agent never
-sends a Pull, a Reprice or a stop here (agent.REVIEWED_KINDS); `review` refuses any other kind. ADR 0006.
+sends a Pull, a stop or a Hold/Refuse here (agent.REVIEWED_KINDS = REVIEWED_KINDS), and a Reprice CANCEL is never
+reviewed (needs_review is False; `review` refuses it), so a veto never blocks or delays a cancel. ADR 0006.
 
-State: the cooldown is a fold over `review` events (it survives a restart). "First Quote reviewed" is kept for this
-run only, so a restart reviews the first Quote again (the safe side: one more chance to hold).
+State: the cooldown is a fold over `review` events (it survives a restart). "First placement reviewed" is kept for
+this run only, so a restart reviews its first placement again (the safe side: one more chance to hold).
 """
 
 from __future__ import annotations
@@ -48,7 +50,9 @@ if TYPE_CHECKING:
     from mercatrix.store import Store
     from mercatrix.venue.prism_read import PrismRead
 
-REVIEWED_KINDS = frozenset({DecisionKind.QUOTE, DecisionKind.TAKE})  # R68, R71 (the agent has the same set)
+# R68, R71, Q-10-6: the kinds the agent offers to the reviewer (agent.REVIEWED_KINDS is this set); needs_review
+# decides the rest (a Reprice only in its place phase)
+REVIEWED_KINDS = frozenset({DecisionKind.QUOTE, DecisionKind.TAKE, DecisionKind.REPRICE})
 
 REVIEW_COOLDOWN = "review_cooldown"
 LLM_CAP = "llm_cap"
@@ -62,17 +66,17 @@ class Reviewer:
         self.llm = llm
         self.store = store
         self.spend = spend if spend is not None else SpendMeter(store, "agent", policy.llm_cap_agent_usd)
-        self._first_quote_ok: set[MarketId] = set()
+        self._placed_ok: set[MarketId] = set()  # first placement got proceed, this run
         self._held_at: dict[MarketId, datetime] = {}
         for e in store.events("review"):
             if e.data.get("verdict") == "hold":
                 self._held_at[MarketId(str(e.data["market"]))] = e.at
 
     def needs_review(self, d: Decision, now: datetime) -> bool:
-        """Every Take; a Quote until the first Quote of its market got proceed (R68)."""
+        """Every Take; a placement (Quote, Reprice place) until the market's first placement got proceed (R68)."""
         if d.kind == DecisionKind.TAKE:
             return True
-        return d.kind == DecisionKind.QUOTE and d.market not in self._first_quote_ok
+        return _is_placement(d) and d.market not in self._placed_ok
 
     def in_cooldown(self, market: MarketId, now: datetime) -> bool:
         """A hold less than review_cooldown ago. A clock that steps back stays in the cooldown (fail closed)."""
@@ -81,8 +85,8 @@ class Reviewer:
 
     def review(self, d: Decision, gate_context: dict[str, object], now: datetime) -> ReviewResult:
         """Proceed or hold, never an exception from the LLM port. Cooldown and spend cap give a hold with no call."""
-        if d.kind not in REVIEWED_KINDS:
-            raise ValueError(f"the veto never reviews a {d.kind.value} (R71)")
+        if d.kind != DecisionKind.TAKE and not _is_placement(d):
+            raise ValueError(f"the veto never reviews a {d.kind.value} {d.reprice_phase or ''} (R71)")
         if self.in_cooldown(d.market, now):
             return ReviewResult(verdict="hold", code=REVIEW_COOLDOWN, cost_usd=Usd(0.0))
         worst = veto_worst_case_usd(d, gate_context, getattr(self.llm, "max_retries", VETO_MAX_RETRIES))
@@ -101,11 +105,15 @@ class Reviewer:
             "usd": float(res.cost_usd),
         }))
         if res.verdict == "proceed":
-            if d.kind == DecisionKind.QUOTE:
-                self._first_quote_ok.add(d.market)
+            if _is_placement(d):
+                self._placed_ok.add(d.market)
         else:
             self._held_at[d.market] = now
         return res
+
+
+def _is_placement(d: Decision) -> bool:
+    return d.kind == DecisionKind.QUOTE or (d.kind == DecisionKind.REPRICE and d.reprice_phase == "place")
 
 
 def make_reviewer(policy: Policy, llm: VetoReviewer, store: Store) -> Reviewer:
