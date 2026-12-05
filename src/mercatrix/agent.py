@@ -84,7 +84,7 @@ from mercatrix.secrets import Secrets
 from mercatrix.store import Store, StoreEvent
 from mercatrix.venue.book import BookTracker
 from mercatrix.venue.chain import Chain
-from mercatrix.venue.prism_read import PrismRead
+from mercatrix.venue.prism_read import PrismRead, PrismReadError
 from mercatrix.venue.signer import AllowlistSigner
 
 # The veto is offered only these (R68: Take and the first placement, a Quote or a Reprice place; Q-10-6). The
@@ -98,6 +98,10 @@ STOP_SOURCES: dict[str, tuple[CauseTag, Who]] = {
     "web": ("stop_endpoint", "stop-endpoint"), "cli": ("operator_stop", "operator-cli")}
 # Decisions the executor acts on; Hold and Refuse send nothing.
 ACTING_KINDS = frozenset({DecisionKind.QUOTE, DecisionKind.REPRICE, DecisionKind.PULL, DecisionKind.TAKE})
+
+
+STARTUP_READ_BACKOFF_S: tuple[float, ...] = (2.0, 4.0, 8.0, 16.0)  # waits between the 5 startup read tries
+STARTUP_HALT_DETAIL_MAX = 200
 
 
 class Agent:
@@ -148,6 +152,7 @@ class Agent:
         self._ids: dict[MarketId, tuple[PrismMarket, list[IdentityResult], datetime]] = {}
         self._last: dict[MarketId, Decision] = {}
         self._stop = threading.Event()
+        self._startup_halted = False
         self.clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # stamps ticks and records only
         self.mono: Callable[[], float] = time.monotonic  # the run-loop schedule
         self.wait: Callable[[float], bool] = self._stop.wait  # returns True once a stop is asked
@@ -169,10 +174,11 @@ class Agent:
         if config.status == "SUCCESS":
             ident = self.log.commit_identity(self.uaid)  # R47: `identity` right after `config`
             self.identity_seq = ident.sequence if ident.status == "SUCCESS" else None
-        left = executor_mod.cancel_all_and_wait(
-            self.read, self.ex, self.rt.evm_address or "", self.policy.gone_after_missed_reads,
-            self.policy.cancel_all_timeout_s,
-        )
+        try:
+            left = self._cancel_all_with_backoff()
+        except PrismReadError as e:
+            self._halt_startup_read(e)
+            return
         if left:
             change = self.risk.halt("resting_after_cancel_all",
                                     f"{left} own orders still resting {self.policy.cancel_all_timeout_s:g} s "
@@ -183,6 +189,38 @@ class Agent:
             change = self.risk.halt("hcs_config_failed", f"config record receipt {config.status}")
             if change is not None:
                 self._submit(change, {"ri": self.ri})
+
+    def _cancel_all_with_backoff(self) -> int:
+        """The startup cancel-all (R27). A failed Prism read is tried again after each wait in
+        STARTUP_READ_BACKOFF_S (a stop during a wait ends the tries); the last failure is raised."""
+        for delay in STARTUP_READ_BACKOFF_S:
+            try:
+                return executor_mod.cancel_all_and_wait(
+                    self.read, self.ex, self.rt.evm_address or "", self.policy.gone_after_missed_reads,
+                    self.policy.cancel_all_timeout_s,
+                )
+            except PrismReadError:
+                if self.wait(delay):
+                    raise
+        return executor_mod.cancel_all_and_wait(
+            self.read, self.ex, self.rt.evm_address or "", self.policy.gone_after_missed_reads,
+            self.policy.cancel_all_timeout_s,
+        )
+
+    def _halt_startup_read(self, e: PrismReadError) -> None:
+        """A Prism read kept failing at startup: HALT with `startup_read_failed` and stay up (a crash loop would
+        hammer the API). `run()` then only writes the HALTED status each tick; the operator reads the cause there."""
+        detail = f"Prism read failed at startup: {e}"[:STARTUP_HALT_DETAIL_MAX]
+        change = self.risk.halt("startup_read_failed", detail)
+        if change is not None:
+            self._submit(change, {"ri": self.ri})
+        self._startup_halted = True
+        self._halted_status(self.clock())
+
+    def _halted_status(self, now: datetime) -> None:
+        status = dataclasses.replace(self._status(now, [], {}, self.ledger.view()),
+                                     trading_state=TradingState.HALTED, cause="startup_read_failed")
+        self.store.append(StoreEvent(kind="status", at=now, data=status_data(status)))
 
     def apply_requests(self, now: datetime) -> list[StateChange]:
         """R104 (apply_request_events): stop -> block-then-sweep (R39); rearm -> the gate's rules (R38). Returns the
@@ -252,7 +290,10 @@ class Agent:
         cause a burst of catch-up ticks; the schedule restarts from the late tick."""
         next_at = self.mono()
         while not self._stop.is_set():
-            self.tick(self.clock())
+            if self._startup_halted:
+                self._halted_status(self.clock())  # no Prism read, no tick: stay up, HALTED, visible in /status
+            else:
+                self.tick(self.clock())
             next_at += self.policy.tick_s
             now = self.mono()
             next_at = max(next_at, now)

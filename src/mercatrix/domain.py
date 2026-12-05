@@ -160,6 +160,7 @@ CauseTag = Literal[
     "balance_mismatch", "unknown_submit", "shutdown", "rearm", "store_missing", "take_rested",
     "leave_orders", "resting_after_cancel_all", "cancel_not_working", "hcs_config_failed",
     "orders_left_at_exit",  # Q-04a-3 B: the restart after a shutdown that left own orders resting
+    "startup_read_failed",
 ]
 
 LIVE_STATES = frozenset(
