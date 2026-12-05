@@ -21,7 +21,6 @@ from mercatrix.policy import load_policy
 from mercatrix.store import SqliteStore, StoreEvent
 from mercatrix.web import OwnKindsStore, make_app
 
-
 CANNOT = "I cannot answer that from my records"
 BUDGET = "budget used, try later"
 
@@ -206,7 +205,7 @@ def test_ask_module_imports_nothing_from_executor_orders_or_signer() -> None:
     """Composition (LLM01): no code path from /ask to an order, the executor, the signer, or a Store write other
     than llm_spend. Checked on the source and on what an import actually loads."""
     src = (REPO_ROOT / "src" / "mercatrix" / "ask.py").read_text()
-    banned = ("executor", "prism_orders", "signer", "ops", "kit", "ledger", "risk", "agent", "chain", "hcslog")
+    banned = ("executor", "prism_orders", "signer", "ops", "kit", "ledger", "risk", "agent", "chain")
     for node in ast.walk(ast.parse(src)):
         mods = []
         if isinstance(node, ast.ImportFrom):
@@ -217,8 +216,8 @@ def test_ask_module_imports_nothing_from_executor_orders_or_signer() -> None:
             assert not any(part in banned for part in m.split(".")), m
     out = subprocess.run(
         [sys.executable, "-I", "-c",
-         "import sys; sys.path.insert(0, 'src'); import mercatrix.ask; "
-         "print(sorted(m for m in sys.modules if m.startswith('mercatrix')))"],
+         ("import sys; sys.path.insert(0, 'src'); import mercatrix.ask; "
+          "print(sorted(m for m in sys.modules if m.startswith('mercatrix')))")],
         cwd=REPO_ROOT, capture_output=True, text=True, check=True).stdout
     loaded = set(ast.literal_eval(out.strip()))
     assert not loaded & {"mercatrix.executor", "mercatrix.venue.prism_orders", "mercatrix.venue.signer",

@@ -1,4 +1,4 @@
-"""web: FastAPI read API, judge-try and the one-way stop endpoint. Lane 2, tickets 1b (/records) and 11.
+"""web: FastAPI read API, judge-try, ask-the-agent and the one-way stop endpoint. Lane 2, tickets 1b, 11 and 19.
 
 No signing key and no order path (R8). It writes only two kinds of Store event: `stop_request` (POST /stop) and
 `llm_spend` with bucket `try` (through the judge-try panel). `OwnKindsStore` makes that a rule of the code.
@@ -21,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from mercatrix.ask import QUESTION_MAX, AskPanel, AskRateLimited
 from mercatrix.domain import MarketId, MatchClass, PlantedId, RuleDiff, TryAnswer
 from mercatrix.hcslog import read_paper_log
 from mercatrix.store import EventKind, Store, StoreEvent
@@ -152,6 +153,13 @@ class TryBody(BaseModel):
     planted: PlantedId | None = None
 
 
+class AskBody(BaseModel):
+    """One question. No history, no tools, nothing else (ticket 19)."""
+
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, max_length=QUESTION_MAX)
+
+
 class StopBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: str = Field(default="stop endpoint", max_length=REASON_MAX)
@@ -175,6 +183,7 @@ def make_app(
     *,
     store: Store | Callable[[], Store] | None = None,
     panel: TryPanel | None = None,
+    ask: AskPanel | None = None,
     stop_secret: str | None = None,
     cors_origin: str | None = None,
 ) -> FastAPI:
@@ -234,18 +243,32 @@ def make_app(
                 raise HTTPException(status_code=503, detail="a public read failed; try again") from None
             return JSONResponse(answer_json(a))
 
+    if ask is not None:
+
+        @app.post("/ask")
+        def ask_it(request: Request, body: AskBody) -> JSONResponse:
+            visitor = request.client.host if request.client else "unknown"
+            try:
+                out = ask.answer(body.question, visitor)
+            except AskRateLimited as e:
+                return JSONResponse({"detail": "rate limit"}, status_code=429,
+                                    headers={"Retry-After": str(int(e.retry_after_s) + 1)})
+            return JSONResponse(asdict(out))
+
     return app
 
 
 def build_app(rt: RuntimeConfig, secrets: Secrets) -> FastAPI:
     """The composition for `python -m mercatrix.web`: Policy, Store and the judge-try panel, through the factories."""
+    from mercatrix import ask as ask_mod
     from mercatrix import policy as policy_mod
     from mercatrix import store as store_mod
     from mercatrix import trypanel as trypanel_mod
 
-    p, _ = policy_mod.load_policy(rt.policy_path)
+    p, p_hash = policy_mod.load_policy(rt.policy_path)
     store = OwnKindsStore(lambda: store_mod.make_store(rt))
-    return make_app(p, rt.jsonl_path, store=store, panel=trypanel_mod.make_trypanel(p, rt, secrets, store),
+    ask = ask_mod.make_ask(p, p_hash, rt, secrets, store, lambda: _last_status(store, datetime.now(UTC)))
+    return make_app(p, rt.jsonl_path, store=store, panel=trypanel_mod.make_trypanel(p, rt, secrets, store), ask=ask,
                     stop_secret=secrets.stop_secret, cors_origin=rt.cors_origin)
 
 
