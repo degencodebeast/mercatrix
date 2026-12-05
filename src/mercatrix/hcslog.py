@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -47,6 +48,8 @@ class RecordLog(Protocol):
     def last_sequence(self) -> int | None: ...
     def read_error(self) -> str | None: ...  # Q-04b-G: why the topic state is UNKNOWN (a failed read), else None
 
+
+_NO_RETRY_STATUS = re.compile(r"HTTP (?:403|429)\b")  # MirrorError text: "mirror GET <path> -> HTTP <status>"
 
 _LINE_HEAD = b'{"seq":'
 _LINE_MID = b',"rec":'
@@ -277,6 +280,7 @@ class HcsLog(_LogBase):
         self._config_hash: str | None = None
         self._loaded = False
         self._read_error: str | None = None
+        self._read_refused = False  # the last read failed with HTTP 403 or 429: never retried
 
     def submit(self, record: bytes, timeout_s: float) -> HcsReceipt:
         """Raises UnknownRecordKind or RecordTooLarge before anything is sent; never for a chain failure."""
@@ -318,8 +322,10 @@ class HcsLog(_LogBase):
         except Exception as e:  # noqa: BLE001 - a mirror failure leaves sequence and hash UNKNOWN (Q-04b-G)
             _LOG.exception("mirror read of the topic failed; sequence and config hash unknown")
             self._read_error = f"the mirror read of the topic failed ({type(e).__name__})"
+            self._read_refused = _NO_RETRY_STATUS.search(str(e)) is not None
             return
         self._read_error = None
+        self._read_refused = False
         if self._seq is None and msgs:
             self._seq = len(msgs)
         if self._config_hash is None:
@@ -343,8 +349,10 @@ class HcsLog(_LogBase):
         return self._seq
 
     def read_error(self) -> str | None:
-        """Q-04b-G: a failed topic read is UNKNOWN, not a first run. Asking again retries the read once."""
-        if self._loaded and self._read_error is not None and self._seq is None and self._config_hash is None:
+        """Q-04b-G: a failed topic read is UNKNOWN, not a first run. Asking again retries the read once, except
+        after HTTP 403 or 429 (project no-retry rule): then the first error stands."""
+        if (self._loaded and self._read_error is not None and not self._read_refused
+                and self._seq is None and self._config_hash is None):
             self._loaded = False
             self._load()
         return self._read_error
