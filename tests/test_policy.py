@@ -123,6 +123,14 @@ def test_policy_defaults() -> None:
     assert p.usdc_token_id == "0.0.456858"
     assert p.hedge_min_usd == 2.0
     assert p.cancel_all_timeout_s == 60.0
+    # R126 per-venue stale windows; R54 EWMA parameters
+    assert p.stale_deribit_s == 120.0
+    assert p.stale_polymarket_s == 120.0
+    assert p.stale_saucerswap_s == 360.0
+    assert p.stale_chainlink_s == 1200.0
+    assert p.ewma_sigma0 == 0.7
+    assert p.ewma_half_life_s == 3600.0
+    assert p.ewma_floor == 0.05
     # the file sets every field (no silent dataclass default), and each is inside the hash
     assert {k for _, k, _ in _every_value_line(PAPER_POLICY.read_text())} == set(Policy.__dataclass_fields__)
     assert p == Policy(**p.__dict__)
@@ -164,6 +172,11 @@ def test_policy_is_frozen() -> None:
         ("prism_contract_id", "prism_contract_id = 10942279"),
         ("seed_accounts", "seed_accounts = [1]"),
         ("delta_min", 'delta_min = "0.02"'),
+        ("stale_chainlink_s", "stale_chainlink_s = -1200.0"),
+        ("stale_deribit_s", "stale_deribit_s = true"),
+        ("ewma_sigma0", 'ewma_sigma0 = "0.7"'),
+        ("ewma_half_life_s", "ewma_half_life_s = -3600.0"),
+        ("ewma_floor", "ewma_floor = nan"),
     ],
 )
 def test_policy_rejects_wrong_types(tmp_path: Path, line_start: str, bad: str) -> None:

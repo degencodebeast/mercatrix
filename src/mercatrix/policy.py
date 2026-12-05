@@ -63,6 +63,15 @@ class Policy:
     prism_contract_id: str = "0.0.10942279"
     usdc_token_id: str = "0.0.456858"
     hedge_min_usd: Usd = Usd(2.0)
+    # R126: stale window per reference venue, seconds (a Price model quote uses its spot source's window)
+    stale_deribit_s: float = 120.0
+    stale_polymarket_s: float = 120.0
+    stale_saucerswap_s: float = 360.0
+    stale_chainlink_s: float = 1200.0
+    # R54: EWMA volatility for the Price model [I: uncalibrated priors]
+    ewma_sigma0: float = 0.7
+    ewma_half_life_s: float = 3600.0
+    ewma_floor: float = 0.05
 
 
 def policy_hash(toml_text: str) -> str:

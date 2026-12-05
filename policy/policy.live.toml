@@ -66,3 +66,14 @@ metadata_refresh = 1800
 seed_accounts = ["0.0.10942344"]
 prism_contract_id = "0.0.10942279"
 usdc_token_id = "0.0.456858"
+
+# stale window per reference venue, seconds (R126); a Price model quote uses its spot source's window
+stale_deribit_s = 120.0
+stale_polymarket_s = 120.0
+stale_saucerswap_s = 360.0
+stale_chainlink_s = 1200.0
+
+# EWMA volatility for the Price model (R54; uncalibrated priors)
+ewma_sigma0 = 0.7
+ewma_half_life_s = 3600.0
+ewma_floor = 0.05
