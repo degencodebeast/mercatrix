@@ -136,6 +136,24 @@ export function whySentence(rec, title) {
   }
 }
 
+// The timed proof line of a decision: only facts the record carries. `rec.t` is the decision time; the HCS step gets
+// "+N s" only when the mirror node gave a consensus time (LIVE). No field gives order latency, so none is shown.
+export function proofSteps(rec, seq, consensus) {
+  const steps = [{ text: `decided ${String(rec.t ?? "").slice(11, 19)} UTC` }];
+  const act = orderAction(rec);
+  if (act.kind === "cancel") steps.push(rec.tx ? { text: "cancel on-chain", tx: rec.tx } : { text: act.step });
+  else if (act.kind === "place") {
+    const sides = [rec.b !== undefined ? "bid" : null, rec.a !== undefined ? "ask" : null].filter(Boolean).join(" and ") || "order";
+    steps.push({ text: `new ${sides} signed off-chain` });
+    if (rec.tx) steps.push({ text: "on-chain transaction", tx: rec.tx });
+  }
+  const sent = Date.parse(rec.t ?? "");
+  const at = consensus ? Number(consensus) * 1000 : NaN;
+  const delta = Number.isFinite(sent) && Number.isFinite(at) ? Math.round((at - sent) / 1000) : null;
+  steps.push({ text: `HCS #${seq}${delta !== null && delta >= 0 ? ` +${delta} s` : ""}`, hcs: true });
+  return steps;
+}
+
 // --- pipeline (1.4 #3) -----------------------------------------------------------------------------------
 
 export const PIPELINE = [

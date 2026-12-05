@@ -9,11 +9,27 @@ const ACC = "var(--accent)";
 const KIND_LETTER = { quote: "Q", reprice: "R", hold: "H", refuse: "X", pull: "P", take: "T", state: "S" };
 
 // One Decision ladder: vertical 0-100c axis, F dashed, u band shaded, our bid/ask rails, other orders as dots.
-export function ladderSvg(row) {
+export function ladderSvg(row, { auto = false } = {}) {
   const L = 52, R = 340, T = 12, B = 268;
-  const y = (c) => T + ((100 - Math.max(0, Math.min(100, c))) / 100) * (B - T);
+  // auto: the axis fits the prices on show (fair with its band, our orders, other orders), never narrower than 10c
+  let lo = 0, hi = 100;
+  if (auto) {
+    const vals = [];
+    if (typeof row.fair === "number") vals.push(row.fair + (row.u ?? 0), row.fair - (row.u ?? 0));
+    for (const v of [row.ourBid, row.ourAsk, ...(row.foreign ?? []).map((o) => o.price)]) if (typeof v === "number") vals.push(v);
+    if (vals.length) {
+      lo = Math.max(0, Math.floor(Math.min(...vals) - 3));
+      hi = Math.min(100, Math.ceil(Math.max(...vals) + 3));
+      if (hi - lo < 10) { const mid = (hi + lo) / 2; lo = Math.max(0, Math.round(mid - 5)); hi = Math.min(100, lo + 10); lo = Math.max(0, hi - 10); }
+    }
+  }
+  const range = hi - lo;
+  const y = (c) => T + ((hi - Math.max(lo, Math.min(hi, c))) / range) * (B - T);
   const g = [];
-  for (const t of [0, 25, 50, 75, 100]) {
+  const tickStep = range > 40 ? 25 : range > 20 ? 10 : range > 10 ? 5 : 2;
+  const ticks = auto ? [] : [0, 25, 50, 75, 100];
+  if (auto) for (let t = Math.ceil(lo / tickStep) * tickStep; t <= hi; t += tickStep) ticks.push(t);
+  for (const t of ticks) {
     g.push(s("line", { x1: L, x2: R, y1: y(t), y2: y(t), style: `stroke:${INK2};stroke-opacity:0.25` }));
     g.push(s("text", { x: L - 6, y: y(t) + 4, "text-anchor": "end" }, `${t}c`));
   }

@@ -35,8 +35,8 @@ test("25-i1: /board sections run in design order", () => {
 });
 
 test("25-i1: one why sentence, one pipeline", () => {
-  const el = V.renderBoard(ctxFor());
-  const why = M.whySentence(ctxFor().selRec.rec, "Alpha market");
+  const el = V.renderBoard(ctxFor(4));
+  const why = M.whySentence(ctxFor(4).selRec.rec, "Alpha market");
   assert.equal(textOf(el).split(why).length - 1, 1, "the why sentence shows once");
   assert.equal(count(el, (n) => n.className === "pipe"), 1);
 });
@@ -64,7 +64,7 @@ test("25-i1: a filter keeps only that kind", () => {
 });
 
 test("25-i1: the timed proof line uses only record facts", () => {
-  const steps = M.proofSteps(ctxFor().selRec.rec, 4, "1796479213.500000000");
+  const steps = M.proofSteps(ctxFor(4).selRec.rec, 4, "1796479213.500000000");
   assert.equal(steps[0].text, "decided 14:00:10 UTC");
   assert.ok(steps.some((s) => s.text === "new bid and ask signed off-chain" || /signed/.test(s.text)));
   assert.ok(steps.some((s) => s.tx === "0.0.1@1.2"));

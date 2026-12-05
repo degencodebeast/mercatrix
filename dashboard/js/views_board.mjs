@@ -2,7 +2,7 @@
 import { h, flap, link, utc } from "./dom.mjs";
 import {
   ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, pipelineFor, clausePreview,
-  shortMarket, timelinePoints, hashscanBase, rowAtRecord,
+  shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps,
 } from "./model.mjs";
 import { ladderSvg, timelineSvg } from "./charts.mjs";
 
@@ -89,25 +89,54 @@ export function renderBoard(ctx) {
   for (const row of ctx.rows) board.append(boardRow(ctx, row, row.market === selRow));
   root.append(board);
 
+  // design order: market rows, the selected decision, the timeline, ONE ladder, the decision feed, record details
   if (ctx.selRec) {
-    const rec = ctx.selRec.rec;
-    const row = ctx.rows.find((r) => r.market === rec.m);
-    root.append(h("p", { class: "why" }, whySentence(rec, row?.title ?? null)));
-    const reason = plainReason(rec);
-    if (rec.why) root.append(h("p", { class: "small" }, `Record text: ${rec.why}`, reason && !whySentence(rec, null).includes(reason) ? ` ${reason}` : ""));
-  }
-
-  // v3 fold: board, why sentence, pipeline strip and the timeline come first; the ladders and the full receipt follow.
-  if (ctx.selRec) {
-    root.append(h("div", { class: "strip" }, pipelineBlock(ctx.selRec.rec, ctx.selRec.seq)));
+    root.append(renderDecision(ctx));
     root.append(renderTimeline(ctx));
   }
-  root.append(renderLadders(ctx));
+  root.append(renderLadder(ctx));
   if (ctx.selRec) {
-    root.append(renderReceipt(ctx));
-    root.append(renderFeed(ctx));
+    root.append(renderFeedFor(ctx));
+    root.append(renderReceipt(ctx, { detailOnly: true }));
   }
   return root;
+}
+
+// The selected decision: flap word, the one why sentence, the timed proof line, the pipeline with its caption.
+export function renderDecision(ctx) {
+  const d = ctx.selRec;
+  const rec = d.rec;
+  const row = ctx.rows.find((r) => r.market === rec.m);
+  const title = row?.title ?? `market ${shortMarket(rec.m)}`;
+  const reason = plainReason(rec);
+  const steps = proofSteps(rec, d.seq, d.consensus);
+  const hcsUrl = hashscanTopicMessage(ctx, d.seq);
+  const line = h("p", { class: "proof small", "aria-label": "Timed proof line" });
+  steps.forEach((st, i) => {
+    if (i > 0) line.append(" · ");
+    line.append(st.text);
+    if (st.tx) line.append(" ", link(hashscanTx(ctx, st.tx), "HashScan"));
+    if (st.hcs && hcsUrl) line.append(" ", link(hcsUrl, "HashScan"));
+  });
+  return h("section", { class: "sec decision", "aria-label": "Selected decision" },
+    h("div", { class: "rc-head dec-head" }, flap(kindWord(rec.k), { size: "m", accent: ACCENT_KINDS.has(rec.k), neutral: NEUTRAL_KINDS.has(rec.k) }),
+      h("div", { class: "meta" }, h("span", { class: "label" }, `Decision · ${ctx.cfg.MODE}`), h("span", { style: "font-size:16px;font-weight:600" }, title),
+        h("span", { style: "font-size:13px;font-weight:600" }, headline(rec))),
+      h("div", { class: "right" }, h("div", { class: "seq" }, `#${d.seq}`), copyLink(ctx, d.seq))),
+    h("p", { class: "why" }, whySentence(rec, row?.title ?? null)),
+    rec.why ? h("p", { class: "small" }, `Record text: ${rec.why}`, reason && !whySentence(rec, null).includes(reason) ? ` ${reason}` : "") : null,
+    line,
+    h("div", { class: "strip" }, pipelineBlock(rec, d.seq)));
+}
+
+// D1: the board shows ONE ladder, the selected market, with an auto price range. The grid stays on #markets.
+export function renderLadder(ctx) {
+  const m = ctx.selRec ? ctx.selRec.rec.m : ctx.rows[0]?.market;
+  const row = ctx.rows.find((r) => r.market === m);
+  if (!row) return h("div", {});
+  return h("section", { class: "sec", "aria-label": "Decision ladder" },
+    h("div", { class: "sec-head" }, h("h2", {}, "Decision ladder"), h("span", { class: "small" }, "F dashed, shaded band is the give-or-take, thick rails are our orders, dots are other orders (ring = seed)")),
+    h("div", { class: "ladders" }, ladderCard(ctx, row, true)));
 }
 
 function field(k, v, sub, linkEl) {
@@ -127,7 +156,7 @@ function copyLink(ctx, seq) {
   return h("div", { class: "copy" }, btn, status);
 }
 
-export function renderReceipt(ctx) {
+export function renderReceipt(ctx, { detailOnly = false } = {}) {
   const d = ctx.selRec;
   const rec = d.rec;
   const row = ctx.rows.find((r) => r.market === rec.m);
@@ -153,13 +182,13 @@ export function renderReceipt(ctx) {
     rec.sp !== undefined ? field("Staleness proof", String(rec.sp), rec.sxg !== undefined ? `size times gap USD ${rec.sxg}` : null) : [],
     rec.lat !== undefined ? field("Latency", typeof rec.lat === "object" ? JSON.stringify(rec.lat) : `${rec.lat} ms`) : []);
   const el = h("article", { class: "receipt", "aria-label": "Decision receipt", id: "receipt" },
-    h("div", { class: "rc-head" }, flap(kindWord(rec.k), { size: "m", accent: ACCENT_KINDS.has(rec.k), neutral: NEUTRAL_KINDS.has(rec.k) }),
+    detailOnly ? null : h("div", { class: "rc-head" }, flap(kindWord(rec.k), { size: "m", accent: ACCENT_KINDS.has(rec.k), neutral: NEUTRAL_KINDS.has(rec.k) }),
       h("div", { class: "meta" }, h("span", { class: "label" }, `Decision receipt · ${ctx.cfg.MODE}`), h("span", { style: "font-size:16px;font-weight:600" }, title),
         h("span", { style: "font-size:13px;font-weight:600" }, headline(rec))),
       h("div", { class: "right" }, h("div", { class: "seq" }, `#${d.seq}`), h("div", { class: "sub" }, `${rec.t ?? ""}`), copyLink(ctx, d.seq))),
-    h("p", { class: "rc-why" }, whySentence(rec, title)),
+    detailOnly ? null : h("p", { class: "rc-why" }, whySentence(rec, title)),
     h("p", { class: "rc-code" }, `Log code: ${rec.code ?? "none"}. ${rec.why ?? ""}`),
-    h("div", { class: "rc-sec" }, pipelineBlock(rec, d.seq)),
+    detailOnly ? null : h("div", { class: "rc-sec" }, pipelineBlock(rec, d.seq)),
     h("div", { class: "rc-cols" }, h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Rule and price"), left),
       h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Order and review"), right)),
     h("div", { class: "rc-sec" }, h("div", { class: "label" }, h("span", {}, "On Hedera and Prism")),
@@ -182,32 +211,62 @@ export function renderTimeline(ctx) {
     h("p", { class: "note" }, "The time axis is spaced by record, not to time scale."));
 }
 
-export function renderFeed(ctx) {
-  const rec = ctx.selRec.rec;
-  const mine = ctx.run.decisions.filter((x) => x.rec.m === rec.m).slice(-30).reverse();
-  return h("section", { class: "sec", "aria-label": "Decisions of this market" },
-    h("div", { class: "sec-head" }, h("h2", {}, "Decisions of this market"), h("span", { class: "small" }, `${mine.length} shown, newest first`)),
+// The decision feed: every market, newest first, flap word per row, HashScan per row, new rows marked, filters.
+export const FEED_FILTERS = [["all", "All"], ["reprice", "Reprice"], ["pull", "Pull"], ["refuse", "Refuse"], ["hold", "Hold"]];
+let feedFilter = "all";
+let feedSeen = null; // newest seq the previous draw showed; a row above it is new
+let feedNewAfter = null;
+
+export function renderFeedFor(ctx) {
+  const newest = ctx.run.decisions.length ? ctx.run.decisions[ctx.run.decisions.length - 1].seq : null;
+  feedNewAfter = feedSeen;
+  if (newest !== null) feedSeen = Math.max(feedSeen ?? 0, newest);
+  return renderFeed(ctx, feedFilter);
+}
+
+export function renderFeed(ctx, filter = "all") {
+  const all = ctx.run.decisions.slice(-60).reverse();
+  const shown = filter === "all" ? all : all.filter((x) => x.rec.k === filter);
+  const section = h("section", { class: "sec", "aria-label": "Decision feed" });
+  const bar = h("div", { class: "filters", role: "group", "aria-label": "Filter decisions" }, FEED_FILTERS.map(([id, text]) =>
+    h("button", { type: "button", class: `btn ghost${id === filter ? " on" : ""}`, "data-filter": id, "aria-pressed": id === filter ? "true" : "false",
+      onclick: () => { feedFilter = id; section.replaceWith(renderFeed(ctx, id)); } }, text)));
+  section.append(
+    h("div", { class: "sec-head" }, h("h2", {}, "Decision feed"), h("span", { class: "small" }, `${shown.length} shown, newest first, all markets`)),
+    bar,
     h("div", { class: "scroll" }, h("table", { class: "t" },
-      h("thead", {}, h("tr", {}, ["Record", "Time UTC", "Decision", "Code", "Why"].map((c) => h("th", {}, c)))),
-      h("tbody", {}, mine.map((x) => h("tr", {}, h("td", {}, h("a", { href: `#receipt=${x.seq}` }, `#${x.seq}`)), h("td", { class: "nw" }, fmtTime(x.rec.t)),
-        h("td", { class: ACCENT_KINDS.has(x.rec.k) ? "accent" : "" }, headline(x.rec)), h("td", { class: "mono codecol" }, x.rec.code ?? ""), h("td", { class: "whycell" }, x.rec.why ?? "")))))));
+      h("thead", {}, h("tr", {}, ["Record", "Time UTC", "Market", "Decision", "Why", "HashScan"].map((c) => h("th", {}, c)))),
+      h("tbody", {}, shown.map((x) => {
+        const url = hashscanTopicMessage(ctx, x.seq);
+        const fresh = feedNewAfter !== null && x.seq > feedNewAfter;
+        return h("tr", { "data-seq": String(x.seq), class: fresh ? "fresh" : null },
+          h("td", {}, h("a", { href: `#receipt=${x.seq}` }, `#${x.seq}`), fresh ? h("span", { class: "newtag" }, " new") : null),
+          h("td", { class: "nw" }, fmtTime(x.rec.t)),
+          h("td", {}, ticker(ctx.rows.find((r) => r.market === x.rec.m)?.title, x.rec.m)),
+          h("td", {}, flap(kindWord(x.rec.k), { size: "xs", accent: ACCENT_KINDS.has(x.rec.k), neutral: NEUTRAL_KINDS.has(x.rec.k) })),
+          h("td", { class: "whycell" }, headline(x.rec), x.rec.why ? ` ${x.rec.why}` : ""),
+          h("td", {}, url ? link(url, "HashScan") : h("span", { class: "sub" }, "PAPER log")));
+      })))));
+  return section;
+}
+
+function ladderCard(ctx, row, auto) {
+  const sel = ctx.selRec;
+  const newest = ctx.run.decisions.filter((x) => x.rec.m === row.market).pop();
+  const past = sel && sel.rec.m === row.market && newest?.seq !== sel.seq;
+  const r = past ? rowAtRecord(row, sel.rec) : row;
+  return h("div", { class: `ladder${r.stale ? " stale" : ""}` },
+    h("h3", {}, ticker(r.title, r.market), h("span", { class: "small" }, r.title ?? shortMarket(r.market)), r.pulled ? h("span", { class: "pulled-badge" }, "PULLED") : null,
+      r.last ? h("span", { class: ACCENT_KINDS.has(r.last.rec.k) ? "accent" : "" }, kindWord(r.last.rec.k)) : null),
+    r.stale ? h("p", { class: "small accent" }, `As of ${r.asOf ?? "unknown time"} UTC, not current`) : null,
+    past ? h("p", { class: "small accent" }, `At record #${sel.seq}, ${fmtTime(sel.rec.t)} UTC. Other orders were not recorded.`) : null,
+    r.hasStatus || r.fair !== null ? ladderSvg(r, { auto }) : h("p", { class: "small" }, "No price data for this market yet."));
 }
 
 export function renderLadders(ctx) {
-  const sel = ctx.selRec;
-  const newestOf = (m) => ctx.run.decisions.filter((x) => x.rec.m === m).pop();
-  return (h("section", { class: "sec", "aria-label": "Decision ladders" },
+  return h("section", { class: "sec", "aria-label": "Decision ladders" },
     h("div", { class: "sec-head" }, h("h2", {}, "Decision ladder per market"), h("span", { class: "small" }, "F dashed, shaded band is the give-or-take, thick rails are our orders, dots are other orders (ring = seed)")),
-    h("div", { class: "ladders" }, ctx.rows.map((row) => {
-      const past = sel && sel.rec.m === row.market && newestOf(row.market)?.seq !== sel.seq;
-      const r = past ? rowAtRecord(row, sel.rec) : row;
-      return h("div", { class: `ladder${r.stale ? " stale" : ""}` },
-      h("h3", {}, ticker(r.title, r.market), h("span", { class: "small" }, r.title ?? shortMarket(r.market)), r.pulled ? h("span", { class: "pulled-badge" }, "PULLED") : null,
-        r.last ? h("span", { class: ACCENT_KINDS.has(r.last.rec.k) ? "accent" : "" }, kindWord(r.last.rec.k)) : null),
-      r.stale ? h("p", { class: "small accent" }, `As of ${r.asOf ?? "unknown time"} UTC, not current`) : null,
-      past ? h("p", { class: "small accent" }, `At record #${sel.seq}, ${fmtTime(sel.rec.t)} UTC. Other orders were not recorded.`) : null,
-      r.hasStatus || r.fair !== null ? ladderSvg(r) : h("p", { class: "small" }, "No price data for this market yet."));
-    }))));
+    h("div", { class: "ladders" }, ctx.rows.map((row) => ladderCard(ctx, row, false))));
 }
 
 // All decisions of the run, newest first, across markets (the Receipts view).

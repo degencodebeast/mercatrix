@@ -252,3 +252,14 @@ table.t td.mono, table.t td.nw { white-space: nowrap; overflow-wrap: normal; }
 .run-row .copy-cmd { padding: 1px 8px; font-size: 12px; flex: 0 0 auto; }
 @media (max-width: 800px) { .run-list { grid-template-columns: 1fr; } .run-note { display: none; } }
 .run-warn { flex: 0 0 100%; margin: 0 0 3px; color: var(--accent); font-weight: 600; line-height: 1.25; }
+
+/* ticket 25 item 1: selected decision, proof line, feed filters */
+.decision .dec-head { margin-bottom: 4px; }
+.proof { margin: 4px 0 8px; color: var(--ink2); }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.filters .btn { padding: 4px 12px; font-size: 13px; }
+.filters .btn.on { background: var(--ink); color: var(--paper); }
+tr.fresh td { background: var(--band); }
+.newtag { font-weight: 700; font-size: 11px; text-transform: uppercase; }
+table.t .flap { vertical-align: middle; }
+.receipt { margin-top: 26px; }
