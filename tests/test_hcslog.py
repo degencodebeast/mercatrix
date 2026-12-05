@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from pathlib import Path
 
 import pytest
@@ -265,6 +266,9 @@ def test_failed_config_skips_identity_cancel_all_runs_then_halts(
     assert halts == ["hcs_config_failed"]
 
 
+_AGENTS: list[Any] = []  # the Agent the last _startup_on built
+
+
 class _RaisingChain(FakeChain):
     def hcs_submit(self, topic: str, message: bytes, timeout_s: float) -> tuple[TxResult, int | None]:
         raise TimeoutError("receipt lost")
@@ -290,6 +294,8 @@ def _startup_on(chain: FakeChain, left: int, tmp_path: Path, monkeypatch: pytest
         evm_address="0x" + "0" * 40, hcs_topic_id=TOPIC, mirror_base_url="https://mirror.invalid", cors_origin=None,
     )
     ag = agent_mod.build(rt, Secrets(role="agent"))
+    _AGENTS.clear()
+    _AGENTS.append(ag)
     real_identity = ag.log.commit_identity
     monkeypatch.setattr(ag.log, "commit_identity", lambda u: order.append("identity") or real_identity(u))
     halts: list[str] = []
@@ -311,3 +317,34 @@ def test_failed_config_and_resting_orders_halt_once(tmp_path: Path, monkeypatch:
     """Q-05-2 A: a failed config and own orders still resting give exactly one halt, `resting_after_cancel_all`."""
     order, halts = _startup_on(FakeChain(fail_writes=True), 2, tmp_path, monkeypatch)
     assert order == ["cancel_all"] and halts == ["resting_after_cancel_all"]
+
+
+def test_status_has_config_and_identity_seq(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None
+                                            ) -> None:
+    """Q-12-F2 A: the Status carries the HCS sequence of this run's `config` and `identity` records."""
+    from mercatrix import agent as agent_mod
+
+    chain = FakeChain()
+    seen: list[object] = []
+    real = agent_mod.Agent._status
+    monkeypatch.setattr(agent_mod.Agent, "_status", lambda self, *a, **k: seen.append(real(self, *a, **k)) or seen[-1])
+    _startup_on(chain, 0, tmp_path, monkeypatch)
+    ag = next(iter(_AGENTS))
+    ag.tick(T0)
+    st = seen[-1]
+    assert (st.config_seq, st.identity_seq) == (1, 2)  # type: ignore[attr-defined]
+    assert agent_mod.status_data(st)["config_seq"] == 1  # type: ignore[arg-type]
+
+
+def test_status_seq_none_when_config_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None
+                                            ) -> None:
+    """A failed config receipt gives config_seq None, and identity is skipped, so identity_seq is None."""
+    from mercatrix import agent as agent_mod
+
+    seen: list[object] = []
+    real = agent_mod.Agent._status
+    monkeypatch.setattr(agent_mod.Agent, "_status", lambda self, *a, **k: seen.append(real(self, *a, **k)) or seen[-1])
+    _startup_on(FakeChain(fail_writes=True), 0, tmp_path, monkeypatch)
+    next(iter(_AGENTS)).tick(T0)
+    st = seen[-1]
+    assert (st.config_seq, st.identity_seq) == (None, None)  # type: ignore[attr-defined]
