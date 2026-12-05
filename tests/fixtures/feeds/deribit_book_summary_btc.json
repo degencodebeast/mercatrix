@@ -1,0 +1,48 @@
+{
+  "jsonrpc": "2.0",
+  "result": [
+    {
+      "instrument_name": "BTC-18DEC26-60000-C",
+      "base_currency": "BTC",
+      "quote_currency": "BTC",
+      "mark_price": 0.0342,
+      "mark_iv": 52.5,
+      "underlying_index": "BTC-18DEC26",
+      "underlying_price": 48800.0,
+      "open_interest": 120.5,
+      "bid_price": 0.033,
+      "ask_price": 0.0355,
+      "creation_timestamp": 1796464800000
+    },
+    {
+      "instrument_name": "BTC-18DEC26-60000-P",
+      "base_currency": "BTC",
+      "quote_currency": "BTC",
+      "mark_price": 0.2401,
+      "mark_iv": 52.9,
+      "underlying_index": "BTC-18DEC26",
+      "underlying_price": 48800.0,
+      "open_interest": 80.0,
+      "bid_price": 0.238,
+      "ask_price": 0.2425,
+      "creation_timestamp": 1796464800000
+    },
+    {
+      "instrument_name": "BTC-18DEC26-50000-C",
+      "base_currency": "BTC",
+      "quote_currency": "BTC",
+      "mark_price": 0.0801,
+      "mark_iv": null,
+      "underlying_index": "BTC-18DEC26",
+      "underlying_price": 48800.0,
+      "open_interest": 10.0,
+      "bid_price": null,
+      "ask_price": null,
+      "creation_timestamp": 1796464800000
+    }
+  ],
+  "usIn": 1796464800123456,
+  "usOut": 1796464800124000,
+  "usDiff": 544,
+  "testnet": false
+}
