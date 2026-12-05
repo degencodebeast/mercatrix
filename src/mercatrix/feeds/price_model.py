@@ -5,23 +5,57 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Literal
 
-from mercatrix.domain import RefMarket, RefQuote, RefRequest, RefVenue
-from mercatrix.feeds.hub import FeedError, ReferenceFeed
+from mercatrix.domain import Prob, RefKey, RefMarket, RefQuote, RefRequest, RefVenue, Usd
+from mercatrix.feeds.hub import FeedError
+from mercatrix.feeds.model import YEAR_S, EwmaVol, digital_prob
+from mercatrix.feeds.spot import SpotFeed, SpotRead
 
-STUB = True
+_SOURCE_TEXT = {
+    "HBAR": "the Chainlink HBAR/USD data feed on Hedera mainnet",
+    "SAUCE": "the SaucerSwap SAUCE/USD price",
+}
 
 
 class PriceModelFeed:
     venue: RefVenue
 
-    def __init__(self, asset: Literal["HBAR", "SAUCE"], spot: ReferenceFeed) -> None:
+    def __init__(self, asset: Literal["HBAR", "SAUCE"], spot: SpotFeed, vol: EwmaVol | None = None) -> None:
         self.venue = "price_model:HBAR" if asset == "HBAR" else "price_model:SAUCE"
         self.asset = asset
         self.spot = spot
+        self.vol = vol if vol is not None else EwmaVol()
+        self._read: SpotRead | None = None
+
+    def refresh(self) -> None:
+        read = self.spot.read()
+        self.vol.update(read.price_usd, read.venue_ts or read.read_at)
+        self._read = read
 
     def markets(self) -> Sequence[RefMarket]:
-        return []
+        """One model market per asset. The Identity check (ticket 9) matches it as ADJUSTABLE."""
+        return [RefMarket(
+            venue=self.venue,
+            key=RefKey(venue=self.venue, market=f"{self.asset}-USD", strike_or_bucket=None),
+            title=f"{self.asset}/USD digital model",
+            rules_text=(
+                f"Model price from {_SOURCE_TEXT[self.asset]} and an EWMA volatility estimate. "
+                "P(price at the target time is at or above the strike) = N(d2), zero drift."
+            ),
+            close_time=None,
+            is_mirror=False,
+        )]
 
     def quote(self, req: RefRequest) -> RefQuote:
-        raise FeedError("stub price model has no quote")
-
+        if req.key.venue != self.venue:
+            raise FeedError(f"{self.venue}: request for {req.key.venue}")
+        read = self._read
+        if read is None:
+            raise FeedError(f"{self.venue}: no spot read yet")
+        if req.strike is None or req.strike <= 0:
+            raise FeedError(f"{self.venue}: request has no strike")
+        t_years = (req.target_time - read.read_at).total_seconds() / YEAR_S
+        p = digital_prob(read.price_usd, req.strike, self.vol.sigma, t_years)
+        return RefQuote(
+            key=req.key, yes_prob=Prob(p), depth_usd=Usd(0.0),  # no book: depth 0 [I]
+            read_at=read.read_at, venue_ts=read.venue_ts, ts_source=read.ts_source,
+        )
