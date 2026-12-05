@@ -99,14 +99,15 @@ def ops_canary(
     intent = orders.new_intent_id(now or datetime.now(UTC))
     placed = orders.place(intent, market, "BUY_YES", price, shares)
     out(f"place {placed.status} intent {intent}")
-    if placed.status != "ACCEPTED":
+    if placed.status == "REJECTED":  # known not placed: nothing to cancel
         out(prism_market_link(market))
-        return intent, TxResult(tx=TxId(""), status="FAILED" if placed.status == "REJECTED" else "UNKNOWN")
+        return intent, TxResult(tx=TxId(""), status="FAILED")
+    # ACCEPTED, or UNKNOWN (the order may rest, gate L4): cancel by id either way.
     cancelled = orders.cancel(intent, market)
     out(f"cancel {cancelled.status} intent {intent}")
     out(prism_market_link(market))
-    status = "SUCCESS" if cancelled.status == "ACCEPTED" else "UNKNOWN"  # an unconfirmed cancel is never success
-    return intent, TxResult(tx=TxId(""), status=status)  # type: ignore[arg-type]
+    ok = placed.status == "ACCEPTED" and cancelled.status == "ACCEPTED"
+    return intent, TxResult(tx=TxId(""), status="SUCCESS" if ok else "UNKNOWN")  # unconfirmed is never success
 
 
 def main(argv: Sequence[str] | None = None) -> int:
