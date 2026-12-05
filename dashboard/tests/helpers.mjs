@@ -1,13 +1,15 @@
 // Shared test helpers: a fake mirror node that serves N messages and counts calls, and a tiny fake DOM.
 export const b64 = (obj) => Buffer.from(typeof obj === "string" ? obj : JSON.stringify(obj)).toString("base64");
 
-export function fakeMirror(total, topic = "0.0.99") {
+export function fakeMirror(total, topic = "0.0.99", special = {}) {
   const calls = [];
   let n = total;
-  const msg = (seq) => ({ sequence_number: seq, consensus_timestamp: `${seq}.0`, message: b64({ k: "hold", ri: "r1", t: "2026-12-05T14:00:00Z", m: "mkt", n: seq }) });
+  const msg = (seq) => ({ sequence_number: seq, consensus_timestamp: `${seq}.0`, message: b64(special[seq] ?? { k: "hold", ri: "r1", t: "2026-12-05T14:00:00Z", m: "mkt", n: seq }) });
   const fetchFn = async (url) => {
     calls.push(url);
     const u = new URL(url);
+    const one = new RegExp(`/topics/${topic}/messages/(\\d+)$`).exec(u.pathname);
+    if (one) return Number(one[1]) <= n ? { ok: true, status: 200, json: async () => msg(Number(one[1])) } : { ok: false, status: 404, json: async () => ({}) };
     if (!u.pathname.endsWith(`/topics/${topic}/messages`)) return { ok: true, status: 200, json: async () => ({}) };
     const limit = Number(u.searchParams.get("limit") ?? 25);
     const order = u.searchParams.get("order") ?? "asc";

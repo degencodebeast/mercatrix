@@ -67,3 +67,8 @@ test("parseHash: names, args, and a bad escape never throws (L1)", () => {
   assert.equal(parseHash("#%").view, "board");
   assert.equal(parseHash("#receipt=%").receipt, null);
 });
+
+test("30 s boundary: exactly 30 s old is stale, 29.999 s is fresh", () => {
+  assert.equal(staleness({ at: "2026-12-05T14:09:30Z" }, NOW).stale, true);
+  assert.equal(staleness({ at: "2026-12-05T14:09:30Z" }, NOW - 1).stale, false);
+});
