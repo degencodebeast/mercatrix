@@ -90,6 +90,8 @@ MISSING_FACTS = (
 class PendingOrderWire:
     """Refuses everything before a request is built, signed or sent (no signer, no wire facts)."""
 
+    requires_login = False  # it refuses every place anyway
+
     def _refuse(self, what: str) -> WireFactsMissing:
         return WireFactsMissing(f"Prism {what} is not built (ticket 03w, fact sheet W0j); missing: {MISSING_FACTS}")
 
@@ -209,6 +211,8 @@ class PrismOrdersClient:
             limit_yes_price=yes_price_of(side, price), qty_shares=size, account_id=self.account_id,
             evm_address=self.evm_address.lower().removeprefix("0x"), net=self.net,
         )
+        if self.wire.requires_login and self._jwt is None:  # R123: never build, sign or send an order before login
+            raise OrderNotSent("place: no login yet; nothing built, signed or sent")
         body = self.wire.place_request(fields)
         self._markets[intent] = market
         return self._send(w.CREATE_INTENT, body, intent, auth=True)

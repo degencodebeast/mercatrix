@@ -45,13 +45,13 @@ def http_over(fake: FakePrism) -> httpx.Client:
     return httpx.Client(base_url=PRISM_BASE_URL, transport=httpx.MockTransport(fake))
 
 
-def real_clients(fake: FakePrism, signer: AllowlistSigner | None = None, chain: Chain | None = None
-                 ) -> tuple[PrismReadHttp, PrismOrdersClient]:
+def real_clients(fake: FakePrism, signer: AllowlistSigner | None = None, chain: Chain | None = None,
+                 requires_login: bool = True) -> tuple[PrismReadHttp, PrismOrdersClient]:
     """The production shape: real wire and signer on FakePrism; a place needs a login first (R123)."""
     http = http_over(fake)
     read = PrismReadHttp(http, clock=lambda: NOW)
     signer = signer or throwaway_signer()
-    wire = PrismOrderWire(signer, long_zero_address("0.0.10942279"))  # the real encoder; FakePrism reads it
+    wire = PrismOrderWire(signer, long_zero_address("0.0.10942279"), requires_login=requires_login)  # real encoder; FakePrism reads it
     evm = "0x" + signer.prism_identity()[1]
     return read, PrismOrdersClient(http, wire, signer, OWN_ACCOUNT, evm, chain=chain)
 
@@ -59,7 +59,7 @@ def real_clients(fake: FakePrism, signer: AllowlistSigner | None = None, chain: 
 def clients(fake: FakePrism, signer: AllowlistSigner | None = None, chain: Chain | None = None
             ) -> tuple[PrismReadHttp, PrismOrdersClient]:
     """Like `real_clients`, for tests that place without logging in first (FakePrism needs no login)."""
-    return real_clients(fake, signer, chain)
+    return real_clients(fake, signer, chain, requires_login=False)
 
 
 def order(intent: str, side: Side, price: int, owner: str = SEED, shares: int = 10_000_000) -> BookOrder:

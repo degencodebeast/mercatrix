@@ -161,7 +161,7 @@ class Agent:
         own resting > 0 after the timeout halts `resting_after_cancel_all`. Ticket 4b adds preflight, the
         process lock and the --commit-policy rule (R97). Ticket 5 adds the `identity` record (R47)."""
         if self.policy.mode == "LIVE":
-            self.ex.login()  # raises until ticket 03w (PendingOrderWire): a LIVE start stops here
+            self.ex.login()  # LIVE: signs the challenge (R123); a failed login raises and the start stops here
         self.log.commit_policy(self.policy, self.policy_hash_hex, self.run_id)
         left = executor_mod.cancel_all_and_wait(
             self.read, self.ex, self.rt.evm_address or "", self.policy.gone_after_missed_reads,

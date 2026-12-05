@@ -44,6 +44,8 @@ class FakeOrderWire:
     """PAPER and test-seam wire: the real field layout (prism_order_wire) with no signature and no key, so FakePrism
     reads the same bytes the real wire writes. Never used in LIVE."""
 
+    requires_login = False  # FakePrism needs no login unless a test sets require_login
+
     def challenge_request(self, account_id: str, net: str) -> bytes:
         return ow.encode_challenge_request(account_id, net)
 

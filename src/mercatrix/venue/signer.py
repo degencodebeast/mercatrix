@@ -9,7 +9,7 @@ The signer signs only six kinds, each with a fixed target from the allowlist (Po
   the signed message itself: Hedera prefix + base64(keccak256(challenge)); low-S raw r||s;
 - `prism_order_intent`: the twelve struct words of one Prism order (fact sheet 3.1). The signer parses them,
   checks every field (version 2, chain 295, verifying contract = the allowed target, signer = our key's address,
-  BUY only, price inside (0, 1), collateral cap <= the capital cap, deadline in the next 24 h), builds the
+  BUY only, price inside (0, 1), collateral cap <= the capital cap, deadline in the next hour), builds the
   struct hash and the Hedera message itself, and signs low-S;
 - `prism_cancel_intent`: the tx_id UUID text of the order to cancel (fact sheet 4); same message form.
 The three Prism kinds need an ECDSA_SECP256K1 key. The EIP-712 ens_consent kind (ticket 18) will be a separate
@@ -54,7 +54,7 @@ PRISM_FUNCTIONS = frozenset({bytes.fromhex("40526e47")})  # cancelAuthorization(
 MAX_CHALLENGE_BYTES = 128
 PRISM_ORDER_VERSION = 2
 PRISM_CHAIN_ID = 295  # Hedera mainnet [E fact sheet 3]
-MAX_ORDER_TTL_S = 86_400
+MAX_ORDER_TTL_S = 3_600
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _PRISM_OFFCHAIN: frozenset[str] = frozenset({"prism_login_challenge", "prism_order_intent", "prism_cancel_intent"})
 
@@ -219,7 +219,7 @@ class AllowlistSigner:
                 raise SignRefused(f"prism_order_intent: {why}")
         now = self._clock()
         if not now < a.deadline <= now + MAX_ORDER_TTL_S:
-            raise SignRefused("prism_order_intent: deadline must be in the next 24 hours")
+            raise SignRefused("prism_order_intent: deadline must be in the next hour")
 
     def _check_approve(self, req: SignRequest, body: transaction_pb2.TransactionBody, data: str | None,
                        token: str) -> None:

@@ -11,7 +11,7 @@ import httpx
 import pytest
 from conftest import LIVE_POLICY, PAPER_POLICY
 from test_tick import NOW, ApproveAll, Proceed, QuoteStrategy, _build, _records
-from venue_fakes import M, clients, fake_with_market, order
+from venue_fakes import M, clients, fake_with_market, order, real_clients
 from walking_feeds import use_recorded_feeds
 
 from mercatrix import review as review_mod
@@ -42,7 +42,7 @@ def _agent_on(fake: FakePrism, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
     ag = _build(tmp_path)
     if live:
         ag.policy = dataclasses.replace(ag.policy, mode="LIVE")
-    read, orders = clients(fake)
+    read, orders = real_clients(fake) if live else clients(fake)  # LIVE: the place needs a login first
     ag.read = MarketCache(read, ag.policy.metadata_refresh)  # type: ignore[assignment]
     t = [NOW]
     ag.ex = Executor(orders, ag.read, ag.ledger, ag.policy, stop_requested=lambda: False, clock=lambda: t[0],
@@ -61,8 +61,9 @@ def test_live_startup_logs_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, n
     fake.requests.clear()
     ag, orders = _agent_on(fake, tmp_path, monkeypatch, live=True)
 
-    before = orders.place(orders.new_intent_id(NOW), WALKING_MARKET, "BUY_YES", Micros(100_000), Shares(1))
-    assert before.status == "REJECTED"  # HTTP 401: no JWT yet
+    with pytest.raises(OrderNotSent, match="login"):  # no JWT yet: refused before any request (R123)
+        orders.place(orders.new_intent_id(NOW), WALKING_MARKET, "BUY_YES", Micros(100_000), Shares(1))
+    assert fake.requests == []
     fake.requests.clear()
     ag.startup()
     login_done = fake.requests.index(w.VERIFY_CHALLENGE)
@@ -133,7 +134,7 @@ def _ecdsa_secrets() -> Secrets:
 
 def test_live_venue_uses_the_real_wire(tmp_path: Path, no_network: None) -> None:
     """LIVE make_venue: login, then a place, through the real wire and signer onto FakePrism; the place carries
-    a signature field. Without an operator key a place is refused before any request."""
+    a signature field. Without a login a place is refused before any request."""
     fake = FakePrism(account_id="0.0.1001", require_login=True)
     p, _ = load_policy(str(LIVE_POLICY))
     secrets = _ecdsa_secrets()
@@ -150,7 +151,7 @@ def test_live_venue_uses_the_real_wire(tmp_path: Path, no_network: None) -> None
     seen: list[str] = []
     t = httpx.MockTransport(lambda req: seen.append(req.url.path) or httpx.Response(500))
     _, bare, *_ = make_venue(p, rt, Secrets(role="agent"), transport=t, mirror_transport=t)
-    with pytest.raises(OrderNotSent, match="refused"):
+    with pytest.raises(OrderNotSent, match="login"):
         bare.place(i, M, "BUY_YES", Micros(1), Shares(1))
     assert seen == []
 

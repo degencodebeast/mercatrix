@@ -32,6 +32,7 @@ def collateral_cap(side: int, limit_yes_price: int, qty_shares: int) -> int:
     undercuts the fill. Raises OrderNotSent for a price outside (0, 1) or a size at zero."""
     if not 0 < limit_yes_price < MICROS_PER_UNIT or qty_shares <= 0 or side not in (w.WIRE_SIDE_YES, w.WIRE_SIDE_NO):
         raise OrderNotSent("order price, side or size is out of range; nothing signed")
+    # [I] NO pays 1 - yes price per share (our own price convention, R129); the fact sheet shows only side 0.
     paid = limit_yes_price if side == w.WIRE_SIDE_YES else MICROS_PER_UNIT - limit_yes_price
     return -(-qty_shares * paid // MICROS_PER_UNIT)
 
@@ -148,7 +149,9 @@ class PrismOrderWire:
     """OrderWire for LIVE: every signature comes from the AllowlistSigner; nothing here holds a key."""
 
     def __init__(self, signer: AllowlistSigner, verifying_contract: str,
-                 clock: Callable[[], float] = time.time, ttl_s: int = DEFAULT_TTL_S) -> None:
+                 clock: Callable[[], float] = time.time, ttl_s: int = DEFAULT_TTL_S,
+                 requires_login: bool = True) -> None:
+        self.requires_login = requires_login  # make_venue never turns this off; tests that skip login may
         self._signer = signer
         self._contract = verifying_contract
         self._clock = clock
