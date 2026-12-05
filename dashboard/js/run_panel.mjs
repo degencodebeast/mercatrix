@@ -1,0 +1,34 @@
+// "Run your own agent" home panel. Static text. Each command is the same line as the README "Run your own" block.
+// Copy writes the command through copyText; on a failed write the command shows as text. No network call here.
+import { h } from "./dom.mjs";
+
+export const COMMANDS = [
+  { cmd: "uv sync --frozen", note: "install" },
+  { cmd: "export PYTHONPATH=src", note: "path" },
+  { cmd: "uv run python -m mercatrix.kit init --dir run", note: "write the PAPER policy" },
+  { cmd: "export POLICY_PATH=run/policy.toml STORE_PATH=run/store.db JSONL_PATH=run/records.jsonl", note: "files" },
+  { cmd: "export HEDERA_NETWORK=testnet MIRROR_BASE_URL=https://testnet.mirrornode.hedera.com", note: "network" },
+  { cmd: "export HEDERA_ACCOUNT_ID=0.0.1 EVM_ADDRESS=0x0000000000000000000000000000000000000000", note: "placeholders" },
+  { cmd: "uv run python -m mercatrix.kit start", note: "run the agent" },
+  { cmd: "uv run python -m mercatrix.kit status", note: "newest status" },
+  { cmd: "uv run python -m mercatrix.kit stop", note: "ask it to stop" },
+  { cmd: "python -m mercatrix.ops approve --usd 4 --yes", note: "LIVE only: USDC allowance" },
+];
+
+const defaultCopy = (t) => navigator.clipboard.writeText(t);
+
+function row({ cmd, note }, copyText) {
+  const status = h("span", { class: "small", role: "status" });
+  const btn = h("button", { type: "button", class: "btn ghost copy-cmd", "aria-label": `Copy: ${cmd}`,
+    onclick: async () => {
+      try { await copyText(cmd); status.textContent = "Copied"; } catch { status.textContent = `Copy failed: ${cmd}`; }
+    } }, "Copy");
+  return h("li", { class: "run-row" }, h("code", { class: "mono" }, cmd), h("span", { class: "small run-note" }, note), btn, status);
+}
+
+export function renderRunPanel({ copyText = defaultCopy } = {}) {
+  return h("section", { class: "run-panel", "aria-label": "Run your own agent" },
+    h("div", { class: "label" }, "Run your own agent"),
+    h("p", { class: "small run-intro" }, "PAPER mode: live market books, simulated own orders, a local log, no key. Same commands as the README."),
+    h("ol", { class: "run-list" }, COMMANDS.map((c) => row(c, copyText))));
+}

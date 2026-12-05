@@ -45,7 +45,9 @@ test("Failing test: Copy writes the exact command through the injected function"
 test("Failing test: a failed clipboard write shows the command text", async () => {
   const el = P.renderRunPanel({ copyText: async () => { throw new Error("denied"); } });
   await buttons(el)[0].listeners.click();
-  assert.ok(textOf(el).includes(`Copy failed: ${P.COMMANDS[0].cmd}`));
+  let status = null;
+  walk(el, (n) => { if (!status && n.attrs?.role === "status") status = n; });
+  assert.equal(status.textContent, `Copy failed: ${P.COMMANDS[0].cmd}`);
 });
 
 test("Failing test: the panel source has no network call and no HTML write", () => {

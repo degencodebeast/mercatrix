@@ -1,6 +1,7 @@
 // Home page at /: one screen. Everything shown is live or links to a real screen. The counter ticks on real reads only.
 import { h, link, flap, counterFlap } from "./dom.mjs";
 import { createController } from "./controller.mjs";
+import { renderRunPanel } from "./run_panel.mjs";
 import { splitRun, hashscanBase, pipelineFor, PIPELINE, staleness } from "./model.mjs";
 
 const cfg = window.MX_CONFIG;
@@ -58,6 +59,7 @@ function view(data) {
         h("section", { "aria-label": "How it decides" }, h("div", { class: "label" }, pick ? `How it decides: record #${pick.seq}` : "How it decides"),
           h("div", { class: "pipe-mini", style: "margin-top:8px" }, pipe.map((c, i) => h("div", { class: c.status },
             h("small", {}, `${i + 1} ${c.tag}`), c.step, c.result ? h("small", {}, `${MARK[c.status]} ${c.result}`) : null))))),
+      renderRunPanel(),
       data.errors?.length ? h("p", { class: "small", style: "margin-top:14px" }, `Read problem: ${data.errors[0]}`) : null),
     h("footer", { class: "site" }, h("span", {}, "Built on Hedera"), cfg.REPO_URL ? link(cfg.REPO_URL, "Repo") : h("span", {}, "Repo link not set")));
 }
