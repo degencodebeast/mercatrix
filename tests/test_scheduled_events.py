@@ -254,3 +254,19 @@ def test_widen_is_strictly_wider_than_the_base_quote() -> None:
 def _with_u(p):  # type: ignore[no-untyped-def]
     v = dataclasses.replace(view(fair(0.50, u=0.20, at=AT)), now=AT)
     return STRAT.decide(v, p)
+
+
+def test_forced_reprice_is_cancel_only_then_a_wider_place_on_base_sides_only() -> None:
+    """The outward force adds no order by itself: the cancel phase carries no quote and no take. The place phase
+    that follows holds only sides the base quote has, each at or beyond the base price."""
+    resting = [own("i-bid", "BUY_YES", 38, 0.40), own("i-ask", "BUY_NO", 42, 0.40)]
+    cancel = decide_at(AT, with_events(event()), own_orders=resting)
+    assert [(d.kind, d.reprice_phase, d.quote, d.take) for d in cancel] == [(DecisionKind.REPRICE, "cancel", None, None)]
+    ready = {"own_orders": [], "repricing": "ready", "reprice_id": "i-bid"}
+    base_q = quote_of(decide_at(AT, P, **ready)).quote
+    wide_q = quote_of(decide_at(AT, with_events(event()), **ready)).quote
+    assert base_q is not None and wide_q is not None
+    assert (wide_q.bid, wide_q.ask) == (360_000, 440_000) and (base_q.bid, base_q.ask) == (380_000, 420_000)
+    foreign = [(border("i-seed", "BUY_NO", 38), AT - timedelta(minutes=30))]
+    crossed = quote_of(decide_at(AT, with_events(event()), foreign=foreign, **ready)).quote
+    assert crossed is not None and crossed.bid is None  # a side the base quote would not place is not placed
