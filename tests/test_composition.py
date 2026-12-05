@@ -113,7 +113,7 @@ def test_stub_path_gives_one_fair_price(tmp_path: Path, no_network: None) -> Non
 def test_every_module_has_stub_flag_or_is_contract() -> None:
     """Each stub module says STUB = True; contract modules (real) have no STUB."""
     real = {"mercatrix", "mercatrix.domain", "mercatrix.policy", "mercatrix.records", "mercatrix.walking_path",
-            "mercatrix.feeds", "mercatrix.identity", "mercatrix.secrets", "mercatrix.runtime"}
+            "mercatrix.feeds", "mercatrix.identity", "mercatrix.secrets", "mercatrix.runtime", "mercatrix.store"}
     names = [m.name for m in pkgutil.walk_packages(mercatrix.__path__, "mercatrix.")] + ["mercatrix"]
     for name in names:
         mod = importlib.import_module(name)

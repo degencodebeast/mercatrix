@@ -1,19 +1,19 @@
-"""Store: the persistent bits only. Append-only; current values are folds over events. Lane 1.
-
-Step 1 of ticket 01a: the contract and an in-memory stub. Step 2: the real SQLite Store (R44).
-"""
+"""Store: the persistent bits only. Append-only; current values are folds over events. Lane 1 (R44)."""
 
 from __future__ import annotations
 
+import json
+import sqlite3
+import typing
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
     from mercatrix.runtime import RuntimeConfig
 
-STUB = True
+BUSY_TIMEOUT_MS = 5000
 
 EventKind = Literal[
     "state_change", "breaker_trip", "rearm", "fill", "llm_spend", "take", "rule_read", "leave_orders",
@@ -42,21 +42,81 @@ class Store(Protocol):
     def events(self, kind: EventKind, since: datetime | None = None) -> Iterable[StoreEvent]: ...
 
 
-class MemoryStore:
-    """Stub: in-memory, append-only list. Replaced by the SQLite Store in 01a step 2."""
+_KINDS: frozenset[str] = frozenset(typing.get_args(EventKind))
 
-    def __init__(self) -> None:
-        self._events: list[StoreEvent] = []
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS events (
+    seq  INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    at   TEXT NOT NULL,
+    data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_kind ON events (kind, seq);
+CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events
+BEGIN SELECT RAISE(ABORT, 'append-only: UPDATE refused'); END;
+CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events
+BEGIN SELECT RAISE(ABORT, 'append-only: DELETE refused'); END;
+"""
+
+
+def _at_text(at: datetime) -> str:
+    if at.tzinfo is None:
+        raise ValueError("StoreEvent.at must be timezone-aware")
+    # fixed-width UTC text, so text order is time order (for `since`)
+    return at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+class SqliteStore:
+    """R44: stdlib sqlite3, WAL, synchronous=FULL, busy_timeout 5000 ms, one `events` table,
+    triggers raise on UPDATE and DELETE. Each write is one IMMEDIATE transaction, committed
+    (durable) before return. No update or delete method."""
+
+    def __init__(self, path: str) -> None:
+        self._path = path
+        self._con = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
+        self._con.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        self._con.execute("PRAGMA journal_mode = WAL")
+        self._con.execute("PRAGMA synchronous = FULL")
+        self._con.executescript(_SCHEMA)
+
+    def _pragma(self, name: str) -> object:
+        return self._con.execute(f"PRAGMA {name}").fetchone()[0]
 
     def append(self, e: StoreEvent) -> None:
-        self._events.append(e)
+        self.append_many([e])
 
     def append_many(self, es: Sequence[StoreEvent]) -> None:
-        self._events.extend(es)
+        """One transaction, all or none. BEGIN IMMEDIATE takes the write lock up front, so a
+        second writer waits on busy_timeout instead of failing a lock upgrade."""
+        cur = self._con.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        try:
+            for e in es:
+                if e.kind not in _KINDS:
+                    raise ValueError("unknown Store event kind")
+                data = json.dumps(e.data, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                cur.execute("INSERT INTO events (kind, at, data) VALUES (?, ?, ?)", (e.kind, _at_text(e.at), data))
+        except BaseException:
+            cur.execute("ROLLBACK")
+            raise
+        cur.execute("COMMIT")
 
     def events(self, kind: EventKind, since: datetime | None = None) -> Iterable[StoreEvent]:
-        return [e for e in self._events if e.kind == kind and (since is None or e.at >= since)]
+        """Events of one kind in Store order (seq)."""
+        if since is None:
+            rows = self._con.execute("SELECT kind, at, data FROM events WHERE kind = ? ORDER BY seq", (kind,))
+        else:
+            rows = self._con.execute(
+                "SELECT kind, at, data FROM events WHERE kind = ? AND at >= ? ORDER BY seq", (kind, _at_text(since))
+            )
+        return [
+            StoreEvent(kind=k, at=datetime.strptime(a, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC), data=json.loads(d))
+            for k, a, d in rows.fetchall()
+        ]
+
+    def close(self) -> None:
+        self._con.close()
 
 
 def make_store(rt: RuntimeConfig) -> Store:
-    return MemoryStore()
+    return SqliteStore(rt.store_path)
