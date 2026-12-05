@@ -287,7 +287,7 @@ Underlying = Literal[
 class RuleRead(BaseModel):
     """Fields exactly as the P3 rule-reading prototype. Checked fields are Literal."""
 
-    model_config = {"frozen": True}
+    model_config = {"frozen": True, "extra": "forbid"}  # an extra key from the model is a schema error
 
     underlying: Underlying
     observation: Literal[

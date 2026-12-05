@@ -35,6 +35,7 @@ class Policy:
     daily_loss_stop_usd: Usd = Usd(3.0)
     reducing_at_session_loss_frac: float = 0.5
     max_gap_h: float = 72.0
+    max_ref_spread: Prob = Prob(0.10)  # R87: a CLOB reference quote with ask - bid above this is unusable
     stale_reference_s: float = 120.0
     stale_resume_ticks: int = 3
     stale_pulls_per_hour_trip: int = 3
@@ -120,6 +121,7 @@ POLICY_RULES: dict[str, Rule] = {
     "session_loss_stop_usd": _POS,
     "daily_loss_stop_usd": _POS,
     "max_gap_h": _POS,
+    "max_ref_spread": _PROB,
     "stale_reference_s": _POS,
     "ewma_sigma0": _POS,
     "ewma_half_life_s": _POS,

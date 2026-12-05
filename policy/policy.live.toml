@@ -26,6 +26,7 @@ hedge_min_usd = 2.0
 
 # identity
 max_gap_h = 72.0
+max_ref_spread = 0.10
 
 # staleness and breaker
 stale_reference_s = 120.0

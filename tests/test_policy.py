@@ -116,6 +116,7 @@ def test_policy_defaults() -> None:
     assert p.net_timeout_s == 8.0
     assert p.metadata_refresh == timedelta(minutes=30)
     assert p.max_gap_h == 72.0
+    assert p.max_ref_spread == 0.10
     assert p.llm_cap_agent_usd == 4.0
     assert p.llm_cap_try_usd == 1.0
     assert p.veto_timeout_s == 20.0
