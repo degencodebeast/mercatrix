@@ -102,6 +102,7 @@ class RiskGate:
         self._book_pulled: set[MarketId] = set()  # the Pulled markets whose book read failed (Q-06e-2)
         self._resume: dict[MarketId, dict[Side, int]] = {}  # R134(a): side -> quotable ticks since its cancel
         self._last_take: dict[MarketId, datetime] = {}
+        self._cash_reduce = False  # R131: reduce-only while a cash mismatch or a blind spot stands (no Trading state)
         for e in store.events("state_change"):
             if e.data.get("cz") == "leave_orders":
                 self._state, self._cause = TradingState.HALTED, "orders_left_at_exit"
@@ -141,7 +142,11 @@ class RiskGate:
     def reduce_only(self, market: MarketId, ledger: LedgerView) -> bool:
         """Only orders that shrink |inventory| may go out: the account is REDUCING, or the market is at its cap."""
         cap = usd_micros(self.policy.max_inventory_usd_per_market)
-        return self._state == TradingState.REDUCING or abs(usd_micros(ledger.inventory.get(market, Usd(0.0)))) >= cap
+        return self._state == TradingState.REDUCING or self._cash_reduce or abs(usd_micros(ledger.inventory.get(market, Usd(0.0)))) >= cap
+
+    def set_cash_reduce(self, on: bool) -> None:
+        """R131: reduce-only on or off for the periodic cash check. Not a Trading state: it clears by itself."""
+        self._cash_reduce = on
 
     def take_changes(self) -> list[StateChange]:
         """State changes check() made (loss stop, REDUCING, stale-episode breaker escalation); drained once."""
@@ -223,6 +228,7 @@ class RiskGate:
                              [rearm, *extra])
         self._epoch += 1
         self._trips = 0
+        self._cash_reduce = False
         return change
 
     def record_take(self, market: MarketId, now: datetime) -> None:
@@ -382,7 +388,7 @@ class RiskGate:
             after = inv + sign * size
             shrinks = abs(after) < abs(inv)  # only reduces |inventory|: exempt from both caps (R45)
             code = None
-            if self._state == TradingState.REDUCING and not shrinks:
+            if (self._state == TradingState.REDUCING or self._cash_reduce) and not shrinks:
                 code, why = "reducing", "account REDUCING: only orders that shrink inventory"
             elif not shrinks and abs(after) > per_market:
                 code, why = "inventory_limit", f"projected |inventory| {_usd(abs(after))} > {_usd(per_market)}"

@@ -285,6 +285,7 @@ class FakeChain:
     cancelled: list[str] = field(default_factory=list)
     topics: dict[str, list[bytes]] = field(default_factory=dict)
     fail_writes: bool = False
+    message_fee_hbar: float = 0.0  # R46: what the fake mirror node reports per HCS message
     _n: int = 0
 
     def _tx(self) -> TxId:
@@ -344,5 +345,5 @@ class FakeChain:
         return list(self.topics.get(topic, [])[after_seq or 0 :])
 
     def fee_per_message_hbar(self, topic: str, last_n: int) -> float:
-        return 0.0
+        return self.message_fee_hbar
 

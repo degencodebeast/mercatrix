@@ -266,7 +266,15 @@ class HieroChain:
         return [base64.b64decode(m["message"]) for m in rows]
 
     def fee_per_message_hbar(self, topic: str, last_n: int) -> float:
-        raise NotImplementedError("HCS fee warning: ticket 4b")
+        """R46: the mean fee (HBAR) the network charged for our last `last_n` submit-message transactions to `topic`,
+        from the mirror node's `charged_tx_fee` (tinybars). No such transaction: MirrorError (unknown is not zero)."""
+        rows = self._get("/api/v1/transactions", {
+            "account.id": self.account_id, "transactiontype": "consensussubmitmessage", "order": "desc",
+            "limit": str(max(1, min(last_n, 100)))}).get("transactions") or []
+        fees = [int(t["charged_tx_fee"]) for t in rows if t.get("entity_id") == topic]
+        if not fees:
+            raise MirrorError("no submit-message transaction for the topic: the fee is unknown")
+        return sum(fees) / len(fees) / TINYBARS_PER_HBAR
 
     # --- writes (sign only through the signer) ------------------------------------------------
 

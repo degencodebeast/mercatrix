@@ -27,6 +27,7 @@ from typing import Literal
 import mercatrix.feeds.hub
 import mercatrix.identity.check
 import mercatrix.identity.rules  # noqa: F401 (loads the submodule for identity.rules)
+from mercatrix import cash as cash_mod
 from mercatrix import executor as executor_mod
 from mercatrix import feeds, identity
 from mercatrix import hcslog as hcslog_mod
@@ -176,6 +177,8 @@ class Agent:
         self.clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # stamps ticks and records only
         self.mono: Callable[[], float] = time.monotonic  # the run-loop schedule
         self.wait: Callable[[float], bool] = self._stop.wait  # returns True once a stop is asked
+        self.cash_check = cash_mod.CashCheck(policy, store, chain, risk)  # R131
+        self.fee_watch = cash_mod.FeeWatch(chain, rt.hcs_topic_id or "", store, log.last_sequence)  # R46
         # R38 (rearm): the preflight report; ticket 4b builds the real checks behind preflight.preflight
         self.preflight: Callable[[], PreflightReport] = lambda: preflight_mod.preflight(
             policy, policy_hash_hex, rt.policy_path, chain, log, store, signer)
@@ -361,6 +364,8 @@ class Agent:
                         changes += _some(self.risk.trip(why, what, now))
         else:
             self.ledger.on_read_failed()
+        changes += self.cash_check.step(now, lambda: self.read.get_portfolio(self.rt.evm_address or ""))  # R131
+        self.fee_watch.step(now)  # R46
         due = self.ledger.due_resends(now)
         if due:
             self.ex.resend_cancels(due)
