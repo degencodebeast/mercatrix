@@ -72,6 +72,16 @@ class TryUnavailable(Exception):
     """A public read the answer needs failed (Prism or a feed). Nothing was spent on a guess."""
 
 
+@dataclass(frozen=True)
+class TryAnswerRefs(TryAnswer):
+    """A TryAnswer that also names every reference the identity check saw (D3). `refs`: {venue, name, match, used, planted}
+    per reference; `used` = not DIFFERENT; `planted` marks the injected text of a planted press. `market` is the Prism market
+    the answer is about. Optional extras after the shared fields, so the shared TryAnswer type is unchanged."""
+
+    refs: tuple[dict[str, object], ...] = ()
+    market: str | None = None
+
+
 class TryPanel(Protocol):
     def answer(self, market: MarketId | None, planted_id: PlantedId | None, visitor: str) -> TryAnswer: ...
 
@@ -296,7 +306,7 @@ class LiveTryPanel:
         m = WALKING_PRISM_MARKET
         ids = identity_check(m, [ref], self.book, None)
         d = self._decide(m, ids, None, (), None)
-        return self._answer(d, ids, [ref], m, "TEST INPUT")
+        return self._answer(d, ids, [ref], m, "TEST INPUT", planted=PLANTED_KEYS[pid] if pid != "dip_to_60k" else None)
 
     # --- live market picker -------------------------------------------------------------------
 
@@ -349,12 +359,18 @@ class LiveTryPanel:
 
     def _answer(
         self, d: Decision, ids: Sequence[IdentityResult], refs: Sequence[RefMarket], m: PrismMarket,
-        label: Literal["LIVE", "PAPER", "TEST INPUT"],
+        label: Literal["LIVE", "PAPER", "TEST INPUT"], planted: RefKey | None = None,
     ) -> TryAnswer:
         failed = d.code in NO_READ_CODES
+        named: list[dict[str, object]] = []
+        for r in ids:
+            ref = _ref_of(refs, r.ref)
+            if ref is not None:
+                named.append({"venue": ref.venue, "name": ref.title, "match": r.match.value,
+                              "used": r.match != MatchClass.DIFFERENT, "planted": ref.key == planted})
         reasons = [d.code, d.reason]
         reasons += [r.reasons[0] for r in ids if r.reasons and r.reasons[0] not in reasons]
-        return TryAnswer(
+        return TryAnswerRefs(
             match=d.match if d.match is not None else MatchClass.DIFFERENT,
             reasons=tuple(reasons),
             fair=d.fair,
@@ -363,7 +379,19 @@ class LiveTryPanel:
             cached=False,
             label=label,
             diff=None if failed else _diff(ids, refs, m),
+            refs=() if failed else tuple(named),
+            market=str(m.market),
         )
+
+
+def _ref_of(refs: Sequence[RefMarket], key: RefKey | None) -> RefMarket | None:
+    """The reference market of an identity result. The result key may carry the Prism target time (B1), so a key matches
+    its market on venue and the feed's own market name."""
+    if key is None:
+        return None
+    from mercatrix.feeds.keys import base_market
+
+    return next((x for x in refs if x.key == key or (x.key.venue == key.venue and base_market(x.key) == base_market(key))), None)
 
 
 def _diff(ids: Sequence[IdentityResult], refs: Sequence[RefMarket], m: PrismMarket) -> RuleDiff | None:
