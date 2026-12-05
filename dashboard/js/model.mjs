@@ -119,9 +119,10 @@ function sidesText(rec) {
 const isNum = (x) => typeof x === "number" && Number.isFinite(x);
 
 // The newest decision of the same market before `seq`, or null. Used to say how a reprice moved.
-export function previousDecision(decisions, seq, market) {
+export const hasPrices = (d) => isNum(d.rec.b) || isNum(d.rec.a);
+export function previousDecision(decisions, seq, market, keep = () => true) {
   let best = null;
-  for (const d of decisions) if (d.rec.m === market && d.seq < seq && (best === null || d.seq > best.seq)) best = d;
+  for (const d of decisions) if (d.rec.m === market && d.seq < seq && keep(d) && (best === null || d.seq > best.seq)) best = d;
   return best;
 }
 

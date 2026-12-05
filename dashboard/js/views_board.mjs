@@ -1,7 +1,7 @@
 // The /board main view: board rows, ladder grid, selected strip with the why sentence, receipt, timeline.
 import { h, flap, link, utc } from "./dom.mjs";
 import {
-  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, pipelineFor, clausePreview,
+  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, pipelineFor, clausePreview,
   shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps,
 } from "./model.mjs";
 import { ladderSvg, timelineSvg } from "./charts.mjs";
@@ -16,7 +16,7 @@ export function ticker(title, id) {
 }
 
 // The record of the decision before `d` in the same market, to tell how a reprice moved.
-const prevRec = (ctx, d) => previousDecision(ctx.run.decisions, d.seq, d.rec.m)?.rec ?? null;
+const prevRec = (ctx, d) => previousDecision(ctx.run.decisions, d.seq, d.rec.m, hasPrices)?.rec ?? null;
 
 const flapOf = (txt, size = "s", accent = false, key = null, neutral = false) => flap(txt, { size, accent, key, neutral });
 const fmtTime = (t) => (t ? utc(t) : "");

@@ -37,7 +37,7 @@ test("25-i1: /board sections run in design order", () => {
 test("25-i1: one why sentence, one pipeline", () => {
   const el = V.renderBoard(ctxFor(4));
   const c4 = ctxFor(4);
-  const why = M.whySentence(c4.selRec.rec, "Alpha market", M.previousDecision(c4.run.decisions, 4, "mA")?.rec ?? null);
+  const why = M.whySentence(c4.selRec.rec, "Alpha market", M.previousDecision(c4.run.decisions, 4, "mA", M.hasPrices)?.rec ?? null);
   assert.equal(textOf(el).split(why).length - 1, 1, "the why sentence shows once");
   assert.equal(count(el, (n) => n.className === "pipe"), 1);
 });
