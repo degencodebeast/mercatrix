@@ -213,7 +213,7 @@ export function renderReceipt(ctx, { detailOnly = false } = {}) {
     detailOnly ? null : h("div", { class: "rc-sec" }, pipelineBlock(rec, d.seq, ctx)),
     h("div", { class: "rc-cols" }, h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Rule and price"), left),
       h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Order and review"), right)),
-    h("div", { class: "rc-sec" }, h("div", { class: "label" }, h("span", {}, ctx.cfg.MODE === "LIVE" ? "On Hedera and Prism" : "Record and Prism")),
+    h("div", { class: "rc-sec" }, h("div", { class: "label" }, h("span", {}, ctx.cfg.MODE === "LIVE" ? "On Hedera and Prism" : "Recorded locally")),
       h("div", {}, h("span", { class: "m-hcs" }), url ? link(url, `HCS record #${d.seq}, HashScan`) : `${ctx.cfg.MODE === "LIVE" ? "HCS record" : "PAPER log line"} #${d.seq}`,
         url ? null : h("span", { class: "small" }, ctx.cfg.MODE === "LIVE" ? "" : "  This is a local PAPER log. It is not on Hedera.")),
       rec.tx ? h("div", {}, h("span", { class: "m-on" }), link(hashscanTx(ctx, rec.tx), "on-chain transaction, HashScan")) : h("div", { class: "small" }, "No on-chain transaction for this decision.")),

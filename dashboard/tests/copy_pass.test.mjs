@@ -51,7 +51,7 @@ test("31 copy: home with no record names step 7 by mode; the receipt section tit
   assert.ok(src("home.mjs").includes('i === 6 && !live ? "Record" : step'));
   const full = { k: "quote", m: "mA", t: "2026-12-05T14:00:00Z", f: 40, u: 2, b: 38, a: 42, code: "quote" };
   const receipt = (MODE) => textOf(V.renderReceipt({ cfg: { MODE }, run: { decisions: [] }, rows: [], data: { rows: [], status: null }, stale: { stale: false }, selRec: { seq: 2, rec: full } }));
-  assert.match(receipt("PAPER"), /Record and Prism/);
+  assert.match(receipt("PAPER"), /Recorded locally/);
   assert.ok(!/On Hedera and Prism/.test(receipt("PAPER")));
   assert.match(receipt("LIVE"), /On Hedera and Prism/);
 });

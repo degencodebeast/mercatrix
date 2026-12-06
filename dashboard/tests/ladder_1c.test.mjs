@@ -78,3 +78,13 @@ test("1c: a side the books cannot name is drawn as a square, labelled 'orders'",
   assert.equal(g.side, "order"); assert.equal(g.n, 2); assert.equal(g.usd, 3);
   assert.ok(labels(C.ladderView(r, { auto: true })).includes("2 orders 50c · USD 3"));
 });
+
+test("1c: a Seed dot and another trader's ring at one price are both visible (ring around the dot)", () => {
+  const circles = [];
+  walk(C.ladderView(row(), { auto: true }), (n) => { if (n.tag === "circle" && n.attrs.cx !== undefined) circles.push(n); });
+  const at64 = circles.filter((n) => Math.abs(Number(n.attrs.cx) - Number(circles.find((c) => /seed/.test(c.attrs.class)).attrs.cx)) < 0.01);
+  assert.equal(at64.length, 2);
+  const seed = at64.find((n) => /seed/.test(n.attrs.class)), ring = at64.find((n) => !/seed/.test(n.attrs.class));
+  assert.equal(seed.attrs.cy, ring.attrs.cy);
+  assert.ok(Number(ring.attrs.r) - Number(seed.attrs.r) >= 3, "the ring clears the dot by at least 3 units");
+});

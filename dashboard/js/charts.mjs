@@ -100,9 +100,9 @@ function ladderMarks(row, [lo, hi], W = LW) {
 function otherShape(m, axisY) {
   const cls = `ld-ring${m.seed ? " seed" : ""}`;
   const tip = s("title", {}, `${m.seed ? "Seed order" : "other traders"}: ${m.n} ${sideWord(m.side, m.n)}, USD ${usdText(m.usd)}`);
-  if (m.side === "ask") { const cy = axisY - 26, r = m.seed ? 4.5 : 7; return s("polygon", { class: `${cls} ld-diamond`, points: `${m.x},${cy - r} ${m.x + r},${cy} ${m.x},${cy + r} ${m.x - r},${cy}` }, tip); }
+  if (m.side === "ask") { const cy = axisY - 26, r = m.seed ? 3.5 : 7; return s("polygon", { class: `${cls} ld-diamond`, points: `${m.x},${cy - r} ${m.x + r},${cy} ${m.x},${cy + r} ${m.x - r},${cy}` }, tip); }
   if (m.side === "order") return s("rect", { class: `${cls} ld-square`, x: m.x - (m.seed ? 3 : 5.5), y: axisY - (m.seed ? 15 : 17.5), width: m.seed ? 6 : 11, height: m.seed ? 6 : 11 }, tip);
-  return s("circle", { class: cls, cx: m.x, cy: axisY - 12, r: m.seed ? 3.8 : 6 }, tip); // the Seed is a small filled dot: it sits inside a ring of other bids at the same price, never hidden by it
+  return s("circle", { class: cls, cx: m.x, cy: axisY - 12, r: m.seed ? 3 : 7 }, tip); // the Seed is a small filled dot: it sits inside a ring of other bids at the same price, never hidden by it
 }
 
 const tickStep = (range) => [1, 2, 5, 10, 20, 25].find((st) => range / st <= 7) ?? 25;

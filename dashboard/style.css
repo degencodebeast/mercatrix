@@ -119,7 +119,7 @@ svg .ld-band { fill: var(--fair-band); } svg .ld-axis { stroke: var(--ink); stro
 svg .ld-fair { stroke: var(--fair); stroke-width: 2; stroke-dasharray: 5 4; } svg .ld-ours { fill: var(--ours); }
 svg .ld-held { fill: none; stroke: var(--ours); stroke-width: 2; stroke-dasharray: 4 3; }
 svg .ld-cx { stroke: var(--ink2); stroke-width: 2; fill: none; }
-svg .ld-ring { fill: var(--paper); stroke: var(--book); stroke-width: 2.2; } svg .ld-ring.seed { fill: var(--book); }
+svg .ld-ring { fill: var(--paper); stroke: var(--book); stroke-width: 2.2; } svg .ld-ring.seed { fill: var(--book); stroke: none; }
 svg .ld-lead { stroke: var(--ink2); stroke-opacity: 0.35; stroke-width: 1; }
 svg .ld-l { font-size: 14px; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--page); stroke-width: 4px; stroke-linejoin: round; } svg .ld-l.fair { fill: var(--fair); } svg .ld-l.ours, svg .ld-l.held { fill: var(--ours); }
 svg .ld-l.cancelled, svg .ld-l.band { fill: var(--ink2); font-weight: 500; } svg .ld-l.ring { fill: var(--book); }
