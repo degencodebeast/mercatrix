@@ -48,6 +48,7 @@ from mercatrix.domain import (
     yes_price_of,
 )
 from mercatrix.ledger import PlaceRefused
+from mercatrix.records import EV_FIELD_OVERHEAD, WHY_MAX_BYTES, cut_encoded, encoded_len
 from mercatrix.risk import stop_pending
 from mercatrix.venue.prism_orders import OrderNotSent, PrismOrders
 
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
     from mercatrix.venue.prism_read import PrismRead
 
 _NOTE_MAX = 60  # chars of a cancel reason kept in the record `why`
+_NOTE_MIN = 24  # bytes: a smaller room than this and the note is left out
 MIN_ORDER_USD = Usd(1.0)  # Prism MacroMetadata.min_order_size_usd [E research 01]
 ONE_SIDED_CODES = frozenset({"would_cross", "outside_tick_band"})  # R13: the only reasons a pair may go one-sided
 
@@ -135,11 +137,22 @@ class Executor:
         return d
 
     def _note_cancel(self, d: Decision) -> None:
-        """An unconfirmed cancel puts its status and reason first in the record's `why`. The encoder already cuts
-        `why` to its fixed budget (R6), so the record never grows; the note is cut short so the reason still shows."""
+        """An unconfirmed cancel puts its status and reason in the record's `why`. In a cancel-phase `why`
+        ("cancelled <names>; ...") the note goes AFTER the names, which are never cut, and is shortened to the room
+        left; with no room it is left out. The encoder cuts `why` to its fixed budget (R6): the record never grows."""
         note, self._cancel_note = self._cancel_note, None
-        if note:
-            self._remember(d, dataclasses.replace(d, reason=f"{note}; {d.reason}"))
+        if not note:
+            return
+        why_max = WHY_MAX_BYTES if d.event is None else WHY_MAX_BYTES - EV_FIELD_OVERHEAD - encoded_len(d.event)
+        head, rest = "", d.reason
+        if d.reason.startswith("cancelled "):
+            head, _, rest = d.reason.partition("; ")
+        room = why_max - (encoded_len(head) + 2 if head else 0)
+        if room < _NOTE_MIN:
+            return
+        cut = cut_encoded(note, min(room, max(_NOTE_MIN, room // 2)) if head else room)  # after names: half is left
+        text = "; ".join(x for x in (head, cut, rest) if x)
+        self._remember(d, dataclasses.replace(d, reason=text))
 
     def _remember(self, d: Decision, sent: Decision) -> None:
         if sent != d:

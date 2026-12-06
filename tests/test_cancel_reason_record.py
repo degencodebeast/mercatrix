@@ -104,3 +104,51 @@ def test_confirmed_cancel_leaves_the_decision_unchanged(tmp_path: Path, no_netwo
     pull = Decision(M, DecisionKind.PULL, "stale", "stale ref", None, None, None, None, None, None, None)
     r.ex.apply(pull)
     assert r.ex.as_sent(pull) is pull
+
+
+# --- gate fix 6D: the note goes after the names ------------------------------------------------
+
+NAMES4 = ["bid 40c", "ask 72c", "bid 41c", "ask 73c"]
+
+
+def _cancel_phase(names: list[str], reason: str = "stale reference " + "r" * 80, hedge: str | None = "hedge 12c") -> Decision:
+    from mercatrix.strategy import _cancel_why
+
+    return Decision(M, DecisionKind.REPRICE, "reprice_cancel", _cancel_why(names, reason, hedge), None, None,
+                    None, None, None, None, None, reprice_phase="cancel")
+
+
+def _apply_with_note(tmp_path: Path, d: Decision) -> Decision:
+    r = rig(tmp_path)
+    r.ex.apply(quote(400_000, 600_000))
+    r.ex.apply(quote(410_000, 590_000))
+    assert len(r.ledger.cancel_all_ids(M)) == 4
+    r.fake.cancel_error = (2, "mirror lag")
+    r.ex.apply(d)
+    return r.ex.as_sent(d)
+
+
+def test_note_goes_after_every_name_and_the_record_fits(tmp_path: Path, no_network: None) -> None:
+    d = _cancel_phase(NAMES4)
+    sent = _apply_with_note(tmp_path, d)
+    assert sent is not d
+    raw = encode(sent, HASH, UAID, dict(EXTRAS[DecisionKind.PULL]))
+    why = json.loads(raw)["why"]
+    assert why.startswith("cancelled bid 40c, ask 72c, bid 41c, ask 73c; cancel UNKNOWN: ")  # all names, then note
+    assert len(raw) < MAX_RECORD_BYTES and len(why.encode()) <= WHY_MAX_BYTES
+
+
+def test_no_room_for_a_note_leaves_the_names_alone(tmp_path: Path, no_network: None) -> None:
+    names = [f"{'bid' if i % 2 == 0 else 'ask'} {50 + i}c" for i in range(12)]
+    d = _cancel_phase(names)
+    sent = _apply_with_note(tmp_path, d)
+    why = json.loads(encode(sent, HASH, UAID, dict(EXTRAS[DecisionKind.PULL])))["why"]
+    assert all(n in why for n in names) or "+" in why  # names are never cut by the note
+    assert "cancel UNKNOWN" not in why or all(n in why for n in names)
+
+
+def test_note_with_a_scheduled_event_uses_the_smaller_why(tmp_path: Path, no_network: None) -> None:
+    d = dataclasses.replace(_cancel_phase(NAMES4), event="FOMC rate decision")
+    sent = _apply_with_note(tmp_path, d)
+    why = json.loads(encode(sent, HASH, UAID, dict(EXTRAS[DecisionKind.PULL])))["why"]
+    assert all(n in why for n in NAMES4)
