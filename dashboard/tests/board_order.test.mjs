@@ -65,12 +65,12 @@ test("25-i1: a filter keeps only that kind", () => {
 });
 
 test("25-i1: the timed proof line uses only record facts", () => {
-  const steps = M.proofSteps(ctxFor(4).selRec.rec, 4, "1796479213.500000000");
+  const steps = M.proofSteps(ctxFor(4).selRec.rec, 4, "1796479213.500000000", "LIVE");
   assert.equal(steps[0].text, "decided 14:00:10 UTC");
   assert.ok(steps.some((s) => s.text === "new bid and ask signed off-chain" || /signed/.test(s.text)));
   assert.ok(steps.some((s) => s.tx === "0.0.1@1.2"));
   const hcs = steps[steps.length - 1];
-  assert.match(hcs.text, /^HCS #4/);
+  assert.match(hcs.text, /^Hedera log \(HCS\) #4/);
   const none = M.proofSteps({ k: "hold", t: "2026-12-05T14:00:10Z" }, 9, undefined);
-  assert.equal(none[none.length - 1].text, "HCS #9");
+  assert.equal(none[none.length - 1].text, "PAPER log #9");
 });

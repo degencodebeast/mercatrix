@@ -131,7 +131,7 @@ export function renderDecision(ctx) {
   const row = ctx.rows.find((r) => r.market === rec.m);
   const title = row?.title ?? `market ${shortMarket(rec.m)}`;
   const reason = plainReason(rec);
-  const steps = proofSteps(rec, d.seq, d.consensus);
+  const steps = proofSteps(rec, d.seq, d.consensus, ctx.cfg.MODE);
   const hcsUrl = hashscanTopicMessage(ctx, d.seq);
   const line = h("p", { class: "proof small", "aria-label": "Timed proof line" });
   steps.forEach((st, i) => {
