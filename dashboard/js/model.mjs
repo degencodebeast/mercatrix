@@ -599,6 +599,15 @@ export function seedPriceOf(decisions, market) {
   return null;
 }
 
+// The holding line under a timeline: "holding: USD 0.00 · most it may hold: USD 1.00". x from /status holding_usd[market]; y from the config record's per-market
+// limit (inv). null when /status has no holding for the market; the limit is left out when the config record lacks it.
+export function holdingLine(status, cfgSummary, market) {
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+  const x = num(status?.holding_usd?.[market]), y = num(cfgSummary?.inv);
+  if (x === null) return null;
+  return `holding: USD ${usd2(x)}${y === null ? "" : ` \u00b7 most it may hold: USD ${usd2(y)}`}`;
+}
+
 export function ageText(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s}s`;

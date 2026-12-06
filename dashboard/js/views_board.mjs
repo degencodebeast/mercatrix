@@ -1,7 +1,7 @@
 // The /board main view: board rows, ladder grid, selected strip with the why sentence, receipt, timeline.
 import { h, flap, link, utc } from "./dom.mjs";
 import {
-  shortLine, seedPriceOf, heldCheck, safetyRows, ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
+  shortLine, seedPriceOf, holdingLine, heldCheck, safetyRows, ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
   shortMarket, timelinePoints, orderLines, hashscanBase, rowAtRecord, proofSteps, orderCaption,
 } from "./model.mjs";
 import { ladderView, timelineSvg, groupMarkers } from "./charts.mjs";
@@ -324,11 +324,13 @@ export function renderTimeline(ctx) {
   const base = { seedPrice: seedPriceOf(ctx.run.decisions, rec.m), openedMs: ctx.openedMs ?? null, startMs: Date.parse(ctx.run.config?.rec.t ?? ""), mode: ctx.cfg.MODE, nowMs: ctx.nowMs ?? Date.now(), txUrl: (tx) => hashscanTx(ctx, tx), live: row?.hasStatus ? { bid: row.ourBid, ask: row.ourAsk } : {},
     crosshairMemo: xhMemo, onReading: (text) => { reading.replaceChildren(document.createTextNode(text || sub)); } };
   const tiles = groupMarkers(pts).length;
+  const holding = holdingLine(ctx.data?.status ?? null, ctx.run.config?.rec.cfg ?? null, rec.m);
   return h("section", { class: "sec tl", "aria-label": "Market timeline" },
     h("div", { class: "sec-head" }, h("h2", {}, `${row?.title ? ticker(row.title, rec.m) : shortMarket(rec.m)} timeline`), reading),
     h("div", { class: "scroll" },
       withClassName(timelineSvg(pts, row, null, ctx.selRec.seq, { ...base, depth: st.data ?? null }), "tl-wide"),
       withClassName(timelineSvg(pts, row, null, ctx.selRec.seq, { ...base, narrow: true, crosshairMemo: null, depth: st.data ?? null }), "tl-narrow")),
+    holding ? h("p", { class: "small tl-holding", "data-holding": "1" }, holding) : null,
     liveNote(st),
     h("p", { class: "note" }, `Tap the chart to read any moment. ${pts.length} record${pts.length === 1 ? "" : "s"} of this market, drawn as ${tiles} marker${tiles === 1 ? "" : "s"}. The time axis is to scale; the right edge is now.`));
 }
