@@ -134,3 +134,9 @@ for (const [label, evm] of [["missing", null], ["malformed", "0x1234"], ["not a 
     assert.ok(checks.every((c) => !c.ok && c.detail.startsWith("not verified (") && c.detail.includes("the mirror node gave no EVM address")), JSON.stringify(checks));
   });
 }
+
+test("the ENS name in the card heading is large: its own class, not the small note", () => {
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  assert.match(css, /\.ens-name\s*\{[^}]*font-size:\s*24px/);
+  assert.match(readFileSync(new URL("../js/views_verify.mjs", import.meta.url), "utf8"), /class: name \? "ens-name" : "small"/);
+});

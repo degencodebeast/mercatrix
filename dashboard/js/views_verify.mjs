@@ -59,7 +59,7 @@ export async function renderVerify(ctx, deps = {}) {
     h("td", { class: "small" }, c.ok ? c.detail : c.detail.startsWith("not verified") ? c.detail : `not verified (${c.detail})`));
   const raw = name ? link(`https://sepolia.app.ens.domains/${name}`, `Raw records for ${name} (ENS app, Sepolia)`) : null;
   return h("div", {},
-    h("div", { class: "sec-head" }, h("h2", {}, "Verify this agent"), h("span", { class: "small" }, name ?? "no ENS name")),
+    h("div", { class: "sec-head" }, h("h2", {}, "Verify this agent"), h("span", { class: name ? "ens-name" : "small" }, name ?? "no ENS name")),
     h("p", { class: "small" }, "Checked in your browser against Sepolia. Nothing here is signed or sent."),
     h("p", { class: all ? "" : "banner" }, all ? "All three checks passed." : "Not all checks passed: read each reason below."),
     h("div", { class: "scroll" }, h("table", { class: "t" }, h("tbody", {}, checks.map(row)))),
