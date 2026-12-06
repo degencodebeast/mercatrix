@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import enum
+import logging
 import os
 import signal
 import sys
@@ -84,10 +85,13 @@ from mercatrix.risk import RearmRefused, RiskGate
 from mercatrix.runtime import RuntimeConfig
 from mercatrix.secrets import Secrets
 from mercatrix.store import Store, StoreEvent
+from mercatrix.termlog import TermPrinter, color_enabled
 from mercatrix.venue.book import BookTracker
 from mercatrix.venue.chain import Chain
 from mercatrix.venue.prism_read import PrismRead, PrismReadError
 from mercatrix.venue.signer import AllowlistSigner
+
+_LOG = logging.getLogger(__name__)
 
 # The veto is offered only these (R68: Take and the first placement, a Quote or a Reprice place; Q-10-6). The
 # reviewer's needs_review decides the rest: never a Reprice cancel (R71); a Pull or a stop never gets here.
@@ -163,6 +167,8 @@ class Agent:
         self.reviewer = reviewer
         self.ex = ex
         self.log = log
+        self.line_printer: Callable[[bytes, int], None] | None = None  # ticket 27: one terminal line per written record
+        self._print_warned = False
         self.store = store
         self.chain = chain
         self.signer = signer
@@ -454,7 +460,10 @@ class Agent:
                 raw = self._encode(sent_d, extras) or raw
                 d = sent_d
             if raw is not None:
-                self.log.submit(raw, self.policy.net_timeout_s)
+                before = self.log.last_sequence() or 0
+                receipt = self.log.submit(raw, self.policy.net_timeout_s)
+                if receipt.status == "SUCCESS" and receipt.sequence != before:  # a filtered Hold writes nothing
+                    self._emit_line(raw, receipt.sequence)
             self._last[d.market] = d
 
         status = self._status(now, markets, books, self.ledger.view())
@@ -549,6 +558,20 @@ class Agent:
             raw = self._encode(dataclasses.replace(r, detail=RECORD_ERROR_WHY), extras)
         if raw is not None:
             self.log.submit(raw, self.policy.net_timeout_s)
+
+    def _emit_line(self, raw: bytes, sequence: int) -> None:
+        """Ticket 27: print one line AFTER the record is written. Catch everything, warn once, never fail a tick."""
+        printer = self.line_printer
+        if printer is None:
+            return
+        try:
+            printer(raw, sequence)
+        except Exception as e:  # noqa: BLE001 - a print must never change a tick (a closed stdout included)
+            if not self._print_warned:
+                self._print_warned = True
+                _LOG.warning("terminal line not printed (%s); the agent goes on", type(e).__name__)
+            if isinstance(e, (OSError, ValueError)):  # closed or broken stream: stop trying
+                self.line_printer = None
 
     def _status(
         self, now: datetime, markets: Sequence[PrismMarket], books: dict[MarketId, Book], view: LedgerView
@@ -844,6 +867,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"mercatrix agent: start refused: {e}", file=sys.stderr)
         return 3
     ag = build(rt, secrets, args.commit_policy)
+    ag.line_printer = TermPrinter(sys.stdout, rt.mode != "LIVE", color_enabled(sys.stdout))
     code = preflight_gate(ag, args.commit_policy, datetime.now(UTC))
     if code != 0:
         return code
