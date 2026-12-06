@@ -268,7 +268,7 @@ const POLICY_ROWS = [
 ];
 const flatValue = (v) => (v !== null && typeof v === "object" ? JSON.stringify(v) : String(v));
 // Live state beside a limit, read from the NEWEST /status. A value the status lacks is left out: no row text, never a made-up number.
-const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+const num = (x) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : null); // a negative amount is not a state worth showing
 const LIVE = { cap: ["In use now", "capital_used_usd"], dls: ["Lost so far today", "loss_today_usd"], llm: ["Spent", "llm_spent_usd"] };
 export function policyRows(cfg, status = null) {
   const known = new Set(POLICY_ROWS.map(([k]) => k));
@@ -284,12 +284,13 @@ export function renderPolicy(ctx) {
   const status = ctx.data?.status ?? null;
   const at = status ? Date.parse(status.at) : NaN;
   const age = Number.isFinite(at) ? `status ${Math.max(0, Math.round(((ctx.nowMs ?? Date.now()) - at) / 1000))} s old` : null;
+  const liveStatus = age ? status : null; // live lines only when the status age is known: a status with no usable time is not shown as current
   return h("div", {},
     h("div", { class: "sec-head" }, h("h2", {}, "Policy"), h("span", { class: "small" }, "the limits the agent runs under, from its config record")),
     rec ? h("p", { class: "polhash" }, "Full policy hash ", h("span", { class: "mono" }, rec.ph), copyBtn(rec.ph)) : h("p", { class: "banner" }, "No config record yet, so no policy to show."),
     cfg && age ? h("p", { class: "small", "data-status-age": "1" }, `Live state beside the limits comes from the newest status (${age}).`) : null,
     cfg ? h("div", { class: "scroll" }, h("table", { class: "t policy" }, h("thead", {}, h("tr", {}, ["Setting", "Value", "What it means"].map((c) => h("th", {}, c)))),
-      h("tbody", {}, policyRows(cfg, status).map((r) => h("tr", { "data-key": r.key },
+      h("tbody", {}, policyRows(cfg, liveStatus).map((r) => h("tr", { "data-key": r.key },
         h("td", {}, r.name, " ", h("span", { class: "mono small polkey" }, r.key)),
         h("td", { class: "polval" }, r.value, r.live ? h("div", { class: "small pollive" }, r.live) : null),
         h("td", { class: "small" }, r.meaning)))))) : null);

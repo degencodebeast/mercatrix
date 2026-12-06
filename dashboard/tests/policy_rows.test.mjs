@@ -113,3 +113,18 @@ test("S1: live USD is rounded to 2 decimals in the Policy lines and the header s
   assert.match(head, /AI spend USD 0\.30/);
   assert.ok(!/0\.30000|0\.3333/.test(head));
 });
+
+test("S2: live lines show only when the status age is known (a status with no usable time shows none)", () => {
+  for (const at of [undefined, "not a time", null]) {
+    const t = textOf(renderPolicy(withStatus(statusOf({ at }))));
+    assert.ok(!/In use now|Lost so far|Spent:/.test(t), `at=${at}`);
+    assert.ok(!/status \d+ s old/.test(t));
+  }
+  assert.match(textOf(renderPolicy(withStatus(statusOf()))), /In use now: USD 2\.50/);
+});
+
+test("N1: a negative amount in the status shows no live line", () => {
+  const rows = Object.fromEntries(policyRows(CFG, statusOf({ capital_used_usd: -1, loss_today_usd: -0.5, llm_spent_usd: -3 })).map((r) => [r.key, r.live]));
+  assert.deepEqual([rows.cap, rows.dls, rows.llm], [null, null, null]);
+  assert.equal(Object.fromEntries(policyRows(CFG, statusOf({ capital_used_usd: 0 })).map((r) => [r.key, r.live])).cap, "In use now: USD 0.00", "zero is a real value");
+});
