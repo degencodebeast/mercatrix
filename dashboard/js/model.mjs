@@ -164,7 +164,9 @@ export function hedgeLine(rec) {
 // "HBAR at or above USD 0.05 on December 16". null when there is no title.
 export function shortLine(title) {
   if (!title) return null;
-  let t = String(title).trim().replace(/\?$/, "").replace(/^Will\s+/i, "").replace(/\s+(be|is)\s+/i, " ").replace(/,\s*\d{4}.*$/, "").replace(/\s+at\s+\d{1,2}:\d{2}.*$/i, "").replace(/\$(\d)/g, "USD $1");
+  let t = String(title).trim().replace(/\?$/, "").replace(/^Will\s+/i, "").replace(/\s+(be|is)\s+/i, " ")
+    .replace(/,?\s*\d{4}(,?\s+at\s+\d{1,2}:\d{2}(:\d{2})?\s*UTC)?$/, "") // only the known tail, at the very end: ", 2026" or ", 2026 at 18:00 UTC". Anything after it (a condition) keeps the whole title.
+    .replace(/\$(\d)/g, "USD $1");
   return t.length ? t : String(title);
 }
 
@@ -390,7 +392,7 @@ export function parseHash(hash) {
     return { view: "board", arg, receipt: Number.isInteger(n) && n > 0 ? n : null };
   }
   const view = VIEW_IDS.includes(name) ? name : "board";
-  return { view, arg: name === "rules" || name === "receipts" ? arg : null, receipt: null }; // #rules=<market> and #receipts=<market> carry a market
+  return { view, arg: (name === "rules" || name === "receipts") && arg ? arg : null, receipt: null }; // an empty value ("#receipts=") is no market // #rules=<market> and #receipts=<market> carry a market
 }
 
 // Every view the app can show besides the board. vercel.json rewrites one path per id (a test keeps the two in step).

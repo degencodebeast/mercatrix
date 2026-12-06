@@ -92,3 +92,17 @@ test("M6: the sentence names the market by its short line, not the whole questio
   assert.ok(t.includes("“HBAR at or above USD 0.30 on December 16”"), t);
   assert.ok(!t.includes("Will HBAR"), t);
 });
+
+test("M6 fix: shortLine drops only the known tail (', <year>' or ', <year> at HH:MM UTC' at the very end); a condition after the year keeps the title", () => {
+  assert.equal(M.shortLine("Will HBAR be at or above $0.30 on December 16, 2026?"), "HBAR at or above USD 0.30 on December 16");
+  assert.equal(M.shortLine("Will Bitcoin (BTC) be at or above $60,000 on December 16, 2026 at 18:00 UTC?"), "Bitcoin (BTC) at or above USD 60,000 on December 16");
+  assert.equal(M.shortLine("Will BTC be at or above $60,000 on December 16, 2026 at 12:00 UTC and below $70,000 at 18:00 UTC?"), "BTC at or above USD 60,000 on December 16, 2026 at 12:00 UTC and below USD 70,000 at 18:00 UTC", "the condition survives");
+  assert.equal(M.shortLine("Will BTC be above $60,000 on December 16, 2026, or higher?"), "BTC above USD 60,000 on December 16, 2026, or higher", "', or higher' survives");
+  assert.equal(M.shortLine("Will Bitcoin be above $60,000 on December 16, 2026 at 18:00:30 UTC?"), "Bitcoin above USD 60,000 on December 16");
+});
+
+test("M6 fix: '#receipts=' with an empty value means no filter (all markets)", () => {
+  assert.equal(M.parseHash("#receipts=").arg, null);
+  assert.equal(M.parseHash("#receipts=").view, "receipts");
+  assert.equal(M.parseHash("#rules=").arg, null);
+});
