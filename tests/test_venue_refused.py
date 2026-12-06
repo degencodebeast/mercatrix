@@ -186,3 +186,22 @@ def test_step1_attempted_by_a_normal_cancel_is_not_repeated_after_a_refusal(
     assert chain.calls.count(first) == 1  # zero further step-1 calls for it
     assert chain.calls.count(second) == 1  # the other open order still gets its one try
 
+
+
+def test_rearm_request_while_refused_gets_the_restart_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                             no_network: None) -> None:
+    from mercatrix.store import StoreEvent
+
+    ag, fake, _ = _quoting_agent(tmp_path, monkeypatch)
+    fake.fail_next[w.CREATE_INTENT] = [429]
+    ag.tick(NOW)
+    assert _states(tmp_path) == ["venue_refused"]
+    ag.store.append(StoreEvent("rearm_request", NOW, {"request_id": "rq-1", "ack": "operator says go"}))
+    sent = len(fake.requests)
+    ag.tick(NOW)
+    (applied,) = [e.data for e in ag.store.events("request_applied") if e.data.get("request_id") == "rq-1"]
+    assert "restart the agent" in str(applied["result"]) and str(applied["result"]).startswith("refused")
+    assert _states(tmp_path) == ["venue_refused"]  # still HALTED, no rearm record
+    assert len(fake.requests) == sent  # and still nothing sent to Prism
+    ag.tick(NOW)
+    assert len([e for e in ag.store.events("request_applied") if e.data.get("request_id") == "rq-1"]) == 1

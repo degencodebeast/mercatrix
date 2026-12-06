@@ -276,6 +276,8 @@ class Agent:
         if change is not None:
             self._submit(change, {"ri": self.ri})
         self._chain_cancel_after_refusal()
+        for c in self.apply_requests(now):  # HALTED first: a stop is a no-op, a rearm gets "restart the agent"
+            self._submit(c, {"ri": self.ri})
         self._halted_status(now, self.risk.state()[1] or "venue_refused")
         return []
 
