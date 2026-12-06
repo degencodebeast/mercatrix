@@ -289,6 +289,7 @@ class SubmitResult:
     intent: IntentId | None
     tx: TxId | None
     status: Literal["ACCEPTED", "REJECTED", "UNKNOWN"]
+    reason: str | None = None  # why the venue reply was not ACCEPTED: status codes and text only, never secrets
 
 
 # --- feeds and identity shapes --------------------------------------------------------------

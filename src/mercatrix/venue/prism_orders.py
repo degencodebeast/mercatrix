@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
+from urllib.parse import unquote
 
 import httpx
 
@@ -112,28 +113,50 @@ class PendingOrderWire:
 _UNKNOWN_GRPC = frozenset({"2", "4", "13", "14"})  # UNKNOWN, DEADLINE_EXCEEDED, INTERNAL, UNAVAILABLE
 
 
-def classify(r: httpx.Response) -> tuple[str, w.StdResponse | None]:
-    """HTTP + gRPC-web reply -> ACCEPTED / REJECTED / UNKNOWN (and the StdResponse when there is one).
+_REASON_MAX = 200
+
+
+def _clean(text: str) -> str:
+    """Printable ASCII only, one line, cut short: safe to log and to print."""
+    out = "".join(ch if 32 <= ord(ch) < 127 else " " for ch in unquote(text))
+    return " ".join(out.split())[:_REASON_MAX]
+
+
+def classify_with_reason(r: httpx.Response) -> tuple[str, w.StdResponse | None, str | None]:
+    """HTTP + gRPC-web reply -> ACCEPTED / REJECTED / UNKNOWN, the StdResponse when there is one, and a reason
+    (None for ACCEPTED). The reason holds status codes and the server's own message text; never a header
+    value other than grpc-status and grpc-message, never a body byte that is not decoded text.
     4xx is a known refusal; 5xx and the gRPC transient codes are unknown (the order may exist)."""
+    http = f"http={r.status_code}"
     if r.status_code >= 500:
-        return "UNKNOWN", None
+        return "UNKNOWN", None, http
     if r.status_code != 200:
-        return "REJECTED", None
+        return "REJECTED", None, http
     try:
         data, trailers = w.unframe(r.content)
     except w.WireError:
-        return "UNKNOWN", None
+        return "UNKNOWN", None, f"{http} body=undecodable"
     statuses = [st for st in (r.headers.get("grpc-status"), trailers.get("grpc-status")) if st is not None]
     if not statuses:
-        return "UNKNOWN", None  # no status in headers or trailers: never read as OK
+        return "UNKNOWN", None, f"{http} grpc-status=missing"  # never read as OK
     status = next((st for st in statuses if st != "0"), "0")
     if status != "0":
-        return ("UNKNOWN" if status in _UNKNOWN_GRPC else "REJECTED"), None
+        msg = _clean(trailers.get("grpc-message") or r.headers.get("grpc-message") or "")
+        reason = f"{http} grpc-status={_clean(status)[:8]}" + (f" grpc-message={msg}" if msg else "")
+        return ("UNKNOWN" if status in _UNKNOWN_GRPC else "REJECTED"), None, reason
     try:
         std = w.decode_std(data[0] if data else b"")
     except w.WireError:
-        return "UNKNOWN", None
-    return ("ACCEPTED" if std.error_code == 0 else "REJECTED"), std
+        return "UNKNOWN", None, f"{http} grpc-status=0 body=undecodable"
+    if std.error_code == 0:
+        return "ACCEPTED", std, None
+    return "REJECTED", std, f"{http} grpc-status=0 error_code={std.error_code} message={_clean(std.message)}"
+
+
+def classify(r: httpx.Response) -> tuple[str, w.StdResponse | None]:
+    """The status and the StdResponse only (see classify_with_reason)."""
+    status, std, _ = classify_with_reason(r)
+    return status, std
 
 
 class PrismOrdersClient:
@@ -234,12 +257,12 @@ class PrismOrdersClient:
     def _send(self, path: str, body: bytes, intent: IntentId, auth: bool) -> SubmitResult:
         try:
             r = self._post(path, body, auth)
-        except httpx.ConnectError:
-            return SubmitResult(intent=intent, tx=None, status="REJECTED")  # never left this host
-        except httpx.HTTPError:
-            return SubmitResult(intent=intent, tx=None, status="UNKNOWN")
-        result, _ = classify(r)
-        return SubmitResult(intent=intent, tx=None, status=result)  # type: ignore[arg-type]
+        except httpx.ConnectError as e:
+            return SubmitResult(intent=intent, tx=None, status="REJECTED", reason=type(e).__name__)  # never left
+        except httpx.HTTPError as e:
+            return SubmitResult(intent=intent, tx=None, status="UNKNOWN", reason=type(e).__name__)
+        result, _, reason = classify_with_reason(r)
+        return SubmitResult(intent=intent, tx=None, status=result, reason=reason)  # type: ignore[arg-type]
 
     def take(self, order: TakeOrder) -> SubmitResult:
         return SubmitResult(intent=None, tx=None, status="REJECTED")  # below the cut line

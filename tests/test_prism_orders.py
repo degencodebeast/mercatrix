@@ -267,3 +267,99 @@ def test_seed_order_shows_seed_owner(no_network: None) -> None:
     read, _ = clients(fake)
     (o,) = read.get_book(M).orders
     assert (o.owner, o.price) == ("0.0.10942344", 520_000)
+
+
+# --- ticket 28: the reply reason is kept (statuses stay as pinned above) ---------------------
+
+_TOKEN = "Bearer eyJhbGciOiJIUzI1NiJ9.SECRETPAYLOAD.SECRETSIG"
+_SIG_B64 = "c2lnbmF0dXJlLWJ5dGVzLXRoYXQtbXVzdC1uZXZlci1sZWFr"
+
+
+def _cancel_client(handler):  # type: ignore[no-untyped-def]
+    return PrismOrdersClient(httpx.Client(base_url=PRISM_BASE_URL, transport=httpx.MockTransport(handler)),
+                             FakeOrderWire(), None, OWN_ACCOUNT, "0x" + "1" * 40)
+
+
+@pytest.mark.parametrize(("resp", "status", "needles"), [
+    (httpx.Response(500), "UNKNOWN", ["http=500"]),
+    (httpx.Response(503), "UNKNOWN", ["http=503"]),
+    (httpx.Response(403), "REJECTED", ["http=403"]),
+    (httpx.Response(200, content=w.grpc_body(b"", status=2, message="boom happened")), "UNKNOWN",
+     ["http=200", "grpc-status=2", "boom happened"]),
+    (httpx.Response(200, content=w.grpc_body(b"", status=3, message="bad%20market")), "REJECTED",
+     ["grpc-status=3", "bad market"]),
+    (httpx.Response(200, content=w.grpc_body(w.encode_std("no way", 7))), "REJECTED",
+     ["error_code=7", "no way"]),
+    (httpx.Response(200, content=w.frame(b"")), "UNKNOWN", ["http=200", "grpc-status=missing"]),
+    (httpx.Response(200, content=b"\x00\x00"), "UNKNOWN", ["http=200", "undecodable"]),
+])
+def test_classify_keeps_a_reason(resp: httpx.Response, status: str, needles: list[str]) -> None:
+    from mercatrix.venue.prism_orders import classify_with_reason
+
+    st, _, reason = classify_with_reason(resp)
+    assert st == status == classify(resp)[0]
+    assert reason is not None and all(n in reason for n in needles)
+
+
+def test_classify_accepted_has_no_reason() -> None:
+    from mercatrix.venue.prism_orders import classify_with_reason
+
+    assert classify_with_reason(httpx.Response(200, content=w.grpc_body(w.encode_std("ok"))))[2] is None
+
+
+def test_reason_message_is_printable_and_cut() -> None:
+    from mercatrix.venue.prism_orders import classify_with_reason
+
+    msg = "a\x00b\x1b[31mc\nd" + "x" * 500
+    reason = classify_with_reason(httpx.Response(200, content=w.grpc_body(b"", status=2, message=msg)))[2]
+    assert reason is not None and reason.isprintable() and len(reason) < 300 and "\x1b" not in reason
+
+
+def test_cancel_step2_reason_on_submit_result(no_network: None) -> None:
+    def h(r: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=w.grpc_body(b"", status=2, message="mirror lag"))
+
+    c = _cancel_client(h)
+    x = c.new_intent_id(NOW)
+    res = c.cancel(x, M)
+    assert res.status == "UNKNOWN" and res.reason is not None and "grpc-status=2" in res.reason
+    assert "mirror lag" in res.reason
+
+
+def test_transport_error_reason_is_the_type_name(no_network: None) -> None:
+    def boom(r: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow secret-ish text", request=r)
+
+    c = _cancel_client(boom)
+    res = c.cancel(c.new_intent_id(NOW), M)
+    assert res.status == "UNKNOWN" and res.reason == "ReadTimeout"
+
+    def refuse(r: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("nope", request=r)
+
+    c2 = _cancel_client(refuse)
+    res2 = c2.cancel(c2.new_intent_id(NOW), M)
+    assert res2.status == "REJECTED" and res2.reason == "ConnectError"
+
+
+def test_reason_never_carries_header_token_or_signature(no_network: None) -> None:
+    seen: list[httpx.Request] = []
+
+    def h(r: httpx.Request) -> httpx.Response:
+        seen.append(r)
+        return httpx.Response(200, content=w.grpc_body(b"", status=2, message="odd"),
+                              headers={"authorization": _TOKEN, "x-token": _TOKEN, "set-cookie": _TOKEN})
+
+    class SigWire(FakeOrderWire):
+        def cancel_request(self, f):  # type: ignore[no-untyped-def]
+            return super().cancel_request(f) + _SIG_B64.encode()
+
+    c = PrismOrdersClient(httpx.Client(base_url=PRISM_BASE_URL, transport=httpx.MockTransport(h)),
+                          SigWire(), None, OWN_ACCOUNT, "0x" + "1" * 40)
+    c._jwt = _TOKEN
+    x = c.new_intent_id(NOW)
+    res = c.cancel(x, M)
+    assert _SIG_B64 in seen[0].content.decode("latin-1")  # the request did carry the signature
+    assert res.reason is not None
+    for secret in (_TOKEN, "SECRETPAYLOAD", "SECRETSIG", "Bearer", _SIG_B64):
+        assert secret not in res.reason
