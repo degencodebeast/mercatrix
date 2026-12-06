@@ -30,7 +30,7 @@ for (const narrow of [false, true]) {
       assert.ok(tiles.length <= 30, `${m}: ${tiles.length} tiles`);
       assert.ok(new Set(boxes.map((b) => b.y)).size <= 3, `${m}: lanes`);
       const h = Number(svg.attrs.viewBox.split(" ")[3]);
-      assert.ok(h <= 300, `${m}: viewBox height ${h}`);
+      assert.ok(h <= 340, `${m}: viewBox height ${h}`);
       for (const a of boxes) for (const b of boxes) if (a !== b) assert.ok(!C.boxesHit(a, b, 0), `${m}: two tiles overlap`);
       const total = tiles.reduce((s, a) => s + Number(a.attrs["data-count"] ?? 1), 0);
       assert.equal(total, pts.length, `${m}: tile records add up to the records`);
@@ -111,4 +111,26 @@ test("fair line: a dot per record only while there are few; the big real market 
   assert.ok(line >= 1 && band >= 1, "the fair line and its band are drawn");
   const few = big.slice(0, 20);
   assert.equal(dots(draw(few)), few.filter((p) => typeof p.f === "number").length, "few records keep their dots");
+});
+
+test("big Hold tile: its time span shows under it, from the records' own times, clear of every tile", () => {
+  const big = markets.map((m) => M.timelinePoints(run.decisions, run.states, m)).sort((a, b) => b.length - a.length)[0];
+  const svg = draw(big);
+  const spans = []; walk(svg, (n) => { if (n.tag === "text" && n.attrs.class === "tl-span") spans.push({ text: textOf(n), x: Number(n.attrs.x), y: Number(n.attrs.y) }); });
+  assert.equal(spans.length, 1);
+  const hhmm = (t) => t.slice(11, 16);
+  assert.equal(spans[0].text, `${hhmm(big[0].t)} to ${hhmm(big[big.length - 1].t)}`);
+  const boxes = tilesOf(svg).map(boxOf);
+  const sb = { x: spans[0].x - spans[0].text.length * 2.8, y: spans[0].y - 9, w: spans[0].text.length * 5.6, h: 11 };
+  for (const b of boxes) assert.ok(!C.boxesHit(sb, b, 0), "the span meets no tile");
+  // the busy market with several Hold tiles: each span only under a tile of 10+ records, and none meets another tile
+  const mid = markets.map((m) => M.timelinePoints(run.decisions, run.states, m)).sort((a, b) => b.length - a.length)[1];
+  const svg2 = draw(mid), tb = tilesOf(svg2).map(boxOf);
+  walk(svg2, (n) => { if (n.tag === "text" && n.attrs.class === "tl-span") { const t = textOf(n); const b = { x: Number(n.attrs.x) - t.length * 2.8, y: Number(n.attrs.y) - 9, w: t.length * 5.6, h: 11 }; for (const x of tb) assert.ok(!C.boxesHit(b, x, 0), `span ${t} meets a tile`); } });
+});
+
+test("small Hold groups show no span", () => {
+  const pts = Array.from({ length: 4 }, (_, i) => ({ seq: i + 1, t: new Date(Date.parse("2026-12-05T14:00:00Z") + i * 60_000).toISOString(), kind: "hold", code: "x", f: 40, u: 2 }));
+  let n = 0; walk(draw(pts), (x) => { if (x.attrs?.class === "tl-span") n++; });
+  assert.equal(n, 0);
 });

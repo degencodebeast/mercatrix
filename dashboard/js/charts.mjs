@@ -292,10 +292,13 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   const laid = layoutTiles(groupMarkers(points), (t) => px(t.last), { L, R });
   const mk = laid.placed.map((q) => ({ t: q.tile, p: q.tile.last, w: q.w, cx: q.cx, left: q.left, lane: q.lane, extra: q.extra, textless: q.textless, merged: q.merged }));
   const lanes = laid.lanes;
-  const TOP = 14 + lanes * 22 + 8, H = 96, B = TOP + H, AX = B + 32;
-  const tileX = (m) => m.left, tileY = (m) => 8 + m.lane * 22;
+  // a big Hold tile says its time span under it ("04:20 to 06:48"): lanes are then spaced wider so the span meets no tile of the lane below
+  const spanOf = (m) => (m.t.kind === "hold" && m.t.n + m.extra >= 10 ? `${utc(m.t.first.t).slice(0, 5)} to ${utc((m.merged.length ? m.merged[m.merged.length - 1].last : m.t.last).t).slice(0, 5)}` : null);
+  const PITCH = mk.some((m) => spanOf(m)) ? 32 : 22;
+  const TOP = 14 + lanes * PITCH + 8, H = 96, B = TOP + H, AX = B + 32;
+  const tileX = (m) => m.left, tileY = (m) => 8 + m.lane * PITCH;
   // everything drawn inside the plot that a label must stay clear of: boxes {x, y, w, h}
-  const obst = mk.map((m) => ({ x: tileX(m), y: tileY(m), w: m.w, h: 18 }));
+  const obst = mk.map((m) => ({ x: tileX(m), y: tileY(m), w: m.w, h: spanOf(m) ? 28 : 18 }));
   obst.push({ x: R - 1, y: TOP - 6, w: 2, h: B - TOP + 14 }); // the NOW edge
   const ghostItems = [];
 
@@ -452,6 +455,8 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
       s("text", { x: rx + m.w / 2, y: ry + 13, "text-anchor": "middle", style: `fill:${textColour};font-weight:700` }, word));
     if (onPick) a.addEventListener("click", () => onPick(newest.seq));
     g.push(a);
+    const span = spanOf(m);
+    if (span) g.push(s("text", { class: "tl-span", x: rx + m.w / 2, y: ry + 28, "text-anchor": "middle", style: "font-size:10px" }, span));
   }
 
   // time axis: five ticks spaced by time, then NOW
