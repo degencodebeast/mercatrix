@@ -32,7 +32,7 @@ function view(data) {
   let checkStep;
   if (live && pick) {
     const url = pick.rec.tx ? `${hs}/transaction/${encodeURIComponent(pick.rec.tx)}` : pick.consensus ? `${hs}/transaction/${encodeURIComponent(pick.consensus)}` : null;
-    checkStep = url ? h("li", {}, h("b", {}, "Check it on Hedera. "), link(url, pick.rec.tx ? "The on-chain cancel on HashScan" : `HCS record #${pick.seq} on HashScan`), " and its HCS record.")
+    checkStep = url ? h("li", {}, h("b", {}, "Check it on Hedera. "), link(url, pick.rec.tx ? "The on-chain cancel on HashScan" : `HCS record #${pick.seq} on HashScan`), pick.rec.tx ? `, and HCS record #${pick.seq}.` : ".")
       : h("li", {}, h("b", {}, "Check it on Hedera. "), "No HashScan link for this record yet.");
   } else {
     checkStep = h("li", {}, h("b", {}, "Check it on Hedera. "), live ? "No decision record yet." : "Not available in PAPER mode: this log is local and not on Hedera.");

@@ -25,3 +25,8 @@ test("home has no token pills, its footer keeps the tokens, and it keeps the one
   assert.ok(home.includes("It prices Prism markets from bigger markets, places or refuses orders on its own, and records every decision"));
   assert.ok(home.includes("record count unavailable"));
 });
+
+test("home check step: no repeated ending; a cancel names the HCS record after the on-chain link", () => {
+  assert.ok(!home.includes("and its HCS record"), "the repeated ending is gone");
+  assert.ok(home.includes('`HCS record #${pick.seq} on HashScan`), pick.rec.tx ? `, and HCS record #${pick.seq}.` : "."'), "HCS record #n on HashScan. / The on-chain cancel on HashScan, and HCS record #n.");
+});
