@@ -226,8 +226,9 @@ def test_second_leg_error_cancel_fails_halts(tmp_path: Path, cancel_fault: str, 
 @pytest.mark.parametrize("path", ["leg_error", "leg_rejected"])
 def test_second_leg_fail_rejected_cancel_back_to_open(tmp_path: Path, path: str, no_network: None) -> None:
     """Q-03-7, R15 (FIX OrderCancelReject leaves the order in its prior state): a REJECTED cancel of the first leg
-    returns it to OPEN, with no HALT, on both the leg-error path and the normal fail path. The R23 window ends;
-    the next tick may cancel again, and reconcile handles a fill."""
+    returns it to OPEN, on both the leg-error path and the normal fail path, and reconcile handles a fill. Since
+    ticket 30 (ticket 28 rule B) an HTTP 4xx on the cancel is also never re-sent and queues one HALT
+    reconcile_mismatch: the order is OPEN again but no second cancel is sent."""
     from mercatrix.domain import OrderState
 
     r = rig(tmp_path)
