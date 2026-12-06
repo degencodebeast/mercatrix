@@ -116,3 +116,45 @@ def test_ops_cli_refuses_without_env(monkeypatch: pytest.MonkeyPatch, capsys: py
         monkeypatch.delenv(name, raising=False)
     assert ops.main(["approve", "--usd", "4", "--yes"]) == 2
     assert "refused" in capsys.readouterr().err
+
+
+def _canary_with(fake, chain, tmp_path):  # type: ignore[no-untyped-def]
+    p, _ = load_policy(str(PAPER_POLICY))
+    fake.seed(M, [order("01a21f85-7676-7505-957a-962e3c1ac61c", "BUY_YES", 520_000)])
+    signer = throwaway_signer()
+    read, orders = clients(fake, signer, chain=chain)
+    lines: list[str] = []
+    intent, r = ops.ops_canary(_rt(tmp_path, "PAPER"), p, Secrets(role="kit"), M, True, read=read, orders=orders,
+                               out=lines.append, now=NOW)
+    return intent, r, lines
+
+
+def test_ops_canary_prints_step2_reason_and_step1_tx(tmp_path: Path, no_network: None) -> None:
+    """Ticket 28: step 2 answers grpc-status 2 with a message; the canary prints that reason and the step-1 tx id."""
+    fake = fake_with_market()
+    fake.cancel_error = (2, "mirror not ready")
+    chain = FakeChain(signer=throwaway_signer(), account_id="0.0.1001")
+    intent, r, lines = _canary_with(fake, chain, tmp_path)
+    assert r.status == "UNKNOWN"
+    text = "\n".join(lines)
+    assert f"cancel UNKNOWN intent {intent}" in text
+    assert "cancel reason: http=200 grpc-status=2 grpc-message=mirror not ready" in text
+    assert "cancel step 1 tx: 0.0." in text
+
+
+def test_ops_canary_prints_step1_failure_reason(tmp_path: Path, no_network: None) -> None:
+    fake = fake_with_market()
+    chain = FakeChain(signer=throwaway_signer(), account_id="0.0.1001")
+    chain.fail_writes = True
+    _, r, lines = _canary_with(fake, chain, tmp_path)
+    text = "\n".join(lines)
+    assert r.status == "UNKNOWN" and "cancel reason: chain step 1 FAILED" in text
+    assert "cancel step 1 tx" not in text and fake.cancels == []
+
+
+def test_ops_canary_clean_cancel_prints_no_reason(tmp_path: Path, no_network: None) -> None:
+    fake = fake_with_market()
+    chain = FakeChain(signer=throwaway_signer(), account_id="0.0.1001")
+    _, r, lines = _canary_with(fake, chain, tmp_path)
+    text = "\n".join(lines)
+    assert r.status == "SUCCESS" and "cancel reason" not in text and "cancel step 1 tx: 0.0." in text

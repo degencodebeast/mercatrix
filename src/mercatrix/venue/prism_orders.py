@@ -26,6 +26,7 @@ from mercatrix.domain import (
     Side,
     SubmitResult,
     TakeOrder,
+    TxResult,
     yes_price_of,
 )
 from mercatrix.venue import prism_wire as w
@@ -182,6 +183,7 @@ class PrismOrdersClient:
         self._markets: dict[IntentId, MarketId] = {}
         self._chain = chain  # LIVE: the on-chain first step of a cancel; None (PAPER, tests): off-chain only
         self._chain_cancelled: set[IntentId] = set()  # step 1 done: a retry goes straight to step 2
+        self.last_chain_result: TxResult | None = None  # the newest step-1 receipt (ops canary prints its tx id)
 
     def __repr__(self) -> str:
         return f"PrismOrdersClient(account={self.account_id}, logged_in={self._jwt is not None})"
@@ -246,9 +248,11 @@ class PrismOrdersClient:
             raise OrderNotSent(f"cancel {intent}: market unknown")
         if self._chain is not None and intent not in self._chain_cancelled:
             on_chain = self._chain.cancel_authorization(intent)  # step 1; never retried here
+            self.last_chain_result = on_chain
             if on_chain.status != "SUCCESS":  # FAILED: not cancelled; UNKNOWN: it may be. Step 2 does not go out.
                 return SubmitResult(intent=intent, tx=on_chain.tx or None,
-                                    status="UNKNOWN" if on_chain.status == "UNKNOWN" else "REJECTED")
+                                    status="UNKNOWN" if on_chain.status == "UNKNOWN" else "REJECTED",
+                                    reason=f"chain step 1 {on_chain.status}")
             self._chain_cancelled.add(intent)
         body = self.wire.cancel_request(CancelFields(market_id=m, tx_id=intent, net=self.net,
                                                      account_id=self.account_id))

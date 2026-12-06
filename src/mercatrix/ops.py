@@ -104,6 +104,11 @@ def ops_canary(
     # ACCEPTED, or UNKNOWN (the order may rest, gate L4): cancel by id either way.
     cancelled = orders.cancel(intent, market)
     out(f"cancel {cancelled.status} intent {intent}")
+    if cancelled.reason:
+        out(f"cancel reason: {cancelled.reason}")
+    step1 = getattr(orders, "last_chain_result", None)  # the step-1 receipt; a tx id is public, never a key
+    if step1 is not None and step1.tx:
+        out(f"cancel step 1 tx: {step1.tx}")
     out(prism_market_link(market))
     ok = placed.status == "ACCEPTED" and cancelled.status == "ACCEPTED"
     return intent, TxResult(tx=TxId(""), status="SUCCESS" if ok else "UNKNOWN")  # unconfirmed is never success

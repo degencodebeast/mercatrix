@@ -108,6 +108,7 @@ class FakePrism:
     cancels: list[str] = field(default_factory=list)
     crossed: list[str] = field(default_factory=list)  # places that would match a resting order (must stay [])
     never_remove: set[str] = field(default_factory=set)  # orders a cancel never removes
+    cancel_error: tuple[int, str] | None = None  # CancelPredictionIntent answers this grpc-status and message
     fail_next: dict[str, list[int]] = field(default_factory=dict)  # path -> HTTP statuses for the next calls (0: ok)
     markets: list[PrismMarket] = field(default_factory=list)
     foreign: dict[MarketId, list[BookOrder]] = field(default_factory=dict)
@@ -236,6 +237,8 @@ class FakePrism:
         f = FakeOrderWire.decode_cancel(body)
         self.cancel_requests.append(ow.decode_cancel_request(body))
         self.cancels.append(f.tx_id)
+        if self.cancel_error is not None:
+            return _reply(b"", self.cancel_error[0], self.cancel_error[1])
         o = self._own.get(f.tx_id)
         if o is None:
             return _reply(w.encode_std("unknown tx_id", 5))
