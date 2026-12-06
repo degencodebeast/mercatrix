@@ -80,10 +80,16 @@ TX = TxId(f"{ACCT}@1796400000.123456789")
 HEX = INTENT.replace("-", "")
 
 
+TOPIC0 = "0x198e8911cca8847883fa59f7db0c62b3f9bac9ef1d18338d972a3e891a7c5e28"
+
+
+def _log(topic0: str = TOPIC0, intent_hex: str = HEX) -> dict[str, Any]:
+    return {"address": "0x0000000000000000000000000000000000a6f747", "data": "0x",
+            "topics": [topic0, "0x" + "0" * 24 + "a9a9ed8b5f4ab426074fddf012f7fffb4df3f9ec", "0x" + intent_hex.rjust(64, "0")]}
+
+
 def _result(result: str = "SUCCESS", logs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    return {"result": result, "status": "0x1", "logs": logs if logs is not None else [
-        {"address": "0x00000000000000000000000000000000" + "00a6b8c7", "data": "0x",
-         "topics": ["0x" + "ab" * 32, "0x" + "0" * 32 + HEX[:0] + HEX.rjust(64, "0")]}]}
+    return {"result": result, "status": "0x1", "logs": logs if logs is not None else [_log()]}
 
 
 def test_mirror_reader_asks_for_the_step1_tx_and_finds_the_intent() -> None:
@@ -103,6 +109,9 @@ def test_mirror_reader_asks_for_the_step1_tx_and_finds_the_intent() -> None:
     httpx.Response(200, json=_result(result="CONTRACT_REVERT_EXECUTED")),
     httpx.Response(200, json=_result(logs=[])),  # a result without the event
     httpx.Response(200, json=_result(logs=[{"data": "0x" + "00" * 32, "topics": ["0x" + "11" * 32]}])),  # another id
+    httpx.Response(200, json=_result(logs=[_log(topic0="0x" + "ab" * 32)])),  # another event
+    httpx.Response(200, json=_result(logs=[_log(intent_hex="01a24987c72f70be9ba5af4aac598da4")])),  # another txId
+    httpx.Response(200, json=_result(logs=[{"data": "0x" + HEX.rjust(64, "0"), "topics": [TOPIC0, "0x" + "0" * 64]}])),  # id only in data
     httpx.Response(200, content=b"not json"),
     httpx.Response(200, json=["not", "an", "object"]),
 ])
@@ -210,3 +219,18 @@ def test_canary_gives_up_at_the_cap_and_prints_why(tmp_path: Path, no_network: N
     text = "\n".join(lines)
     assert "cancel gave up waiting 9 s: the on-chain cancel is not on the mirror; step 2 not sent" in text
     assert sum(slept) == 9.0 and fake.cancels == []
+
+
+def test_the_real_b6_mirror_reply() -> None:
+    """The saved public mirror reply of a real cancelAuthorization (two logs: EVM alias and long-zero address)."""
+    import json
+
+    real = json.loads((Path(__file__).parent / "fixtures" / "mirror_authorization_canceled.json").read_text())
+    ours = IntentId("01a24987-c72f-70be-9ba5-af4aac598da4")
+    chain = _hiero(lambda r: httpx.Response(200, json=real))
+    assert chain.authorization_canceled(ours, TX) is True
+    assert chain.authorization_canceled(IntentId("01a24987-c72f-70be-9ba5-af4aac598da5"), TX) is False  # other txId
+    other = json.loads(json.dumps(real))
+    for lg in other["logs"]:
+        lg["topics"][0] = "0x" + "00" * 32  # other event
+    assert _hiero(lambda r: httpx.Response(200, json=other)).authorization_canceled(ours, TX) is False

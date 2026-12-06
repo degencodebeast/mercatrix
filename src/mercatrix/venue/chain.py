@@ -36,6 +36,8 @@ _FAILED = TxResult(tx=TxId(""), status="FAILED")
 
 CANCEL_AUTHORIZATION_SELECTOR = bytes.fromhex("40526e47")  # cancelAuthorization(uint128) [E research 07]
 TINYBARS_PER_HBAR = 100_000_000
+# keccak("AuthorizationCanceled(address,uint128)"); topic1 = the account, topic2 = the uint128 intent id [E: B6 mirror]
+AUTHORIZATION_CANCELED_TOPIC0 = "0x198e8911cca8847883fa59f7db0c62b3f9bac9ef1d18338d972a3e891a7c5e28"
 
 
 class StubChain:
@@ -279,8 +281,8 @@ class HieroChain:
     def authorization_canceled(self, intent: IntentId, step1_tx: TxId) -> bool:
         """Ticket 30: does the mirror show our step-1 contract call with the intent in its logs (the
         AuthorizationCanceled event)? One read-only GET by transaction id. 404 (not indexed yet), any other status
-        or any error: False ("not seen yet"). The event's topic hash is not pinned [I]: the check is the intent's
-        16 bytes in a log topic or data of a SUCCESS result."""
+        or any error: False ("not seen yet"). A SUCCESS result with a log whose topic0 is AuthorizationCanceled and
+        whose topic2 is exactly our intent, left-padded to 32 bytes [E: the real B6 mirror reply]."""
         if "@" not in step1_tx:
             return False
         payer, ts = str(step1_tx).split("@", 1)
@@ -291,10 +293,10 @@ class HieroChain:
             return False
         if str(data.get("result")) != "SUCCESS":
             return False
-        want = intent.replace("-", "").lower()
+        want = "0x" + intent.replace("-", "").lower().rjust(64, "0")  # topic2: the uint128 id, left-padded
         for log in data.get("logs") or []:
-            blobs = [str(log.get("data") or ""), *[str(t) for t in log.get("topics") or []]]
-            if any(want in b.lower().removeprefix("0x") for b in blobs):
+            topics = [str(t).lower() for t in log.get("topics") or []]
+            if len(topics) >= 3 and topics[0] == AUTHORIZATION_CANCELED_TOPIC0 and topics[2] == want:
                 return True
         return False
 
