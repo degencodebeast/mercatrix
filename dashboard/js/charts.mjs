@@ -306,10 +306,17 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     const last = seg[seg.length - 1];
     const reachesNow = i === segs.length - 1 && nowMs - ms(last) <= GAP_MS;
     const tail = reachesNow ? { f: liveFair ? liveFair.f : last.f, u: liveFair ? liveFair.u : last.u } : null;
-    const up = seg.map((p) => `${px(p)},${y(p.f + (p.u ?? 0))}`);
-    const dn = seg.map((p) => `${px(p)},${y(p.f - (p.u ?? 0))}`).reverse();
-    if (tail) { up.push(`${endX},${y(tail.f + (tail.u ?? 0))}`); dn.unshift(`${endX},${y(tail.f - (tail.u ?? 0))}`); }
-    if (up.length > 1) g.push(s("polygon", { points: [...up, ...dn].join(" "), style: "fill:var(--fair-band)" }));
+    // the give-or-take band, kept inside the plot (a wide band is cut at the plot edge, never drawn outside it)
+    const yb = (c) => Math.min(B, Math.max(TOP, y(c)));
+    const up = seg.map((p) => `${px(p)},${yb(p.f + (p.u ?? 0))}`);
+    const dn = seg.map((p) => `${px(p)},${yb(p.f - (p.u ?? 0))}`).reverse();
+    if (tail) { up.push(`${endX},${yb(tail.f + (tail.u ?? 0))}`); dn.unshift(`${endX},${yb(tail.f - (tail.u ?? 0))}`); }
+    if (up.length > 1) g.push(s("polygon", { class: "tl-band", points: [...up, ...dn].join(" "), style: "fill:var(--fair-band)" }));
+    else if (typeof seg[0].u === "number" && seg[0].u > 0) { // one record alone (no line to widen): its band is a bar round its fair price
+      const top = yb(seg[0].f + seg[0].u), bot = yb(seg[0].f - seg[0].u);
+      g.push(s("rect", { class: "tl-band tl-band-bar", x: px(seg[0]) - 4, y: top, width: 8, height: Math.max(1, bot - top), style: "fill:var(--fair-band);stroke:var(--fair);stroke-width:1" },
+        s("title", {}, `Fair ${cents(seg[0].f)}, give or take ${cents(seg[0].u)}`)));
+    }
     g.push(s("polyline", { "data-fair": "1", points: [...seg.map((p) => `${px(p)},${y(p.f)}`), ...(tail ? [`${endX},${y(tail.f)}`] : [])].join(" "), fill: "none", "stroke-dasharray": "6 4", "stroke-width": 1.5, style: "stroke:var(--fair)" },
       s("title", {}, fairTitle)));
   });
@@ -354,7 +361,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     edge.push({ y: y(venue.venueBid) + 4, text: `venue best bid ${cents(venue.venueBid)}${venue.seed ? " (seed)" : ""}${venue.stale ? ` as of ${venue.asOf}` : ""}` });
   }
   edge.push({ y: B - 2, text: `venue best ask: ${typeof venue?.venueAsk === "number" ? cents(venue.venueAsk) : "none"}` });
-  if (lastF) edge.push({ y: y(lastF.f) + 4, text: `FAIR ${cents(lastF.f)}${lastF.u !== undefined ? ` ±${+Number(lastF.u).toFixed(1)}` : ""}`, style: `fill:${INK};font-weight:700` });
+  if (lastF) edge.push({ y: y(lastF.f) + 4, text: `FAIR ${cents(lastF.f)}${lastF.u !== undefined ? ` ± ${cents(lastF.u)}` : ""}`, style: `fill:${INK};font-weight:700` });
   let edgeRows = 0;
   if (narrow) { // no room right of the plot: the edge facts are listed under the time axis, one per row, top price first
     const rows = [...edge].sort((a, b) => a.y - b.y);

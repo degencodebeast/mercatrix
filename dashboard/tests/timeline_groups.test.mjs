@@ -202,3 +202,24 @@ test("ghost words: a word dropped for want of room keeps its line's hover title"
   assert.ok(words.length < lines.length, `some words were dropped (${words.length} of ${lines.length})`);
   for (const title of lines) assert.match(title, /^(MOVED [↑↓] [\d.]+c|WITHDRAWN [\d.]+c)$/, "every ghost line keeps its word as a hover title, dropped or not");
 });
+
+test("fair band: a run of records draws the band polygon; a lone record draws a band bar round its dot; the label carries the unit", () => {
+  const bands = (svg) => { const out = []; walk(svg, (n) => { if (/tl-band/.test(n.attrs?.class ?? "")) out.push(n); }); return out; };
+  const run2 = [pt(1, "quote", "quote", { f: 40, u: 5, b: 38 }), pt(2, "hold", "would_cross", { f: 41, u: 5 })].map((p, i) => ({ ...p, t: new Date(T0 + i * 5000).toISOString() }));
+  const a = C.timelineSvg(run2, {}, null, null, { nowMs: T0 + 8000, mode: "PAPER" });
+  assert.ok(bands(a).some((n) => n.tag === "polygon"), "band polygon");
+  const lone = [{ ...pt(1, "hold", "would_cross"), f: 1.1, u: 11.6 }];
+  const b = C.timelineSvg(lone, {}, null, null, { nowMs: T0 + 600_000, mode: "PAPER" });
+  const bar = bands(b).find((n) => n.tag === "rect");
+  assert.ok(bar, "a lone record still shows its band");
+  assert.ok(Number(bar.attrs.height) > 20, "the bar is the band, not a dot");
+  assert.match(textOf(bar.children.find((c) => c.tag === "title")), /Fair 1\.1c, give or take 11\.6c/);
+  const labels = []; walk(b, (n) => { if (n.tag === "text") labels.push(textOf(n)); });
+  assert.ok(labels.includes("FAIR 1.1c ± 11.6c") || labels.some((t) => t === "FAIR 1.1c ± 11.6c"), labels.join("|"));
+});
+
+test("fair band: nothing is drawn outside the plot (a band wider than the plot is cut at its edge)", () => {
+  const svg = C.timelineSvg([{ ...pt(1, "hold", "x"), f: 1.1, u: 40 }, { ...pt(2, "hold", "x"), f: 1.1, u: 40 }].map((p, i) => ({ ...p, t: new Date(T0 + i * 5000).toISOString() })), {}, null, null, { nowMs: T0 + 8000, mode: "PAPER" });
+  const g = svg.xhGeom;
+  walk(svg, (n) => { if (n.tag === "polygon" && /tl-band/.test(n.attrs.class ?? "")) for (const pr of n.attrs.points.split(" ")) { const y = Number(pr.split(",")[1]); assert.ok(y >= g.TOP - 0.01 && y <= g.B + 0.01, `band point y ${y} inside ${g.TOP}..${g.B}`); } });
+});
