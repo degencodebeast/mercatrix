@@ -14,6 +14,7 @@ import { topicCount } from "./data.mjs";
 const cfg = window.MX_CONFIG;
 const POLL_MS = 10_000;
 const STALE_CHECK_MS = 5_000;
+const PAGE_OPENED_MS = Date.now(); // the page keeps its own open time: the timeline marks "you opened the page"
 let data = null;
 let view = "board";
 let hashArg = null;
@@ -55,7 +56,7 @@ function context() {
     recMissing = pick.missing && wantSeq === null;
   }
   const baseUrl = globalThis.location ? `${location.origin ?? ""}${location.pathname ?? ""}` : "";
-  return { cfg, data, run, rows, selRec, recMissing, stale: st, baseUrl, receiptsMarket: view === "receipts" ? hashArg : null };
+  return { cfg, data, run, rows, selRec, recMissing, stale: st, baseUrl, openedMs: PAGE_OPENED_MS, receiptsMarket: view === "receipts" ? hashArg : null };
 }
 
 const isStale = () => Boolean(data.status && staleness(data.status, Date.now()).stale);

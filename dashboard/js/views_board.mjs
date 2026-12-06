@@ -321,7 +321,7 @@ export function renderTimeline(ctx) {
   // the hover reading sits in the title row (it covers no label); with no pointer on the chart the row keeps its plain description
   const sub = "fair price and band, our orders with their age, one marker per decision of this market";
   const reading = h("span", { class: "small tl-read", role: "status", "aria-live": "polite" }, sub);
-  const base = { mode: ctx.cfg.MODE, nowMs: ctx.nowMs ?? Date.now(), txUrl: (tx) => hashscanTx(ctx, tx), live: row?.hasStatus ? { bid: row.ourBid, ask: row.ourAsk } : {},
+  const base = { openedMs: ctx.openedMs ?? null, startMs: Date.parse(ctx.run.config?.rec.t ?? ""), mode: ctx.cfg.MODE, nowMs: ctx.nowMs ?? Date.now(), txUrl: (tx) => hashscanTx(ctx, tx), live: row?.hasStatus ? { bid: row.ourBid, ask: row.ourAsk } : {},
     crosshairMemo: xhMemo, onReading: (text) => { reading.replaceChildren(document.createTextNode(text || sub)); } };
   const tiles = groupMarkers(pts).length;
   return h("section", { class: "sec tl", "aria-label": "Market timeline" },

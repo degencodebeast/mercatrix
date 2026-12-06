@@ -400,3 +400,8 @@ svg .ld-l.chip { fill: #fff; stroke: none; paint-order: normal; font-weight: 700
 /* M8 zone: prices outside the venue's band are shaded; the legend says why */
 svg .ld-zone { fill: var(--zone); }
 .sw.zone { background: var(--zone); width: 14px; height: 10px; }
+
+/* timeline axis marks: "start" and "you opened the page" */
+.tl .tl-mark { stroke: var(--ink2); stroke-width: 1; stroke-dasharray: 2 2; }
+.tl .tl-markword { font-size: 11px; fill: var(--ink2); }
+.tl .tl-markword.opened { font-weight: 600; fill: var(--ink); }

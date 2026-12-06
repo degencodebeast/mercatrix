@@ -248,6 +248,16 @@ export function spotsAround(ax, ay, aw, ah, w, h, steps = 6) {
   return out;
 }
 
+// The marks under the time axis: "13:58 start" (the first record of the run) and "14:16 you opened the page", each only when its time lies inside the axis.
+export function axisMarks({ t0, nowMs, openedMs, startMs }) {
+  const inside = (ms) => Number.isFinite(ms) && ms >= t0 && ms <= nowMs;
+  const hhmm = (ms) => utc(new Date(ms).toISOString()).slice(0, 5);
+  const out = [];
+  if (inside(startMs)) out.push({ kind: "start", ms: startMs, text: `${hhmm(startMs)} start` });
+  if (inside(openedMs)) out.push({ kind: "opened", ms: openedMs, text: `${hhmm(openedMs)} you opened the page` });
+  return out;
+}
+
 // Tiles: consecutive Holds of one code on a market collapse into ONE tile ("HOLD x12"). Quote, Reprice, Pull, Refuse and state records
 // always get their own tile; a different code or a different kind splits a run. Returns [{ first, last, n, kind, code }] in order.
 export function groupMarkers(points) {
@@ -422,11 +432,19 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   }
   edge.push({ y: B - 2, text: `venue best ask: ${typeof venue?.venueAsk === "number" ? cents(venue.venueAsk) : "none"}` });
   if (lastF) edge.push({ y: y(lastF.f) + 4, text: `FAIR ${cents(lastF.f)}${lastF.u !== undefined ? ` ± ${cents(lastF.u)}` : ""}`, style: `fill:${INK};font-weight:700` });
+  // marks under the axis: "start" and "you opened the page", in lanes so their words never meet
+  const axMarks = axisMarks({ t0, nowMs, openedMs: opts.openedMs, startMs: opts.startMs });
+  const placedMarks = layoutLabels(axMarks.map((m, i) => ({ id: i, x: x(m.ms), text: m.text, cls: m.kind })), { width: W });
+  const markH = placedMarks.placed.length ? 14 * placedMarks.lanes : 0;
+  for (const p of placedMarks.placed) {
+    g.push(s("line", { class: "tl-mark", x1: p.x, x2: p.x, y1: B + 8, y2: AX + 4 + p.lane * 14 }));
+    g.push(s("text", { class: `tl-markword ${p.cls}`, x: p.left, y: AX + 14 + p.lane * 14 }, p.text));
+  }
   let edgeRows = 0;
   if (narrow) { // no room right of the plot: the edge facts are listed under the time axis, one per row, top price first
     const rows = [...edge].sort((a, b) => a.y - b.y);
     edgeRows = rows.length;
-    rows.forEach((e, i) => g.push(s("text", { class: "tl-edgerow", x: L, y: AX + 18 + i * 15, ...(e.style ? { style: e.style } : {}) }, e.text)));
+    rows.forEach((e, i) => g.push(s("text", { class: "tl-edgerow", x: L, y: AX + markH + 18 + i * 15, ...(e.style ? { style: e.style } : {}) }, e.text)));
   } else for (const { y: ly, text, style } of spreadLabels(edge, TOP + 4, B + 8)) g.push(s("text", { x: R + LBL, y: ly, ...(style ? { style } : {}) }, text));
 
   // ghost words, now that every line and tile is known: each takes the first spot that touches nothing; one that fits nowhere is left to its line's title
@@ -499,7 +517,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   g.push(s("line", { x1: L, x2: R, y1: B + 8, y2: B + 8, style: `stroke:${INK}` }));
 
   // the crosshair (item 2b): lines for the pointer, snapping to our standing orders and the fair price
-  const viewH = narrow ? AX + 18 + Math.max(0, edgeRows - 1) * 15 + 10 : AX + 10; // trimmed to content: the reading moved to the title row
+  const viewH = (narrow ? AX + markH + 18 + Math.max(0, edgeRows - 1) * 15 + 10 : AX + 10 + markH); // trimmed to content: the reading moved to the title row
   const lines = [["bid", "our bid", orders.bid.standing?.price], ["ask", "our ask", orders.ask.standing?.price], ["fair", "fair", lastF?.f]]
     .filter(([, , price]) => typeof price === "number" && Number.isFinite(price)).map(([id, name, price]) => ({ id, name, price }));
   const geom = { L, R, plotL: L + 8, TOP, B, H, AX, lo, range, t0, span, lines, viewW: W, viewH, xOfMs: x };
