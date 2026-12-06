@@ -81,7 +81,11 @@ export async function loadAll(cfg, rawFetch = fetch, cache = createCache(), { ti
   if (out.status && out.status.mode && out.status.mode !== cfg.MODE) {
     out.errors.push(`mode mismatch: this page is set to ${cfg.MODE} but the agent says ${out.status.mode}`);
   }
-  out.count = out.rows.length ? out.rows.at(-1).seq : rec.status === "fulfilled" ? 0 : null;
+  // The counter is the newest sequence number READ from the topic (LIVE) or the log (PAPER): the largest seq over the rows, never the last row's,
+  // and never a pinned run record alone (a config record pinned by its number while the topic read gave nothing is not a count of the topic).
+  const maxSeq = out.rows.reduce((m, r) => Math.max(m, r.seq), 0);
+  if (cfg.MODE === "LIVE" && cfg.HCS_TOPIC_ID) out.count = cache.lastSeq > 0 ? cache.lastSeq : out.rows.length ? null : rec.status === "fulfilled" ? 0 : null;
+  else out.count = out.rows.length ? maxSeq : rec.status === "fulfilled" ? 0 : null;
   return out;
 }
 

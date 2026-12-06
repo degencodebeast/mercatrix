@@ -82,3 +82,31 @@ test("count: PAPER = newest line number of the PAPER log; a failed read gives nu
   const bad = async (u) => (u.endsWith("/records") ? json({}, false, 500) : json(REAL_STATUS));
   assert.equal((await loadAll(PAPER, bad, createCache())).count, null);
 });
+
+// Hotfix: the header counter said "1 records on Hedera" while the topic was at #11 or more.
+test("count: the largest sequence over the rows, never the last row's (a pinned run record is not the newest)", async () => {
+  const f = async (u) => (u.endsWith("/records") ? json([{ seq: 11, rec: { k: "hold" } }, { seq: 1, rec: { k: "config" } }]) : json(REAL_STATUS));
+  assert.equal((await loadAll(PAPER, f, createCache())).count, 11, "rows listed with the run's config record (seq 1) last");
+  const empty = async (u) => (u.endsWith("/records") ? json([]) : json(REAL_STATUS));
+  assert.equal((await loadAll(PAPER, empty, createCache())).count, 0, "empty as before");
+});
+
+test("count: LIVE with the run's config pinned from far back still counts the newest topic sequence", async () => {
+  const m = fakeMirror(2500, "0.0.99", { 1: { k: "config", ri: "r1", t: "2026-12-05T13:00:00Z" } });
+  const f = async (u) => (u.endsWith("/status") ? json({ ...REAL_STATUS, mode: "LIVE", config_seq: 1 }) : m.fetchFn(u));
+  const d = await loadAll(LIVE, f, createCache());
+  assert.equal(d.rows[0].seq, 1, "the pinned config is in the rows");
+  assert.equal(d.count, 2500);
+});
+
+test("count: LIVE when the topic read gave nothing but the config record was pinned by its number: no count (null), never 1", async () => {
+  const msg = Buffer.from(JSON.stringify({ k: "config", ri: "r1", t: "2026-12-05T13:00:00Z" })).toString("base64");
+  const f = async (u) => {
+    if (u.endsWith("/status")) return json({ ...REAL_STATUS, mode: "LIVE", config_seq: 1 });
+    if (/\/topics\/0\.0\.99\/messages\/1$/.test(new URL(u).pathname)) return json({ sequence_number: 1, consensus_timestamp: "1.0", message: msg });
+    return json({ messages: [], links: { next: null } });
+  };
+  const d = await loadAll(LIVE, f, createCache());
+  assert.deepEqual(d.rows.map((r) => r.seq), [1], "only the pinned record");
+  assert.equal(d.count, null);
+});
