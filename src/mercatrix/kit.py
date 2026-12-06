@@ -163,7 +163,7 @@ def human_status(at: datetime, data: dict[str, object], now: datetime, color: bo
             ours = [f"{w} {c}" for w, k in (("bid", "our_bid"), ("ask", "our_ask")) if (c := cents_of(m.get(k), 1 / 10_000)) is not None]
             parts.append("our orders: " + (", ".join(ours) if ours else "none"))
             if m.get("last_kind"):
-                parts.append(f"last: {m['last_kind']}" + (f" ({m['last_code']})" if m.get("last_code") else "") + f", {age}s ago")
+                parts.append(f"last: {m['last_kind']}" + (f" ({m['last_code']})" if m.get("last_code") else ""))
             if m.get("pulled"):
                 parts.append("PULLED")
             lines.append("  " + "  ".join(parts))

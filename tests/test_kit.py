@@ -229,7 +229,7 @@ def test_status_human_summary(kit_env: Path, capsys: pytest.CaptureFixture[str])
     assert "open orders: 2" in lines
     row = next(x for x in lines if x.strip().startswith("12345678"))
     assert "HBAR above 30c" in row and "fair 33.5c \u00b15c" in row and "our orders: bid 28c" in row
-    assert "last: reprice (quote)" in row
+    assert "last: reprice (quote)" in row and "ago" not in row  # the snapshot age is in the header only
     bare = next(x for x in lines if x.strip().startswith("99999999"))
     assert "fair" not in bare and "last:" not in bare  # nothing invented
 
