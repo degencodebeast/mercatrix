@@ -62,3 +62,9 @@ test("Markets cards are easy to read: ink labels in bold, larger values, a firm 
   assert.match(css, /\.mkt-card dl\.kv dd\s*\{[^}]*font-size:\s*15\.5px/);
   assert.match(css, /\.mkt-card\s*\{[^}]*border-top:\s*3px solid var\(--ink\)/);
 });
+
+test("the market question in a ladder title is ink, bold and larger, not a grey side note", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  assert.match(css, /\.ladder h3 > \.small\s*\{[^}]*font-size:\s*15px[^}]*font-weight:\s*600[^}]*color:\s*var\(--ink\)/);
+});
