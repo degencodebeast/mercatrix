@@ -385,11 +385,12 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   const lanes = laid.lanes;
   // a big Hold tile says its time span under it ("04:20 to 06:48"): lanes are then spaced wider so the span meets no tile of the lane below
   const spanOf = (m) => (m.t.kind === "hold" && m.t.n + m.extra >= 10 ? `${utc(m.t.first.t).slice(0, 5)} to ${utc((m.merged.length ? m.merged[m.merged.length - 1].last : m.t.last).t).slice(0, 5)}` : null);
-  const PITCH = mk.some((m) => spanOf(m)) ? 32 : 22;
+  const PITCH = mk.some((m) => spanOf(m)) ? 36 : 22;
   const TOP = 14 + lanes * PITCH + 8, H = 96, B = TOP + H, AX = B + 32;
+  const span0 = (m) => Boolean(spanOf(m)); // a tile with a time span keeps its own row for it
   const tileX = (m) => m.left, tileY = (m) => 8 + m.lane * PITCH;
   // everything drawn inside the plot that a label must stay clear of: boxes {x, y, w, h}
-  const obst = mk.map((m) => ({ x: tileX(m), y: tileY(m), w: m.w, h: spanOf(m) ? 28 : 18 }));
+  const obst = mk.map((m) => ({ x: tileX(m), y: tileY(m), w: m.w, h: spanOf(m) ? 33 : 18 }));
   obst.push({ x: R - 1, y: TOP - 6, w: 2, h: B - TOP + 14 }); // the NOW edge
   const ghostItems = [];
 
@@ -488,10 +489,10 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   if (lastF) edge.push({ y: y(lastF.f) + 4, text: `FAIR ${cents(lastF.f)}${lastF.u !== undefined ? ` ± ${cents(lastF.u)}` : ""}`, style: `fill:${INK};font-weight:700` });
   // marks under the axis: "start" and "you opened the page", in lanes so their words never meet
   const axMarks = axisMarks({ t0, nowMs, openedMs: opts.openedMs, startMs: opts.startMs });
-  const placedMarks = layoutLabels(axMarks.map((m, i) => ({ id: i, x: x(m.ms), text: m.text, cls: m.kind })), { width: W });
+  const placedMarks = layoutLabels(axMarks.map((m, i) => ({ id: i, x: x(m.ms), text: m.text, cls: m.kind })), { width: R }); // the words stay left of the NOW edge: the depth note and the NOW label are there
   const markH = placedMarks.placed.length ? 14 * placedMarks.lanes : 0;
   for (const p of placedMarks.placed) {
-    g.push(s("line", { class: "tl-mark", x1: p.x, x2: p.x, y1: B + 8, y2: AX + 4 + p.lane * 14 }));
+    g.push(s("line", { class: "tl-mark", x1: p.x, x2: p.x, y1: AX, y2: AX + 4 + p.lane * 14 })); // starts under the time labels, never through one
     g.push(s("text", { class: `tl-markword ${p.cls}`, x: p.left, y: AX + 14 + p.lane * 14 }, p.text));
   }
   let edgeRows = 0;
@@ -561,11 +562,11 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
       s("rect", { x: rx, y: ry, width: m.w, height: 18, "stroke-width": 1, style: `fill:var(--board);stroke:${edgeColour}` }),
       s("text", { x: rx + m.w / 2, y: ry + 13, "text-anchor": "middle", style: `fill:${textColour};font-weight:700` }, word));
     if (onPick) a.addEventListener("click", () => onPick(newest.seq));
-    dropLines.push(s("line", { class: "tile-drop", x1: m.cx, x2: m.cx, y1: ry + 18, y2: B, "stroke-dasharray": "2 3", style: `stroke:${INK2};stroke-opacity:0.5` }));
-    if (sel) dropLines.push(s("line", { class: "tile-sel-line", x1: m.cx, x2: m.cx, y1: ry + 18, y2: B, "stroke-width": 2, style: "stroke:var(--ink)" }));
+    dropLines.push(s("line", { class: "tile-drop", x1: m.cx, x2: m.cx, y1: ry + (span0(m) ? 34 : 18), y2: B, "stroke-dasharray": "2 3", style: `stroke:${INK2};stroke-opacity:0.5` }));
+    if (sel) dropLines.push(s("line", { class: "tile-sel-line", x1: m.cx, x2: m.cx, y1: ry + (span0(m) ? 34 : 18), y2: B, "stroke-width": 2, style: "stroke:var(--ink)" }));
     tileEls.push(a);
     const span = spanOf(m);
-    if (span) spanEls.push(s("text", { class: "tl-span", x: rx + m.w / 2, y: ry + 28, "text-anchor": "middle", style: "font-size:10px" }, span));
+    if (span) spanEls.push(s("text", { class: "tl-span", x: rx + m.w / 2, y: ry + 31, "text-anchor": "middle", style: "font-size:10px" }, span));
   }
   g.push(...dropLines, ...tileEls, ...spanEls);
 
