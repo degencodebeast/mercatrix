@@ -248,41 +248,51 @@ const SOURCE_NAMES = { chainlink: "Chainlink", deribit: "Deribit", polymarket: "
 const parts = (o, names, fmt = String) => Object.entries(o).map(([k, v]) => `${names[k] ?? k} ${fmt(v, k)}`).join(" \u00b7 ");
 const POLICY_ROWS = [
   ["mode", "Mode", (v) => String(v), "PAPER: simulated own orders. LIVE: real orders."],
-  ["cap", "Max funds in use", usd, "The most money the agent may have in open orders at once."],
+  ["cap", "Money limit", usd, "The most it may use across all markets."],
   ["unit", "Order size", usd, "The size of one order."],
-  ["inv", "Max position per market", usd, "The most the agent may hold in one market."],
-  ["sls", "Session loss stop", usd, "Past a set share of this, the agent only reduces what it holds. At the full value it stops."],
-  ["dls", "Daily loss stop", usd, "The most the agent may lose in one day."],
-  ["dmin", "Minimum half-spread", (v) => `${v} (${+(v * 100).toFixed(2)}c)`, "The smallest gap between the fair price and our bid or ask, in probability points."],
+  ["inv", "Most it may hold per market", usd, "The most it may hold in one market."],
+  ["sls", "Loss limit per session", usd, "If reached, we cancel all orders until the next session. Past a set share of it, we only reduce what we hold."],
+  ["dls", "Loss limit per day", usd, "The most the agent may lose in one day."],
+  ["dmin", "Distance from fair price", (v) => `${v} (${+(v * 100).toFixed(2)}c)`, "Our bid and ask stay at least this far from the fair price, in probability points."],
   ["tick", "Check interval", secs, "How often the agent reads the markets and decides."],
   ["stale", "Price data max age before pulling quotes", secs, "When a reference price is older than this, the agent pulls its quotes."],
   ["sw", "Max price age per source", (o) => parts(o, SOURCE_NAMES, secs), "How old a price from each source may be before it counts as stale."],
   ["trips", "Safety stops before HALT", (v) => String(v), "Safety stops are counted since the last restart. At this count the agent halts."],
-  ["take", "Take path live", (v) => (v ? "on" : "off"), "Off: the agent never sends a take order. It only places waiting orders."],
-  ["llm", "Max AI spend", usd, "The most the AI may cost the agent."],
+  ["take", "Taking orders", (v) => (v ? "on" : "off"), "Off: the agent never sends a take order. It only places waiting orders."],
+  ["llm", "AI spending limit", usd, "The most the AI may cost the agent."],
   ["ewma", "Volatility estimate settings", (o) => parts(o, { s0: "start", hl: "half-life", fl: "floor" }, (v, k) => (k === "hl" ? secs(v) : String(v))), "How fast the agent forgets old price moves."],
   ["pr", "Fair-price uncertainty settings", (o) => parts(o, { sf: "floor", ar: "age rate", hl: "half-life", ab: "basis", s1: "one source", wf: "weight floor" }, (v, k) => (k === "hl" ? secs(v) : String(v))), "How wide the give-or-take around the fair price is."],
-  ["seed", "Venue seed accounts", (v) => (Array.isArray(v) ? v.join(", ") : String(v)), "Prism's own accounts (Seed accounts, from the Policy). The agent never takes their orders."],
+  ["seed", "Prism\u2019s starting accounts", (v) => (Array.isArray(v) ? v.join(", ") : String(v)), "Prism\u2019s own Seed accounts, from the Policy. We never trade against them. We note when their orders are far from our fair price."],
   ["prism", "Prism contract", (v) => String(v), "The venue contract the agent trades on."],
   ["usdc", "USDC token", (v) => String(v), "The token the agent trades with."],
 ];
 const flatValue = (v) => (v !== null && typeof v === "object" ? JSON.stringify(v) : String(v));
-export function policyRows(cfg) {
+// Live state beside a limit, read from the NEWEST /status. A value the status lacks is left out: no row text, never a made-up number.
+const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+const LIVE = { cap: ["In use now", "capital_used_usd"], dls: ["Lost so far today", "loss_today_usd"], llm: ["Spent", "llm_spent_usd"] };
+export function policyRows(cfg, status = null) {
   const known = new Set(POLICY_ROWS.map(([k]) => k));
-  const rows = POLICY_ROWS.filter(([k]) => k in cfg).map(([key, name, fmt, meaning]) => ({ key, name, value: fmt(cfg[key]), meaning }));
-  for (const [key, v] of Object.entries(cfg)) if (!known.has(key)) rows.push({ key, name: key, value: flatValue(v), meaning: "" });
+  const liveOf = (key) => { const [label, field] = LIVE[key] ?? []; const v = field ? num(status?.[field]) : null; return v === null ? null : `${label}: USD ${v}`; };
+  const rows = POLICY_ROWS.filter(([k]) => k in cfg).map(([key, name, fmt, meaning]) => ({ key, name, value: fmt(cfg[key]), meaning, live: liveOf(key) }));
+  for (const [key, v] of Object.entries(cfg)) if (!known.has(key)) rows.push({ key, name: key, value: flatValue(v), meaning: "", live: null });
   return rows;
 }
 
 export function renderPolicy(ctx) {
   const rec = ctx.run.config?.rec;
   const cfg = rec?.cfg ?? null;
+  const status = ctx.data?.status ?? null;
+  const at = status ? Date.parse(status.at) : NaN;
+  const age = Number.isFinite(at) ? `status ${Math.max(0, Math.round(((ctx.nowMs ?? Date.now()) - at) / 1000))} s old` : null;
   return h("div", {},
     h("div", { class: "sec-head" }, h("h2", {}, "Policy"), h("span", { class: "small" }, "the limits the agent runs under, from its config record")),
     rec ? h("p", { class: "polhash" }, "Full policy hash ", h("span", { class: "mono" }, rec.ph), copyBtn(rec.ph)) : h("p", { class: "banner" }, "No config record yet, so no policy to show."),
+    cfg && age ? h("p", { class: "small", "data-status-age": "1" }, `Live state beside the limits comes from the newest status (${age}).`) : null,
     cfg ? h("div", { class: "scroll" }, h("table", { class: "t policy" }, h("thead", {}, h("tr", {}, ["Setting", "Value", "What it means"].map((c) => h("th", {}, c)))),
-      h("tbody", {}, policyRows(cfg).map((r) => h("tr", { "data-key": r.key },
-        h("td", {}, r.name, " ", h("span", { class: "mono small polkey" }, r.key)), h("td", { class: "polval" }, r.value), h("td", { class: "small" }, r.meaning)))))) : null);
+      h("tbody", {}, policyRows(cfg, status).map((r) => h("tr", { "data-key": r.key },
+        h("td", {}, r.name, " ", h("span", { class: "mono small polkey" }, r.key)),
+        h("td", { class: "polval" }, r.value, r.live ? h("div", { class: "small pollive" }, r.live) : null),
+        h("td", { class: "small" }, r.meaning)))))) : null);
 }
 
 // "What this proves": the drawer text, as its own view (spec 1.4 #7).

@@ -25,9 +25,9 @@ test("policy rows: every cfg key has one row with its plain name, value, meaning
 
 test("policy rows: the plain names and meanings from the merged list", () => {
   const t = textOf(renderPolicy(mk(CFG)));
-  for (const w of ["Max funds in use", "Order size", "Max position per market", "Session loss stop", "Daily loss stop", "Minimum half-spread", "Check interval",
-    "Price data max age before pulling quotes", "Max price age per source", "Safety stops before HALT", "Take path live", "Max AI spend", "Volatility estimate settings",
-    "Fair-price uncertainty settings", "Venue seed accounts", "Prism contract", "USDC token"]) assert.ok(t.includes(w), w);
+  for (const w of ["Money limit", "Order size", "Most it may hold per market", "Loss limit per session", "Loss limit per day", "Distance from fair price", "Check interval",
+    "Price data max age before pulling quotes", "Max price age per source", "Safety stops before HALT", "Taking orders", "AI spending limit", "Volatility estimate settings",
+    "Fair-price uncertainty settings", "Prism\u2019s starting accounts", "Prism contract", "USDC token"]) assert.ok(t.includes(w), w);
 });
 
 test("policy rows: every value comes from the Policy summary, never typed in the view", () => {
@@ -45,7 +45,7 @@ test("policy rows: the loss-stop meaning names no number it does not have; the t
   const rows = policyRows(CFG);
   const sls = rows.find((r) => r.key === "sls").meaning;
   assert.ok(!/\d/.test(sls), "no hard-coded fraction in the meaning");
-  assert.match(sls, /only reduces what it holds/);
+  assert.match(sls, /we only reduce what we hold/);
   assert.match(rows.find((r) => r.key === "take").meaning, /never sends a take order/);
   assert.match(rows.find((r) => r.key === "trips").meaning, /since the last restart/);
 });
@@ -63,4 +63,36 @@ test("policy rows: no config record shows the banner and no rows; the full hash 
   const none = textOf(renderPolicy({ run: { config: null } }));
   assert.match(none, /No config record yet/);
   assert.ok(textOf(renderPolicy(mk(CFG))).includes("f".repeat(64)));
+});
+
+const statusOf = (over = {}) => ({ trading_state: "ACTIVE", at: "2026-12-05T14:00:00Z", capital_used_usd: 2.5, loss_today_usd: 0.75, llm_spent_usd: 0.27, ...over });
+const withStatus = (status, nowMs = Date.parse("2026-12-05T14:00:08Z")) => ({ ...mk(CFG), data: { status }, nowMs });
+
+test("policy live state: In use now, Lost so far today and Spent come from the newest status, with its age", () => {
+  const el = renderPolicy(withStatus(statusOf()));
+  const t = textOf(el);
+  assert.match(t, /In use now: USD 2\.5/);
+  assert.match(t, /Lost so far today: USD 0\.75/);
+  assert.match(t, /Spent: USD 0\.27/);
+  assert.match(t, /status 8 s old/);
+  const other = textOf(renderPolicy(withStatus(statusOf({ capital_used_usd: 1.25, loss_today_usd: 3, llm_spent_usd: 4 }))));
+  for (const w of ["In use now: USD 1.25", "Lost so far today: USD 3", "Spent: USD 4"]) assert.ok(other.includes(w), w);
+  assert.ok(!other.includes("2.5"), "nothing from the first status leaks in");
+  const rows = Object.fromEntries(policyRows(CFG, statusOf()).map((r) => [r.key, r.live]));
+  assert.equal(rows.cap, "In use now: USD 2.5"); assert.equal(rows.dls, "Lost so far today: USD 0.75"); assert.equal(rows.llm, "Spent: USD 0.27");
+  assert.equal(rows.sls, null, "the status has no session loss, so none is shown");
+});
+
+test("policy live state: a field the status lacks shows nothing; no status shows no live line and no age", () => {
+  const rows = Object.fromEntries(policyRows(CFG, statusOf({ loss_today_usd: undefined, llm_spent_usd: "x" })).map((r) => [r.key, r.live]));
+  assert.equal(rows.cap, "In use now: USD 2.5");
+  assert.equal(rows.dls, null); assert.equal(rows.llm, null);
+  const none = textOf(renderPolicy({ ...mk(CFG), data: { status: null } }));
+  assert.ok(!/In use now|Lost so far|Spent:|status \d+ s old/.test(none));
+  assert.ok(policyRows(CFG, null).every((r) => r.live === null));
+});
+
+test("policy: no tick band row and no judge-try cap row (neither is read from data)", () => {
+  const t = textOf(renderPolicy(withStatus(statusOf())));
+  assert.ok(!/Prices Prism allows|5c to 95c|Judge-try|AI spending limit for tests/.test(t));
 });

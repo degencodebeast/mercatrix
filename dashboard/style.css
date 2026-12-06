@@ -345,3 +345,4 @@ table.t .flap { vertical-align: middle; }
 .tl svg .xh-readout { display: none; }
 .tl .tl-read { color: var(--ink); font-weight: 600; }
 .tl .tl-edgerow { font-size: 12px; fill: var(--ink2); }
+.policy .pollive { color: var(--ink2); font-weight: 600; }
