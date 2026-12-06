@@ -145,6 +145,8 @@ def human_status(at: datetime, data: dict[str, object], now: datetime, color: bo
     if isinstance(data.get("breaker_trips"), int):
         stops.append(f"breaker trips {data['breaker_trips']}")
     if state is not None or stops:
+        if state not in (None, "ACTIVE") and not data.get("cause"):
+            stops.insert(0, "see state")  # not ACTIVE with no cause: never say "none"
         lines.append("safety stops: " + (", ".join(stops) if stops else "none"))
     if isinstance(data.get("open_orders"), int):
         lines.append(f"open orders: {data['open_orders']}")

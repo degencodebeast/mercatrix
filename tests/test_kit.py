@@ -240,3 +240,14 @@ def test_status_human_colour_only_when_asked() -> None:
     at = datetime(2026, 12, 6, 3, 0, 0, tzinfo=UTC)
     assert "\x1b[31m" in kit.human_status(at, {"trading_state": "HALTED"}, at, color=True)
     assert "\x1b" not in kit.human_status(at, {"trading_state": "HALTED"}, at, color=False)
+
+
+def test_status_human_safety_stops_never_says_none_when_not_active() -> None:
+    from datetime import UTC, datetime
+
+    at = datetime(2026, 12, 6, 3, 0, 0, tzinfo=UTC)
+    assert "safety stops: see state" in kit.human_status(at, {"trading_state": "HALTED"}, at)
+    assert "safety stops: see state, breaker trips 0" in kit.human_status(
+        at, {"trading_state": "HALTED", "breaker_trips": 0}, at)
+    assert "safety stops: none" in kit.human_status(at, {"trading_state": "ACTIVE"}, at)
+    assert "safety stops: cause daily_loss" in kit.human_status(at, {"trading_state": "HALTED", "cause": "daily_loss"}, at)
