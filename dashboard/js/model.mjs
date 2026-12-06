@@ -401,7 +401,35 @@ export function pickRecord(decisions, want) {
 
 // A market row as the record saw it: fair price, band, our orders and pull come from the record. Other orders were not recorded.
 export function rowAtRecord(row, rec) {
-  return { ...row, fair: rec.f ?? null, u: rec.u ?? null, ourBid: rec.b ?? null, ourAsk: rec.a ?? null, pulled: rec.k === "pull", foreign: [], stale: false };
+  return { ...row, fair: rec.f ?? null, u: rec.u ?? null, ourBid: rec.b ?? null, ourAsk: rec.a ?? null, pulled: rec.k === "pull", foreign: [], stale: false,
+    hasBook: false, venueBid: null, venueAsk: null, seed: false, held: heldOf(rec), cancelled: cancelledIn([{ seq: row.last?.seq ?? 0, rec }]) };
+}
+
+// Orders held back, from one record: "<side> held: <code>" (one side, the executor wording) or "not sent: <code>" (both). The side's
+// price is the record's own b or a when it carries one; the executor drops a held side's price, so it is often null.
+export function heldOf(rec) {
+  const why = String(rec?.why ?? "");
+  const out = [];
+  for (const m of why.matchAll(/(?:^|;\s*)(bid|ask) held: (\w+)/g)) {
+    const v = rec[m[1] === "bid" ? "b" : "a"];
+    out.push({ side: m[1], price: isNum(v) ? v : null, code: m[2] });
+  }
+  const whole = /(?:^|;\s*)not sent: (\w+)/.exec(why);
+  if (!out.length && whole) out.push({ side: null, price: null, code: whole[1] });
+  return out;
+}
+
+// Our newest cancelled order that names a price ("cancelled bid 25c"), from decisions of one market. Null when none does.
+export function cancelledIn(decisions) {
+  for (let i = decisions.length - 1; i >= 0; i--) {
+    const { seq, rec } = decisions[i];
+    const why = String(rec.why ?? "");
+    const named = /(?:^|\s)cancelled ([^;]*)/.exec(why);
+    if (!named || !(rec.rph === "cancel" || why.startsWith("cancelled "))) continue;
+    const hits = [...named[1].matchAll(/\b(bid|ask)\s+(\d+(?:\.\d+)?)c/g)];
+    if (hits.length) { const m = hits[hits.length - 1]; return { side: m[1], price: Number(m[2]), seq }; }
+  }
+  return null;
 }
 
 // L2: which views redraw their body on a poll. try and rules keep their page (the visitor may be typing or reading
@@ -446,6 +474,9 @@ export function boardRows(status, decisions, st = { stale: false, asOf: null }) 
       foreign: foreign.map(([p, usd, seed]) => ({ price: microsToCents(p), usd, seed })),
       last,
       hasStatus: m !== null,
+      hasBook: m !== null,
+      held: heldOf(last?.rec),
+      cancelled: cancelledIn(decisions.filter((d) => d.rec.m === id)),
       stale: m !== null && st.stale,
       asOf: st.asOf,
     };

@@ -4,7 +4,7 @@ import {
   ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
   shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps,
 } from "./model.mjs";
-import { ladderSvg, timelineSvg } from "./charts.mjs";
+import { ladderView, timelineSvg } from "./charts.mjs";
 import { liveNotes } from "./live.mjs";
 
 const TICKERS = ["BTC", "ETH", "HBAR", "SAUCE", "SOL", "FED"];
@@ -157,7 +157,7 @@ export function renderLadder(ctx) {
   const row = ctx.rows.find((r) => r.market === m);
   if (!row) return h("div", {});
   return h("section", { class: "sec", "aria-label": "Decision ladder" },
-    h("div", { class: "sec-head" }, h("h2", {}, "Decision ladder"), h("span", { class: "small" }, "F dashed, shaded band is the give-or-take, thick rails are our orders, dots are other orders (ring = seed)")),
+    h("div", { class: "sec-head" }, h("h2", {}, `Now: ${ticker(row.title, row.market)} order ladder`)),
     h("div", { class: "ladders" }, ladderCard(ctx, row, true)));
 }
 
@@ -322,7 +322,7 @@ function ladderCard(ctx, row, auto) {
       r.last ? h("span", { class: ACCENT_KINDS.has(r.last.rec.k) ? "accent" : "" }, kindWord(r.last.rec.k)) : null),
     r.stale ? h("p", { class: "small accent" }, `As of ${r.asOf ?? "unknown time"} UTC, not current`) : null,
     past ? h("p", { class: "small accent" }, `At record #${sel.seq}, ${fmtTime(sel.rec.t)} UTC. Other orders were not recorded.`) : null,
-    r.hasStatus || r.fair !== null ? ladderSvg(r, { auto }) : h("p", { class: "small" }, "No price data for this market yet."));
+    r.hasStatus || r.fair !== null ? ladderView(r, { auto }) : h("p", { class: "small" }, "No price data for this market yet."));
 }
 
 // One card per market: what the venue and we quote, the fair price, the rule read with its references, the last decision.
@@ -345,7 +345,7 @@ function marketCard(ctx, row) {
 
 export function renderLadders(ctx) {
   return h("section", { class: "sec", "aria-label": "Markets" },
-    h("div", { class: "sec-head" }, h("h2", {}, "Markets"), h("span", { class: "small" }, "one card per market. F dashed, shaded band is the give-or-take, thick rails are our orders, dots are other orders (ring = seed)")),
+    h("div", { class: "sec-head" }, h("h2", {}, "Markets"), h("span", { class: "small" }, "one card per market")),
     h("div", { class: "mkt-cards" }, ctx.rows.length ? ctx.rows.map((row) => marketCard(ctx, row)) : h("p", { class: "small" }, "No market yet.")));
 }
 

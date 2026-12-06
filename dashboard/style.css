@@ -4,6 +4,7 @@
   --page: #ECECE8; --paper: #FAFAF7; --ink: #15171A; --ink2: #4A4F55; --rule: #C4C6C1;
   --board: #17191C; --board-edge: #17191C; --board-rule: #2E3135; --board-sel: #2F3337; --tile: #2A2D31; --tile-edge: #2A2D31;
   --hinge: #0B0C0D; --flap-ch: #F3F2EC; --flap-accent: #FF9248; --flap-sub: #B9BDC2; --flap-dim: #959BA1;
+  --fair: #1D5FCC; --fair-band: rgba(29,95,204,0.13); --ours: #B26B00; --book: #7445C4;
   --accent: #A33F0A; --band: rgba(21,23,26,0.09); --zone: rgba(21,23,26,0.16); --diff: rgba(163,63,10,0.12);
   --focus: #15171A; --focus-in: #FFFFFF;
   --font: "Archivo", "Helvetica Neue", Arial, system-ui, sans-serif;
@@ -14,6 +15,7 @@
   :root {
     --page: #0F1012; --paper: #17191C; --ink: #EDEDE8; --ink2: #A9AEB4; --rule: #373A3F;
     --board: #1C1F22; --board-edge: #7E838A; --board-rule: #34383D; --board-sel: #2A2E33; --tile: #33373C; --tile-edge: #7E838A;
+    --fair: #79AEFF; --fair-band: rgba(121,174,255,0.16); --ours: #F4B740; --book: #B996FF;
     --hinge: #0F1012; --flap-dim: #A3A8AE; --accent: #FF9A55; --band: rgba(237,237,232,0.11); --zone: rgba(237,237,232,0.18);
     --diff: rgba(255,154,85,0.16); --focus: #F3F2EC; --focus-in: #0F1012;
   }
@@ -101,6 +103,23 @@ h1, h2, h3, p { margin: 0; }
 .ladders { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 560px)); gap: 22px 26px; }
 .ladder h3 { font-size: 15px; font-weight: 700; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .ladder svg { width: 100%; height: auto; display: block; }
+.ld-line { margin: 2px 0 4px; color: var(--ink2); }
+.ld-note { font-size: 12.5px; color: var(--ink2); margin: 4px 0; }
+.ld-legend { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12px; color: var(--ink2); }
+.ld-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 14px; height: 10px; box-sizing: border-box; }
+.sw.fair { height: 0; border-top: 2px dashed var(--fair); } .sw.band { background: var(--fair-band); } .sw.ours { background: var(--ours); width: 6px; }
+.sw.held { border: 2px dashed var(--ours); } .sw.cancelled { height: 0; border-top: 2px solid var(--ink2); }
+.sw.ring, .sw.ring.seed { width: 11px; height: 11px; border: 2px solid var(--book); border-radius: 50%; } .sw.ring.seed { background: var(--fair-band); }
+svg .ld-band { fill: var(--fair-band); } svg .ld-axis { stroke: var(--ink); stroke-width: 1.5; } svg .ld-tick { stroke: var(--ink2); }
+svg .ld-fair { stroke: var(--fair); stroke-width: 2; stroke-dasharray: 5 4; } svg .ld-ours { fill: var(--ours); }
+svg .ld-held { fill: none; stroke: var(--ours); stroke-width: 2; stroke-dasharray: 4 3; }
+svg .ld-cx { stroke: var(--ink2); stroke-width: 2; fill: none; }
+svg .ld-ring { fill: var(--paper); stroke: var(--book); stroke-width: 2.2; } svg .ld-ring.seed { fill: var(--fair-band); }
+svg .ld-lead { stroke: var(--ink2); stroke-opacity: 0.35; stroke-width: 1; }
+svg .ld-l { font-size: 14px; font-weight: 600; fill: var(--ink); } svg .ld-l.fair { fill: var(--fair); } svg .ld-l.ours, svg .ld-l.held { fill: var(--ours); }
+svg .ld-l.cancelled, svg .ld-l.band { fill: var(--ink2); font-weight: 500; } svg .ld-l.ring { fill: var(--book); }
+svg .ld-tl { font-size: 12px; }
 .pulled-badge { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--accent); border: 1px solid var(--accent); padding: 1px 6px; }
 svg text { font-family: var(--font); fill: var(--ink2); font-size: 11px; font-variant-numeric: tabular-nums; }
 svg .ink { stroke: var(--ink); } svg .acc { stroke: var(--accent); fill: var(--accent); }

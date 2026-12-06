@@ -32,13 +32,18 @@ test("390: ladder text is enlarged so the drawing, scaled to fit, stays readable
   assert.equal(rule(".ladder svg"), "");
 });
 
-test("ladder: a fair label near 0c stays inside the viewBox", async () => {
-  const { installFakeDom } = await import("./helpers.mjs");
+test("ladder: labels at both price edges stay inside the viewBox", async () => {
+  const { installFakeDom, walk } = await import("./helpers.mjs");
   installFakeDom();
   const { ladderSvg } = await import("../js/charts.mjs");
-  const svg = ladderSvg({ fair: 1.1, u: 7.5, foreign: [], title: "t", market: "m" });
-  const [, , , h] = svg.attrs.viewBox.split(" ").map(Number);
-  assert.ok(h >= 292, `viewBox height ${h} cuts the give-or-take label at y ~282`);
+  const svg = ladderSvg({ fair: 1.1, u: 7.5, ourBid: 99, foreign: [{ price: 100, usd: 1, seed: true }], title: "t", market: "m" });
+  const [, , w, hgt] = svg.attrs.viewBox.split(" ").map(Number);
+  walk(svg, (n) => {
+    if (n.tag !== "text" || !/ld-l/.test(n.attrs.class ?? "")) return;
+    const text = n.children.map((c) => c.text).join("");
+    assert.ok(Number(n.attrs.x) >= 0 && Number(n.attrs.x) + text.length * 8.2 <= w + 0.01, `${text} inside width`);
+    assert.ok(Number(n.attrs.y) <= hgt, `${text} inside height`);
+  });
 });
 
 test("tables: code cells never break mid-word", () => {

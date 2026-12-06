@@ -1,6 +1,6 @@
 // SVG ladder (1.4 #1) and timeline (1.4 #2). Drawn from rows built by model.mjs; all text via text nodes.
-import { s } from "./dom.mjs";
-import { cents, kindWord, ACCENT_KINDS, orderLines, ageText, probToCents } from "./model.mjs";
+import { h, s } from "./dom.mjs";
+import { cents, kindWord, ACCENT_KINDS, orderLines, ageText, probToCents, plainReason } from "./model.mjs";
 import { utc } from "./dom.mjs";
 import { crosshairLayer, wireCrosshair, marksOf } from "./crosshair.mjs";
 
@@ -9,55 +9,119 @@ const INK2 = "var(--ink2)";
 const ACC = "var(--accent)";
 const KIND_LETTER = { quote: "Q", reprice: "R", hold: "H", refuse: "X", pull: "P", take: "T", state: "S" };
 
-// One Decision ladder: vertical 0-100c axis, F dashed, u band shaded, our bid/ask rails, other orders as dots.
-export function ladderSvg(row, { auto = false } = {}) {
-  const L = 52, R = 340, T = 12, B = 268;
-  // auto: the axis fits the prices on show (fair with its band, our orders, other orders), never narrower than 10c
-  let lo = 0, hi = 100;
-  if (auto) {
-    const vals = [];
-    if (typeof row.fair === "number") vals.push(row.fair + (row.u ?? 0), row.fair - (row.u ?? 0));
-    for (const v of [row.ourBid, row.ourAsk, ...(row.foreign ?? []).map((o) => o.price)]) if (typeof v === "number") vals.push(v);
-    if (vals.length) {
-      lo = Math.max(0, Math.floor(Math.min(...vals) - 3));
-      hi = Math.min(100, Math.ceil(Math.max(...vals) + 3));
-      if (hi - lo < 10) { const mid = (hi + lo) / 2; lo = Math.max(0, Math.round(mid - 5)); hi = Math.min(100, lo + 10); lo = Math.max(0, hi - 10); }
-    }
+// --- horizontal ladder (design 4d item 1) ------------------------------------------------------------------
+// One price axis in cents. Every mark carries its own short label. Labels sit in lanes above the axis, so none overlap.
+const LW = 480, PAD = 30, LANE_H = 20, CHAR_W = 8.2, LD_GAP = 8;
+
+// Pure: place labels left to right. Each takes the first lane where its x range meets no other label (gap included) and stays inside 0..width.
+export function layoutLabels(items, { width = LW, charW = CHAR_W, gap = LD_GAP } = {}) {
+  const placed = [];
+  for (const it of [...items].sort((a, b) => a.x - b.x)) {
+    const w = it.text.length * charW;
+    const left = Math.max(0, Math.min(it.x - w / 2, width - w));
+    let lane = 0;
+    while (placed.some((p) => p.lane === lane && left < p.right + gap && p.left < left + w + gap)) lane++;
+    placed.push({ ...it, left, right: left + w, lane });
   }
-  const range = hi - lo;
-  const y = (c) => T + ((hi - Math.max(lo, Math.min(hi, c))) / range) * (B - T);
-  const g = [];
-  const tickStep = range > 40 ? 25 : range > 20 ? 10 : range > 10 ? 5 : 2;
-  const ticks = auto ? [] : [0, 25, 50, 75, 100];
-  if (auto) for (let t = Math.ceil(lo / tickStep) * tickStep; t <= hi; t += tickStep) ticks.push(t);
-  for (const t of ticks) {
-    g.push(s("line", { x1: L, x2: R, y1: y(t), y2: y(t), style: `stroke:${INK2};stroke-opacity:0.25` }));
-    g.push(s("text", { x: L - 6, y: y(t) + 4, "text-anchor": "end" }, `${t}c`));
-  }
-  g.push(s("line", { x1: L, x2: L, y1: T, y2: B, style: `stroke:${INK}` }));
-  if (row.fair !== null && row.fair !== undefined) {
+  return { placed, lanes: placed.reduce((m, p) => Math.max(m, p.lane + 1), 0) };
+}
+
+// The axis range: today's auto logic (fair with its band, our orders, other orders, never narrower than 10c); 0 to 100 otherwise.
+function ladderRange(row, auto) {
+  if (!auto) return [0, 100];
+  const vals = [];
+  if (typeof row.fair === "number") vals.push(row.fair + (row.u ?? 0), row.fair - (row.u ?? 0));
+  for (const v of [row.ourBid, row.ourAsk, row.cancelled?.price, ...(row.held ?? []).map((x) => x.price), ...(row.foreign ?? []).map((o) => o.price)]) if (typeof v === "number") vals.push(v);
+  if (!vals.length) return [0, 100];
+  let lo = Math.max(0, Math.floor(Math.min(...vals) - 3));
+  let hi = Math.min(100, Math.ceil(Math.max(...vals) + 3));
+  if (hi - lo < 10) { const mid = (hi + lo) / 2; lo = Math.max(0, Math.round(mid - 5)); hi = Math.min(100, lo + 10); lo = Math.max(0, hi - 10); }
+  return [lo, hi];
+}
+
+const orderWord = (price, row) => {
+  if (typeof row.venueBid === "number" && price <= row.venueBid) return "bid";
+  if (typeof row.venueAsk === "number" && price >= row.venueAsk) return "ask";
+  return "order";
+};
+
+// What the ladder draws, from the row alone: { lo, hi, marks, labels }. Mark kinds: band, fair, ours, held, cancelled, ring.
+function ladderMarks(row, [lo, hi]) {
+  const x = (c) => PAD + ((Math.max(lo, Math.min(hi, c)) - lo) / (hi - lo)) * (LW - 2 * PAD);
+  const marks = [], labels = [];
+  const add = (kind, price, text, extra = {}) => { marks.push({ kind, x: x(price), ...extra }); if (text) labels.push({ id: labels.length, x: x(price), text, cls: kind }); };
+  if (typeof row.fair === "number") {
     const u = row.u ?? 0;
-    g.push(s("rect", { x: L, y: y(row.fair + u), width: R - L, height: Math.max(1, y(row.fair - u) - y(row.fair + u)), style: "fill:var(--band)" }));
-    g.push(s("line", { x1: L, x2: R, y1: y(row.fair), y2: y(row.fair), "stroke-dasharray": "6 4", "stroke-width": 1.5, style: `stroke:${INK}` }));
-    g.push(s("text", { x: R + 6, y: y(row.fair) + 4 }, `F ${cents(row.fair)}`));
-    if (u) g.push(s("text", { x: R + 6, y: y(row.fair) + 17 }, `give or take ${cents(u)}`));
+    if (u) marks.push({ kind: "band", x: x(row.fair - u), x2: x(row.fair + u) });
+    add("fair", row.fair, `fair ${cents(row.fair)}`);
+    if (u) labels.push({ id: labels.length, x: x(row.fair + u), text: `give or take ${cents(u)}`, cls: "band" });
   }
-  const rail = (c, label, dy) => {
-    if (c === null || c === undefined) return;
-    g.push(s("line", { x1: L + 20, x2: L + 150, y1: y(c), y2: y(c), "stroke-width": 4, style: `stroke:${INK}` }));
-    g.push(s("text", { x: L + 156, y: y(c) + dy, style: `fill:${INK};font-weight:600` }, `${label} ${cents(c)}`));
-  };
-  rail(row.ourBid, "our bid", 4);
-  rail(row.ourAsk, "our ask", 4);
-  row.foreign.forEach((o, i) => {
-    const cx = L + 200 + (i % 6) * 12;
-    g.push(s("circle", { cx, cy: y(o.price), r: 4.5, style: o.seed ? `fill:none;stroke:${INK};stroke-width:1.8` : `fill:${INK2}` },
-      s("title", {}, `${o.seed ? "seed order" : "other order"} ${cents(o.price)}, USD ${o.usd}`)));
-  });
-  if (row.pulled) g.push(s("text", { x: L + 10, y: T + 18, style: `fill:${ACC};font-weight:700;font-size:13px` }, "PULLED: no order"));
+  if (typeof row.ourBid === "number") add("ours", row.ourBid, `our bid ${cents(row.ourBid)}`);
+  if (typeof row.ourAsk === "number") add("ours", row.ourAsk, `our ask ${cents(row.ourAsk)}`);
+  for (const hd of row.held ?? []) if (typeof hd.price === "number") add("held", hd.price, `${hd.side ?? "order"} ${cents(hd.price)} held`);
+  if (row.cancelled && typeof row.cancelled.price === "number" && ![row.ourBid, row.ourAsk].includes(row.cancelled.price)) {
+    add("cancelled", row.cancelled.price, `${row.cancelled.side} ${cents(row.cancelled.price)} cancelled`);
+  }
+  for (const o of row.foreign ?? []) if (typeof o.price === "number") add("ring", o.price, `${o.seed ? "Seed " : "other "}${orderWord(o.price, row)} ${cents(o.price)}`, { seed: Boolean(o.seed), usd: o.usd });
+  return { marks, labels, x };
+}
+
+const tickStep = (range) => [1, 2, 5, 10, 20, 25].find((st) => range / st <= 7) ?? 25;
+
+export function ladderSvg(row, { auto = false } = {}) {
+  const [lo, hi] = ladderRange(row, auto);
+  const { marks, labels, x } = ladderMarks(row, [lo, hi]);
+  const { placed, lanes } = layoutLabels(labels);
+  const top = 6 + Math.max(1, lanes) * LANE_H, axisY = top + 40, H = axisY + 26;
+  const g = [];
+  for (const m of marks.filter((k) => k.kind === "band")) g.push(s("rect", { class: "ld-band", x: m.x, y: top, width: Math.max(1, m.x2 - m.x), height: axisY - top }));
+  g.push(s("line", { class: "ld-axis", x1: PAD, x2: LW - PAD, y1: axisY, y2: axisY }));
+  const st = tickStep(hi - lo);
+  for (let t = Math.ceil(lo / st) * st; t <= hi; t += st) {
+    g.push(s("line", { class: "ld-tick", x1: x(t), x2: x(t), y1: axisY, y2: axisY + 5 }));
+    g.push(s("text", { class: "ld-tl", x: x(t), y: axisY + 20, "text-anchor": "middle" }, `${t}c`));
+  }
+  for (const m of marks) {
+    if (m.kind === "fair") g.push(s("line", { class: "ld-fair", x1: m.x, x2: m.x, y1: top, y2: axisY }));
+    else if (m.kind === "ours") g.push(s("rect", { class: "ld-ours", x: m.x - 3, y: top + 8, width: 6, height: axisY - top - 8 }));
+    else if (m.kind === "held") g.push(s("rect", { class: "ld-held", x: m.x - 8, y: top + 8, width: 16, height: axisY - top - 8 }));
+    else if (m.kind === "cancelled") g.push(s("line", { class: "ld-cx", x1: m.x, x2: m.x, y1: axisY - 18, y2: axisY }), s("line", { class: "ld-cx", x1: m.x - 5, x2: m.x + 5, y1: axisY - 17, y2: axisY - 7 }), s("line", { class: "ld-cx", x1: m.x - 5, x2: m.x + 5, y1: axisY - 7, y2: axisY - 17 }));
+    else if (m.kind === "ring") g.push(s("circle", { class: m.seed ? "ld-ring seed" : "ld-ring", cx: m.x, cy: axisY - 12, r: 6 }, s("title", {}, `${m.seed ? "Seed order" : "other order"}, USD ${m.usd}`)));
+  }
+  for (const p of placed) {
+    const y = 6 + (Math.max(1, lanes) - 1 - p.lane) * LANE_H + 13;
+    g.push(s("line", { class: "ld-lead", x1: p.x, x2: p.x, y1: y + 3, y2: top + 8 }));
+    g.push(s("text", { class: `ld-l ${p.cls}`, x: p.left, y }, p.text));
+  }
   const lastKind = row.last?.rec.k;
-  const svg = s("svg", { viewBox: "0 0 500 296", role: "img", "aria-label": `Ladder for ${row.title ?? row.market}: ${lastKind ? kindWord(lastKind) : "no decision yet"}` }, ...g);
-  return svg;
+  const prices = [row.fair != null ? `fair ${cents(row.fair)}` : null, row.ourBid != null ? `our bid ${cents(row.ourBid)}` : null, row.ourAsk != null ? `our ask ${cents(row.ourAsk)}` : null].filter(Boolean);
+  const label = `Ladder for ${row.title ?? row.market}: ${lastKind ? kindWord(lastKind) : "no decision yet"}${prices.length ? `. ${prices.join(", ")}` : ""}`;
+  return s("svg", { viewBox: `0 0 ${LW} ${H}`, role: "img", "aria-label": label }, ...g);
+}
+
+// The header line from the live book: the axis range, the best buy offer, the sell side. A past record has no book, so it says none of it.
+export function ladderLine(row, auto) {
+  const [lo, hi] = ladderRange(row, auto);
+  const parts = [`YES price ${lo}c to ${hi}c`];
+  if (row.hasBook) {
+    parts.push(typeof row.venueBid === "number" ? `best buy offer ${cents(row.venueBid)}${row.seed ? " (Seed)" : ""}` : "no buy offers");
+    parts.push(typeof row.venueAsk === "number" ? `best sell offer ${cents(row.venueAsk)}` : "no sell offers");
+  }
+  return parts.join(" \u00b7 ");
+}
+
+const LEGEND = [["fair", "fair price"], ["band", "give or take"], ["ours", "our order"], ["held", "held back"], ["cancelled", "cancelled"], ["ring seed", "Seed order (Prism\u2019s own)"]];
+export function ladderView(row, { auto = false } = {}) {
+  const notes = (row.held ?? []).map((hd) => {
+    const why = plainReason({ code: hd.code });
+    return why ? h("p", { class: "ld-note" }, `${hd.side ? `${hd.side} ` : ""}held: ${why}`) : null;
+  });
+  const legend = [...LEGEND, ...((row.foreign ?? []).some((o) => !o.seed) ? [["ring", "another trader\u2019s order"]] : [])];
+  return h("div", { class: "ld" },
+    h("p", { class: "ld-line small" }, ladderLine(row, auto)),
+    ladderSvg(row, { auto }),
+    notes,
+    h("ul", { class: "ld-legend" }, legend.map(([k, t]) => h("li", {}, h("span", { class: `sw ${k}` }), t))));
 }
 
 // Right-edge labels: keep each one LABEL_GAP below the last (12f S1), then pull the stack back up if it ran past `max`.
