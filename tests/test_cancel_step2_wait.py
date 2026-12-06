@@ -3,7 +3,7 @@ never waits inside a tick: the order stays PENDING_CANCEL (exposure counted) and
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -119,11 +119,12 @@ def test_mirror_reader_says_not_seen_for_everything_else(resp: httpx.Response) -
     assert _hiero(lambda r: resp).authorization_canceled(INTENT, TX) is False
 
 
-def test_mirror_reader_error_and_missing_tx_are_not_seen(no_network: None) -> None:
+def test_mirror_reader_transport_error_propagates_and_missing_tx_is_not_seen(no_network: None) -> None:
     def boom(req: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("down", request=req)
 
-    assert _hiero(boom).authorization_canceled(INTENT, TX) is False
+    with pytest.raises(httpx.ConnectError):  # a transport error propagates: the poll counts it and stops the tick
+        _hiero(boom).authorization_canceled(INTENT, TX)
     calls: list[str] = []
     assert _hiero(lambda r: calls.append("x") or httpx.Response(200, json=_result())).authorization_canceled(
         INTENT, TxId("")) is False and calls == []  # no step-1 tx known: no read
@@ -142,8 +143,16 @@ def _agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chain: FakeChain):  
     monkeypatch.setattr(review_mod, "recheck", lambda d, *a, **k: d)
     orders._chain = chain  # type: ignore[assignment]
     ag.tick(TICK_NOW)
+    ag.step_clock = [TICK_NOW]  # type: ignore[attr-defined]  # the executor's clock: _tick moves it 6 s per tick
+    ag.ex.clock = lambda: ag.step_clock[0]  # type: ignore[attr-defined]
     ag.strategy = HoldAll()  # later ticks only observe: any cancel below is the one under test
     return ag, fake, orders
+
+
+def _tick(ag: Any) -> None:
+    """One more tick, 6 s after the last (longer than the mirror read gap of 5 s)."""
+    ag.step_clock[0] = ag.step_clock[0] + timedelta(seconds=6)
+    ag.tick(ag.step_clock[0])
 
 
 def test_agent_sends_step2_on_a_later_tick_once_the_mirror_shows_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -157,14 +166,14 @@ def test_agent_sends_step2_on_a_later_tick_once_the_mirror_shows_it(tmp_path: Pa
     assert chain.cancelled == [first] and fake.cancels == []
     assert ag.ledger.order(first).state == OrderState.PENDING_CANCEL
     exposure = ag.ledger.view().exposure(M)
-    ag.tick(TICK_NOW)  # check 2 of the mirror: still not shown
+    _tick(ag)  # check 2 of the mirror: still not shown
     assert fake.cancels == [] and ag.ledger.view().exposure(M) == exposure
-    ag.tick(TICK_NOW)  # check 3: shown: step 2 goes in this tick
+    _tick(ag)  # check 3: shown: step 2 goes in this tick
     assert fake.cancels == [first] and chain.cancelled == [first]
     assert ag.ledger.order(first).state == OrderState.PENDING_CANCEL  # not final: the book must still drop it
     assert ag.ledger.view().exposure(M) == exposure  # exposure stays counted
-    ag.tick(TICK_NOW)
-    ag.tick(TICK_NOW)
+    _tick(ag)
+    _tick(ag)
     assert fake.cancels == [first]  # exactly one step 2, one step 1 (R134: no second cancel)
     assert chain.mirror_checks[first] == 3  # one check per tick, then none once seen
     assert slept == []  # no wait inside any tick
@@ -179,8 +188,8 @@ def test_a_tick_makes_one_mirror_check_per_waiting_order_and_no_sleep(tmp_path: 
     ag.ex.sleep = lambda s: pytest.fail("a tick must not sleep")  # type: ignore[method-assign]
     ag.ex.cancel_intents(ids)
     before = dict(chain.mirror_checks)
-    ag.tick(TICK_NOW)
-    ag.tick(TICK_NOW)
+    _tick(ag)
+    _tick(ag)
     for i in ids:
         assert chain.mirror_checks[i] == before[i] + 2  # one GET per order per tick, no loop
     assert fake.cancels == [] and sorted(chain.cancelled) == sorted(ids)
@@ -234,3 +243,56 @@ def test_the_real_b6_mirror_reply() -> None:
     for lg in other["logs"]:
         lg["topics"][0] = "0x" + "00" * 32  # other event
     assert _hiero(lambda r: httpx.Response(200, json=other)).authorization_canceled(ours, TX) is False
+
+
+# --- fix 4b: cheap when the mirror is slow or down ---------------------------------------------------------
+
+
+class _DownMirror(FakeChain):
+    calls: int = 0
+
+    def authorization_canceled(self, intent: IntentId, step1_tx: TxId) -> bool:
+        self.calls += 1
+        raise httpx.ReadTimeout("mirror down")
+
+
+def test_mirror_down_costs_one_slow_read_per_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                  no_network: None) -> None:
+    from test_executor import quote
+
+    from mercatrix.walking_path import WALKING_MARKET
+
+    chain = _DownMirror()
+    ag, fake, _ = _agent(tmp_path, monkeypatch, chain)
+    ag.ex.apply(quote(410_000, 590_000, market=WALKING_MARKET))  # more orders
+    ids = [IntentId(p.tx_id) for p in fake.places]
+    assert len(ids) >= 3  # three waiting orders at least
+    ag.ex.cancel_intents(ids)  # step 1 for each; every first mirror check times out
+    assert fake.cancels == [] and chain.calls >= 1
+    ag.ex.poll_step2_waits()
+    calls = chain.calls
+    for _ in range(3):
+        _tick(ag)
+        assert chain.calls == calls + 1  # exactly one (slow) read this tick: the other orders wait for the next
+        calls = chain.calls
+    assert fake.cancels == []  # a failing mirror is never a send
+
+
+def test_a_tick_reads_the_mirror_for_one_intent_at_most_every_five_seconds(tmp_path: Path,
+                                                                           monkeypatch: pytest.MonkeyPatch,
+                                                                           no_network: None) -> None:
+    chain = FakeChain(mirror_lag_checks=10**6)
+    ag, fake, _ = _agent(tmp_path, monkeypatch, chain)
+    first = IntentId(fake.places[0].tx_id)
+    ag.ex.cancel_intents([first])
+    base = chain.mirror_checks[first]
+    ag.ex.poll_step2_waits()  # the first poll reads
+    after_first = chain.mirror_checks[first]
+    assert after_first == base + 1
+    ag.ex.poll_step2_waits()  # same instant: throttled
+    ag.step_clock[0] += timedelta(seconds=4)  # type: ignore[attr-defined]
+    ag.ex.poll_step2_waits()  # 4 s later: still throttled
+    assert chain.mirror_checks[first] == after_first
+    ag.step_clock[0] += timedelta(seconds=1)  # type: ignore[attr-defined]
+    ag.ex.poll_step2_waits()  # 5 s: reads again
+    assert chain.mirror_checks[first] == after_first + 1

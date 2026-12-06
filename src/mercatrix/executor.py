@@ -321,7 +321,11 @@ class Executor:
         waiting = getattr(self.orders, "awaiting_step2", None)
         if waiting is None:
             return
+        now = self.clock()
+        errors = getattr(self.orders, "mirror_errors", 0)
         for i in list(waiting()):
+            if getattr(self.orders, "mirror_errors", 0) > errors:
+                break  # the mirror timed out or refused the connection: the rest wait for the next tick
             try:
                 o = self.ledger.order(i)
             except KeyError:
@@ -331,7 +335,7 @@ class Executor:
                 self.orders.drop_wait(i)  # type: ignore[attr-defined]
                 continue
             try:
-                r = self.orders.finish_cancel(i)  # type: ignore[attr-defined]
+                r = self.orders.finish_cancel(i, now)  # type: ignore[attr-defined]
             except Exception:  # noqa: BLE001 - unknown result: the ledger keeps PENDING_CANCEL
                 r = SubmitResult(intent=i, tx=None, status="UNKNOWN")
             if r is not None:

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from test_cancel_step2_wait import TICK_NOW, _agent, _placed
+from test_cancel_step2_wait import _agent, _placed, _tick
 from test_tick import _records
 from venue_fakes import NOW, M, clients, fake_with_market
 
@@ -193,7 +193,7 @@ def test_agent_not_yet_one_send_per_tick_then_halted(tmp_path: Path, monkeypatch
     ag.ex.cancel_intents([first])
     seen = [len(fake.cancels)]
     for _ in range(8):
-        ag.tick(TICK_NOW)
+        _tick(ag)
         seen.append(len(fake.cancels))
     assert seen[:7] == [1, 2, 3, 4, 5, 6, 6]  # +1 per tick, six in all
     assert seen[-1] == 6
@@ -208,7 +208,7 @@ def test_agent_4xx_on_step2_is_not_re_sent_across_ticks_and_halts(tmp_path: Path
     fake.fail_next[w.CANCEL_INTENT] = [400]
     ag.ex.cancel_intents([first])
     for _ in range(3):
-        ag.tick(TICK_NOW)
+        _tick(ag)
     assert fake.requests.count(w.CANCEL_INTENT) == 1  # no second step-2 send
     assert [r.get("cz") for r in _records(tmp_path) if r["k"] == "state"] == ["reconcile_mismatch"]
 

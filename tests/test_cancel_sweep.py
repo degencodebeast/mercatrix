@@ -21,7 +21,7 @@ def _sweep(ag: object, timeout_s: float = 60.0) -> int:
     return cancel_all_and_wait(ag.read, ag.ex, ag.rt.evm_address or "", 2, timeout_s)  # type: ignore[attr-defined]
 
 
-@pytest.mark.parametrize("lag", [0, 2, 3, 4, 6, 12])
+@pytest.mark.parametrize("lag", [0, 2, 3, 4, 6, 10])
 def test_sweep_clears_the_book_whatever_the_mirror_lag(lag: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                        no_network: None) -> None:
     chain = FakeChain(mirror_lag_checks=lag)

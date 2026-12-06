@@ -281,7 +281,8 @@ class HieroChain:
     def authorization_canceled(self, intent: IntentId, step1_tx: TxId) -> bool:
         """Ticket 30: does the mirror show our step-1 contract call with the intent in its logs (the
         AuthorizationCanceled event)? One read-only GET by transaction id. 404 (not indexed yet), any other status
-        or any error: False ("not seen yet"). A SUCCESS result with a log whose topic0 is AuthorizationCanceled and
+        or bad JSON: False ("not seen yet"). A timeout or connection error propagates (the caller stops polling for
+        this tick). A SUCCESS result with a log whose topic0 is AuthorizationCanceled and
         whose topic2 is exactly our intent, left-padded to 32 bytes [E: the real B6 mirror reply]."""
         if "@" not in step1_tx:
             return False
@@ -289,8 +290,8 @@ class HieroChain:
         sec, _, nanos = ts.partition(".")
         try:
             data = self._get(f"/api/v1/contracts/results/{payer}-{sec}-{nanos}")
-        except Exception:  # noqa: BLE001 - mirror down, 404, bad JSON: not seen yet
-            return False
+        except (MirrorError, ValueError):  # 404 (not indexed yet), any other status, bad JSON: not seen yet
+            return False  # a timeout or connection error is NOT caught here: the caller counts it and stops polling
         if str(data.get("result")) != "SUCCESS":
             return False
         want = "0x" + intent.replace("-", "").lower().rjust(64, "0")  # topic2: the uint128 id, left-padded

@@ -66,6 +66,7 @@ STEP2_WAIT = "waiting: the on-chain cancel is not yet on the mirror; step 2 not 
 STEP2_NOTYET = "waiting: Prism said the authorization is still active on-chain; step 2 is re-sent next tick"
 STEP2_REFUSED = "stopped: cancel step 2 was refused; not re-sent"
 STEP1_LIMIT = "stopped: cancel step 1 was sent twice; not sent again"
+MIRROR_MIN_GAP_S = 5.0  # the tick poll reads the mirror for one intent at most this often
 STEP2_NOTYET_MAX = 6  # step-2 sends per intent while Prism answers NOT-YET, then a HALT
 STEP1_MAX = 2  # step-1 sends per intent (one re-send after an UNKNOWN, mirror checked first)
 
@@ -222,6 +223,8 @@ class PrismOrdersClient:
         self._chain_cancelled: set[IntentId] = set()  # step 1 done: a retry goes straight to step 2
         self._chain_attempted: set[IntentId] = set()  # step 1 was sent at least once (any result): no retry after a 403
         self._step1_tx: dict[IntentId, TxId] = {}  # the step-1 receipt tx of each intent (the mirror lookup key)
+        self.mirror_errors = 0  # mirror reads that raised (timeout, connection): the tick poll stops on the first
+        self._mirror_read_at: dict[IntentId, datetime] = {}  # newest mirror read per intent (the tick poll's throttle)
         self._mirror_seen: set[IntentId] = set()  # the mirror showed our AuthorizationCanceled: step 2 may go
         self._awaiting: dict[IntentId, MarketId] = {}  # step 1 done, mirror not yet showing it: step 2 waits
         self._notyet: dict[IntentId, MarketId] = {}  # step 2 got the NOT-YET reply: the tick poll re-sends it
@@ -388,8 +391,9 @@ class PrismOrdersClient:
                 if check(intent, tx):
                     self._mirror_seen.add(intent)
                     return True
-            except Exception:  # noqa: BLE001, S112 - a mirror error is not seen yet
-                continue
+            except Exception:  # noqa: BLE001 - a mirror error is not seen yet
+                self.mirror_errors += 1
+                break  # one slow read is enough: the other step-1 txs wait for the next check
         return False
 
     def awaiting_step2(self) -> list[IntentId]:
@@ -400,15 +404,21 @@ class PrismOrdersClient:
         self._awaiting.pop(intent, None)
         self._notyet.pop(intent, None)
 
-    def finish_cancel(self, intent: IntentId) -> SubmitResult | None:
+    def finish_cancel(self, intent: IntentId, now: datetime | None = None) -> SubmitResult | None:
         """One non-blocking step for a waiting order: step 2 goes if the mirror shows the on-chain cancel (or it is
         a NOT-YET re-send), else None (nothing sent). Never sends step 1, never sleeps; after a refusal or a stop
         it sends nothing."""
         m = self._awaiting.get(intent) or self._notyet.get(intent)
         if m is None or self.refusal.refused or intent in self._stopped:
             return None
-        if intent in self._awaiting and not self._mirror_shows_cancel(intent):
-            return None
+        if intent in self._awaiting:
+            last = self._mirror_read_at.get(intent)
+            if now is not None and last is not None and (now - last).total_seconds() < MIRROR_MIN_GAP_S:
+                return None  # cheap when the mirror is slow: one read per intent per MIRROR_MIN_GAP_S
+            if now is not None:
+                self._mirror_read_at[intent] = now
+            if not self._mirror_shows_cancel(intent):
+                return None
         return self._step2(intent, m)
 
     def chain_cancel_after_refusal(self, intent: IntentId) -> TxResult | None:
