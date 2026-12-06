@@ -22,6 +22,7 @@ from mercatrix.domain import (
     IntentId,
     MarketId,
     Micros,
+    SubmitResult,
     TxId,
     TxResult,
     Usd,
@@ -31,7 +32,7 @@ from mercatrix.domain import (
 )
 from mercatrix.executor import would_cross
 from mercatrix.venue.endpoints import hashscan_tx_link, prism_market_link
-from mercatrix.venue.prism_orders import STEP2_WAIT
+from mercatrix.venue.prism_orders import is_pending_reason
 
 if TYPE_CHECKING:
     from mercatrix.policy import Policy
@@ -111,7 +112,7 @@ def ops_canary(
     out(f"cancel {cancelled.status} intent {intent}")
     finish = getattr(orders, "finish_cancel", None)
     waited = 0.0
-    while cancelled.reason == STEP2_WAIT and finish is not None:  # ticket 30: the canary may block, up to the cap
+    while is_pending_reason(cancelled.reason) and finish is not None:  # ticket 30: the canary may block, up to the cap
         if waited >= wait_cap_s:
             out(f"cancel gave up waiting {wait_cap_s:g} s: the on-chain cancel is not on the mirror; step 2 not sent")
             break
@@ -122,6 +123,11 @@ def ops_canary(
         if done is not None:
             cancelled = done
             out(f"cancel {cancelled.status} intent {intent} (step 2 after {waited:g} s)")
+            if cancelled.reason:
+                out(f"cancel reason: {cancelled.reason}")
+        for _, detail in (getattr(orders, "take_halts", None) or (list))():
+            out(f"cancel stopped: {detail}")
+            cancelled = SubmitResult(intent=intent, tx=None, status="UNKNOWN", reason=detail)
     if cancelled.reason:
         out(f"cancel reason: {cancelled.reason}")
     step1 = getattr(orders, "last_chain_result", None)  # the step-1 receipt; a tx id is public, never a key

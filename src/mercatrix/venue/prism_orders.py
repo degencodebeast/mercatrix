@@ -63,6 +63,23 @@ OrderNotSent = w.OrderNotSent
 
 
 STEP2_WAIT = "waiting: the on-chain cancel is not yet on the mirror; step 2 not sent"
+STEP2_NOTYET = "waiting: Prism said the authorization is still active on-chain; step 2 is re-sent next tick"
+STEP2_REFUSED = "stopped: cancel step 2 was refused; not re-sent"
+STEP1_LIMIT = "stopped: cancel step 1 was sent twice; not sent again"
+STEP2_NOTYET_MAX = 6  # step-2 sends per intent while Prism answers NOT-YET, then a HALT
+STEP1_MAX = 2  # step-1 sends per intent (one re-send after an UNKNOWN, mirror checked first)
+
+
+def is_not_yet(reason: str | None) -> bool:
+    """The exact NOT-YET reply of Prism's step 2: HTTP 200, grpc-status 2, the authorization is still active
+    on-chain. A state, not a refusal [E: B6b]."""
+    return bool(reason and reason.startswith("http=200 ") and re.search(r"grpc-status=2(?!\d)", reason)
+                and "still active on-chain" in reason.lower())
+
+
+def is_pending_reason(reason: str | None) -> bool:
+    """A cancel result that means "in progress": the mirror wait or a NOT-YET reply, not an unknown outcome."""
+    return reason in (STEP2_WAIT, STEP2_NOTYET) or is_not_yet(reason)
 
 
 class VenueRefused(OrderNotSent):
@@ -207,6 +224,13 @@ class PrismOrdersClient:
         self._step1_tx: dict[IntentId, TxId] = {}  # the step-1 receipt tx of each intent (the mirror lookup key)
         self._mirror_seen: set[IntentId] = set()  # the mirror showed our AuthorizationCanceled: step 2 may go
         self._awaiting: dict[IntentId, MarketId] = {}  # step 1 done, mirror not yet showing it: step 2 waits
+        self._notyet: dict[IntentId, MarketId] = {}  # step 2 got the NOT-YET reply: the tick poll re-sends it
+        self._step2_sends: dict[IntentId, int] = {}
+        self._step1_count: dict[IntentId, int] = {}  # step-1 sends per intent (never more than STEP1_MAX)
+        self._step1_txs: dict[IntentId, list[TxId]] = {}
+        self._step1_unknown: set[IntentId] = set()  # the latest step 1 came back UNKNOWN
+        self._stopped: dict[IntentId, str] = {}  # no further cancel send of any kind for these (a HALT was asked)
+        self._halts: list[tuple[IntentId, str]] = []  # drained by the executor into HALT reconcile_mismatch
         self.last_chain_result: TxResult | None = None  # the newest step-1 receipt (ops canary prints its tx id)
 
     def __repr__(self) -> str:
@@ -276,57 +300,115 @@ class PrismOrdersClient:
             raise OrderNotSent(f"cancel {intent}: market unknown")
         if self.refusal.refused:  # step 2 cannot go; the halt path sends step 1 once (chain_cancel_after_refusal)
             raise VenueRefused(f"cancel {intent}: not sent, {self.refusal.detail}")
+        if intent in self._stopped:  # a HALT was asked for this intent: nothing more is sent
+            return SubmitResult(intent=intent, tx=None, status="UNKNOWN", reason=self._stopped[intent])
+        if intent in self._notyet:  # the NOT-YET re-send belongs to the tick poll: at most one per tick
+            return SubmitResult(intent=intent, tx=None, status="UNKNOWN", reason=STEP2_NOTYET)
         if self._chain is not None and intent not in self._chain_cancelled:
-            self._chain_attempted.add(intent)  # before the call: the halt path never repeats an attempted step 1
-            on_chain = self._chain.cancel_authorization(intent)  # step 1; never retried here
-            self.last_chain_result = on_chain
-            if on_chain.status != "SUCCESS":  # FAILED: not cancelled; UNKNOWN: it may be. Step 2 does not go out.
-                return SubmitResult(intent=intent, tx=on_chain.tx or None,
-                                    status="UNKNOWN" if on_chain.status == "UNKNOWN" else "REJECTED",
-                                    reason=f"chain step 1 {on_chain.status}")
-            self._chain_cancelled.add(intent)
-            self._step1_tx[intent] = on_chain.tx
+            early = self._step1(intent, m)
+            if early is not None:
+                return early
         if not self._mirror_shows_cancel(intent):  # step 2 only after the on-chain stop is visible (ticket 30)
             self._awaiting[intent] = m
             return SubmitResult(intent=intent, tx=None, status="UNKNOWN", reason=STEP2_WAIT)
-        self._awaiting.pop(intent, None)
         return self._step2(intent, m)
 
+    def _stop(self, intent: IntentId, reason: str, detail: str) -> SubmitResult:
+        """No further cancel send for this intent; the executor turns the detail into HALT reconcile_mismatch."""
+        self._stopped[intent] = reason
+        self._awaiting.pop(intent, None)
+        self._notyet.pop(intent, None)
+        self._halts.append((intent, detail))
+        return SubmitResult(intent=intent, tx=None, status="UNKNOWN", reason=reason)
+
+    def take_halts(self) -> list[tuple[IntentId, str]]:
+        out, self._halts = self._halts, []
+        return out
+
+    def _step1(self, intent: IntentId, m: MarketId) -> SubmitResult | None:
+        """The on-chain step 1, at most STEP1_MAX sends per intent. After an UNKNOWN the mirror is read first:
+        the cancel shows -> no re-send; absent -> ONE re-send; then a HALT. None: go on to step 2."""
+        n = self._step1_count.get(intent, 0)
+        if n >= 1 and intent in self._step1_unknown and self._mirror_shows_cancel(intent, strict=True):
+            self._chain_cancelled.add(intent)  # the unknown first send did reach consensus
+            return None
+        if n >= STEP1_MAX:
+            return self._stop(intent, STEP1_LIMIT, f"cancel step 1 sent {n} times for {intent}: the on-chain cancel "
+                                                   "is not on the mirror; no third send")
+        assert self._chain is not None
+        self._step1_count[intent] = n + 1
+        self._chain_attempted.add(intent)  # before the call: the halt path never repeats an attempted step 1
+        on_chain = self._chain.cancel_authorization(intent)
+        self.last_chain_result = on_chain
+        if on_chain.tx:
+            self._step1_txs.setdefault(intent, []).append(on_chain.tx)
+        if on_chain.status != "SUCCESS":  # FAILED: not cancelled; UNKNOWN: it may be. Step 2 does not go out.
+            if on_chain.status == "UNKNOWN":
+                self._step1_unknown.add(intent)
+            return SubmitResult(intent=intent, tx=on_chain.tx or None,
+                                status="UNKNOWN" if on_chain.status == "UNKNOWN" else "REJECTED",
+                                reason=f"chain step 1 {on_chain.status}")
+        self._step1_unknown.discard(intent)
+        self._chain_cancelled.add(intent)
+        return None
+
     def _step2(self, intent: IntentId, m: MarketId) -> SubmitResult:
+        """One step-2 send, then the ticket 30 rules on its reply. NOT-YET (grpc-status 2, "still active
+        on-chain"): re-sent by the tick poll, at most one per tick and STEP2_NOTYET_MAX in all, then a HALT. Any
+        other refusal (an HTTP 4xx or a gRPC reject; not a std error such as "unknown order"): never re-sent, a HALT. 403 and 429 are the venue_refused
+        flag's business (no second HALT here)."""
+        self._awaiting.pop(intent, None)
+        self._notyet.pop(intent, None)
+        n = self._step2_sends[intent] = self._step2_sends.get(intent, 0) + 1
         body = self.wire.cancel_request(CancelFields(market_id=m, tx_id=intent, net=self.net,
                                                      account_id=self.account_id))
-        return self._send(w.CANCEL_INTENT, body, intent, auth=False)
+        r = self._send(w.CANCEL_INTENT, body, intent, auth=False)
+        if (r.status == "REJECTED" and r.reason is not None and r.reason.startswith("http=")
+                and "error_code=" not in r.reason and not self.refusal.refused):  # an HTTP 4xx or a gRPC reject
+            self._stop(intent, STEP2_REFUSED, f"cancel step 2 of {intent} was refused ({r.reason}); not re-sent")
+        elif is_not_yet(r.reason):
+            if n >= STEP2_NOTYET_MAX:
+                self._stop(intent, STEP2_REFUSED, f"cancel step 2 of {intent}: still not confirmed on-chain after "
+                                                  f"{n} sends; not re-sent")
+            else:
+                self._notyet[intent] = m
+        return r
 
-    def _mirror_shows_cancel(self, intent: IntentId) -> bool:
-        """One bounded read-only mirror GET (never a sleep). A chain without the check (PAPER, test doubles) needs
-        no wait. A failed read is "not seen yet", never a send."""
+    def _mirror_shows_cancel(self, intent: IntentId, strict: bool = False) -> bool:
+        """One bounded read-only mirror GET per step-1 tx (never a sleep). A chain without the check (PAPER, test
+        doubles) needs no wait, unless `strict`. A failed read is "not seen yet", never a send."""
         if self._chain is None or intent in self._mirror_seen:
             return True
         check = getattr(self._chain, "authorization_canceled", None)
         if check is None:
-            return True
-        try:
-            seen = bool(check(intent, self._step1_tx.get(intent, TxId(""))))
-        except Exception:  # noqa: BLE001 - a mirror error is not seen yet
-            return False
-        if seen:
-            self._mirror_seen.add(intent)
-        return seen
+            return not strict
+        txs = self._step1_txs.get(intent) or [TxId("")]
+        for tx in txs:
+            try:
+                if check(intent, tx):
+                    self._mirror_seen.add(intent)
+                    return True
+            except Exception:  # noqa: BLE001, S112 - a mirror error is not seen yet
+                continue
+        return False
 
     def awaiting_step2(self) -> list[IntentId]:
-        """Orders whose step 1 is done and whose step 2 waits for the mirror (sorted)."""
-        return sorted(self._awaiting)
+        """Orders whose step 2 the tick poll may send: waiting for the mirror, or NOT-YET re-sends (sorted)."""
+        return sorted({*self._awaiting, *self._notyet})
 
     def drop_wait(self, intent: IntentId) -> None:
         self._awaiting.pop(intent, None)
+        self._notyet.pop(intent, None)
 
     def finish_cancel(self, intent: IntentId) -> SubmitResult | None:
-        """One non-blocking check for a waiting order: step 2 goes if the mirror shows the on-chain cancel, else
-        None (nothing sent). Never sends step 1, never sleeps; after a refusal it sends nothing."""
-        m = self._awaiting.get(intent)
-        if m is None or self.refusal.refused or not self._mirror_shows_cancel(intent):
+        """One non-blocking step for a waiting order: step 2 goes if the mirror shows the on-chain cancel (or it is
+        a NOT-YET re-send), else None (nothing sent). Never sends step 1, never sleeps; after a refusal or a stop
+        it sends nothing."""
+        m = self._awaiting.get(intent) or self._notyet.get(intent)
+        if m is None or self.refusal.refused or intent in self._stopped:
             return None
-        del self._awaiting[intent]
+        if intent in self._awaiting and not self._mirror_shows_cancel(intent):
+            return None
         return self._step2(intent, m)
 
     def chain_cancel_after_refusal(self, intent: IntentId) -> TxResult | None:

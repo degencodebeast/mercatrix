@@ -50,7 +50,7 @@ from mercatrix.domain import (
 from mercatrix.ledger import PlaceRefused
 from mercatrix.records import EV_FIELD_OVERHEAD, WHY_MAX_BYTES, cut_encoded, encoded_len
 from mercatrix.risk import stop_pending
-from mercatrix.venue.prism_orders import STEP2_WAIT, OrderNotSent, PrismOrders
+from mercatrix.venue.prism_orders import OrderNotSent, PrismOrders, is_pending_reason
 
 if TYPE_CHECKING:
     from mercatrix.ledger import OrderLedger
@@ -306,7 +306,7 @@ class Executor:
                 self.ledger.before_cancel(i, self.clock(), None)
                 r = self._cancel_send(i, o.market)
                 self.ledger.on_cancel_result(i, r, self.clock())
-                known = r.status != "UNKNOWN" or r.reason == STEP2_WAIT  # a wait for the mirror is no unknown outcome
+                known = r.status != "UNKNOWN" or is_pending_reason(r.reason)  # a wait for the mirror is no unknown outcome
                 # ACCEPTED: pending cancel; REJECTED: back to OPEN (R15)
             except Exception:  # noqa: BLE001 - the cancel's outcome is not known
                 known = False
@@ -340,6 +340,9 @@ class Executor:
     def take_halts(self) -> list[tuple[CauseTag, str]]:
         """HALTs the executor asks for (drained once). The agent turns each into risk.halt and a `state` record."""
         out, self._halts = self._halts, []
+        drain = getattr(self.orders, "take_halts", None)  # the order client's stops (ticket 30): one HALT each
+        if drain is not None:
+            out += [("reconcile_mismatch", detail) for _, detail in drain()]
         return out
 
     def resend_cancels(self, intents: Sequence[IntentId]) -> None:

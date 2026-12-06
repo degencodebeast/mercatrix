@@ -206,7 +206,7 @@ def test_second_leg_error_cancels_first_leg(tmp_path: Path, where: str, no_netwo
 @pytest.mark.parametrize("cancel_fault", ["unknown_503", "raises"])
 def test_second_leg_error_cancel_fails_halts(tmp_path: Path, cancel_fault: str, no_network: None) -> None:
     """Q-03-7: an UNKNOWN cancel result or an exception from the cancel -> HALT reconcile_mismatch, one try only.
-    (A REJECTED cancel is not a HALT: test_second_leg_fail_rejected_cancel_back_to_open.)"""
+    (A REJECTED cancel back to OPEN: test_second_leg_fail_rejected_cancel_back_to_open; since ticket 30 a 4xx there HALTs too.)"""
     r = rig(tmp_path)
     _boom_on_second(r, "new_intent_id")
     if cancel_fault == "unknown_503":
@@ -239,7 +239,8 @@ def test_second_leg_fail_rejected_cancel_back_to_open(tmp_path: Path, path: str,
     r.ex.apply(quote(400_000, 600_000))
     first = IntentId(r.fake.places[0].tx_id)
     assert r.fake.requests.count(w.CANCEL_INTENT) == 1
-    assert r.ex.take_halts() == []
+    (halt,) = r.ex.take_halts()  # ticket 30 (28 rule B): an HTTP 4xx on step 2 is never re-sent and HALTs
+    assert halt[0] == "reconcile_mismatch" and "refused" in halt[1]
     assert r.ledger.order(first).state == OrderState.OPEN
     assert r.fake.state(first) == "OPEN"
 
