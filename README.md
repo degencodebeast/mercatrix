@@ -212,6 +212,6 @@ Mercatrix is an independent client and is not affiliated with Prism. The wire fo
 
 ## AI use
 
-- **Build-time tools:** Claude Code wrote application code and tests under the builder's specification and review. Claude Design produced the dashboard layout and visual direction. Gemini (Antigravity) assisted with pitch script editing and documentation review.
+- **Build-time tools:** Claude Code wrote application code and tests under the builder's specification and review. Claude Design produced the dashboard layout and visual direction. Gemini (Antigravity) assisted with documentation review.
 - **Runtime model:** The live agent calls Anthropic Claude directly through the `anthropic` SDK ([ADR 0003](docs/adr/0003-plain-anthropic-sdk.md)) for rule reads, first-quote veto reviews, Judge try, and `/ask`.
 - **Planning artifacts:** Specifications and design records are in [docs/adr/](docs/adr/) and [docs/planning/](docs/planning/README.md).
