@@ -69,8 +69,32 @@ def _run(tmp_path: Path, printer: Any) -> tuple[list[Any], list[dict[str, Any]],
         ag = _agent(tmp_path, mp, [_quote_decision(), _hold("would_cross")], _SpyEx())
         ag.line_printer = printer
         out = [ag.tick(NOW), ag.tick(NOW)]
-    recs = [{k: v for k, v in r.items() if k not in ("ri", "id", "run")} for r in _records(tmp_path)]
+    # `t` is left out too: the config record is stamped by the real clock inside records.encode, so two runs that
+    # straddle a second boundary differ in `t` alone (the cause of a flake in full runs). Every other field is compared.
+    recs = [{k: v for k, v in r.items() if k not in ("ri", "id", "run", "t")} for r in _records(tmp_path)]
     return out, recs, ag
+
+
+def test_two_runs_compare_equal_even_when_the_clock_moves_between_them(tmp_path: Path, no_network: None,
+                                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression for the flake: a clock that gives a different second to every record stamp changes no compared field."""
+    from datetime import UTC, datetime, timedelta
+
+    import mercatrix.records as records_mod
+
+    n = [0]
+
+    class Moving(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
+            n[0] += 1
+            return cls(2026, 12, 6, 3, 0, 0, tzinfo=UTC) + timedelta(seconds=n[0])
+
+    monkeypatch.setattr(records_mod, "datetime", Moving)
+    out_a, recs_a, _ = _run(tmp_path / "a", None)
+    out_b, recs_b, _ = _run(tmp_path / "b", None)
+    assert n[0] > 0  # the stamps did come from the moving clock
+    assert out_a == out_b and recs_a == recs_b
 
 
 def test_agent_prints_one_line_per_written_record(tmp_path: Path, no_network: None) -> None:
