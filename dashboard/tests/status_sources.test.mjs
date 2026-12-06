@@ -30,16 +30,16 @@ test("25-10: the status strip says 'read Deribit 4 s ago' for each source, and t
   const t = textOf(renderHeader(mk(status(), AT), "board", AT, AT));
   assert.match(t, /read Deribit 4 s ago/);
   assert.match(t, /read Chainlink \(HBAR\) 40 s ago/);
-  assert.match(t, /loss today USD 0\.25/);
+  assert.match(t, /lost today USD 0\.25/);
 });
 
 test("25-10: without the new fields the strip is as before", () => {
   const old = { ...status() };
   delete old.source_ages_s; delete old.loss_today_usd;
   const t = textOf(renderHeader(mk(old, AT), "board", AT, AT));
-  assert.doesNotMatch(t, /read Deribit|loss today/);
+  assert.doesNotMatch(t, /read Deribit|lost today/);
 });
 
 test("25-10: a null loss (before the first tick folded one) is not shown as 0", () => {
-  assert.doesNotMatch(textOf(renderHeader(mk(status({ loss_today_usd: null }), AT), "board", AT, AT)), /loss today/);
+  assert.doesNotMatch(textOf(renderHeader(mk(status({ loss_today_usd: null }), AT), "board", AT, AT)), /lost today/);
 });

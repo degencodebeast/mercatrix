@@ -48,7 +48,7 @@ test("the mode label is the ONLY boxed badge; LIVE or PAPER, never both", () => 
 });
 
 test("the AI role sentence is the spec 1.2 text, as one line under the name", () => {
-  assert.equal(ROLE_SENTENCE, "Mercatrix reads the rules of each new market the first time it sees them, and reviews its first quote on each market before it acts. The LLM can stop an order; it can never start or enlarge one.");
+  assert.equal(ROLE_SENTENCE, "Mercatrix reads the rules of each new market the first time it sees them, and reviews its first quote on each market before it acts. The AI can stop an order; it can never start or enlarge one.");
   assert.ok(textOf(renderHeader(mkCtx(), "board", NOW, NOW)).includes(ROLE_SENTENCE));
   assert.doesNotMatch(ROLE_SENTENCE, /every Take/);
 });
@@ -83,9 +83,9 @@ test("policy page: the config summary and the real seed list from the config rec
   assert.ok(t.includes("f".repeat(64)));
 });
 
-test("the status strip: state, capital, breaker trips, status age; stale shows UNKNOWN (stale) not ACTIVE", () => {
+test("the status strip: state, money in use, safety stops, status age; stale shows UNKNOWN (stale) not ACTIVE", () => {
   const fresh = textOf(renderHeader(mkCtx(), "board", NOW, NOW));
-  for (const x of ["Trading state", "capital", "breaker trips"]) assert.ok(fresh.includes(x), x);
+  for (const x of ["Trading state", "money in use", "safety stops"]) assert.ok(fresh.includes(x), x);
   const stale = mkCtx({ stale: staleness(status, NOW + 120_000) });
   const t = textOf(renderHeader(stale, "board", NOW, NOW + 120_000));
   assert.ok(t.includes("UNKNOWN (stale)"));

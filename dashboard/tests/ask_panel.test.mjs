@@ -20,7 +20,7 @@ const ask = async (root, q) => { input(root).value = q; await button(root, "Ask"
 
 test("the label says what the panel is, in plain words, with no em dash", () => {
   resetAsk();
-  assert.equal(ASK_LABEL, "Answers come from an LLM reading this agent's public records. It cannot trade.");
+  assert.equal(ASK_LABEL, "Answers come from an AI reading this agent's public records. It cannot trade.");
   assert.ok(!ASK_LABEL.includes("—"));
   const root = renderAsk(PAPER, async () => reply(200, {}));
   assert.ok(textOf(root).includes(ASK_LABEL));

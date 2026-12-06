@@ -43,7 +43,7 @@ function boardRow(ctx, row, selected) {
   const name = row.title ?? `market ${shortMarket(row.market)}`;
   const kind = rec ? kindWord(rec.k) : "NONE YET";
   const noData = h("span", { class: "nodata" }, "no data yet");
-  const ours = row.pulled ? flapOf("PULLED", "s", true, `r:${row.market}:o`)
+  const ours = row.pulled ? flapOf("WITHDRAWN", "s", true, `r:${row.market}:o`)
     : row.ourBid !== null || row.ourAsk !== null ? flapOf(`${row.ourBid !== null ? `B ${row.ourBid}` : ""}${row.ourBid !== null && row.ourAsk !== null ? " " : ""}${row.ourAsk !== null ? `A ${row.ourAsk}` : ""}`, "s", false, `r:${row.market}:o`)
     : row.hasStatus ? h("span", { class: "nodata" }, "no order") : noData;
   const more = ctx.run.decisions.filter((x) => x.rec.m === row.market).length - 1;
@@ -68,16 +68,16 @@ function boardRow(ctx, row, selected) {
       h("span", { class: "sub" }, rec ? `${rec.code ?? ""}${more > 0 ? `  +${more} earlier` : ""}` : "")),
     h("div", { class: "cell" }, d ? flapOf(fmtTime(rec.t), "xs", false, `r:${row.market}:time`) : null),
     recordCell(ctx, d),
-    h("div", { class: "cell" }, rec?.tx ? [h("span", { style: "font-size:12.5px;font-weight:600" }, h("span", { class: "m-on" }), "on-chain"), link(hashscanTx(ctx, rec.tx), "HashScan", { style: "font-size:12px" })] : null));
+    h("div", { class: "cell" }, rec?.tx ? [h("span", { style: "font-size:12.5px;font-weight:600" }, h("span", { class: "m-on" }), "on Hedera"), link(hashscanTx(ctx, rec.tx), "HashScan", { style: "font-size:12px" })] : null));
   return el;
 }
 
 export function renderBoard(ctx) {
   const root = h("div", {});
   root.append(h("div", { class: "key", "aria-label": "Key" },
-    h("span", {}, h("span", { class: "m-on" }), "on-chain"),
-    h("span", {}, h("span", { class: "m-off" }), "off-chain"),
-    h("span", {}, h("span", { class: "m-hcs" }), "HCS record"),
+    h("span", {}, h("span", { class: "m-on" }), "on Hedera (HashScan link)"),
+    h("span", {}, h("span", { class: "m-off" }), "order (signed, not on Hedera)"),
+    h("span", {}, h("span", { class: "m-hcs" }), ctx.cfg.MODE === "LIVE" ? "record on Hedera" : "record in the PAPER log"),
     h("span", {}, "marks are shapes, not colours")));
   if (ctx.stale.stale && ctx.data.status) {
     root.append(h("div", { class: "banner" }, `The live columns below are greyed: they are from the last status${ctx.stale.asOf ? ` as of ${ctx.stale.asOf} UTC` : ""} and are not current.`));
@@ -88,7 +88,7 @@ export function renderBoard(ctx) {
   if (ctx.recMissing) root.append(h("p", { class: "banner", role: "status" }, "no such record"));
   const selRow = ctx.selRec ? ctx.selRec.rec.m : ctx.rows[0]?.market;
   const board = h("div", { class: "board", "aria-label": "Markets" },
-    h("div", { class: "board-head" }, ...["MARKET", "VENUE BID", "FAIR PRICE", "OUR BID / ASK", "DECISION", "TIME UTC", "RECORD", "TX"].map((t) => h("span", {}, t))));
+    h("div", { class: "board-head" }, ...["MARKET", "BEST BUY OFFER", "FAIR PRICE", "OUR ORDERS", "DECISION", "TIME UTC", "RECORD", "HEDERA TX"].map((t) => h("span", {}, t))));
   if (ctx.rows.length === 0) board.append(h("div", { class: "board-row", style: "cursor:default" }, h("span", { class: "nodata" }, "No market and no decision record yet.")));
   for (const row of ctx.rows) board.append(boardRow(ctx, row, row.market === selRow));
   root.append(board);
@@ -199,7 +199,7 @@ export function renderReceipt(ctx, { detailOnly = false } = {}) {
     field("Fair price", rec.f !== undefined ? cents(rec.f) : "none", rec.u !== undefined ? `give or take ${cents(rec.u)}, half-spread ${cents(rec.d)}` : null),
     field("Our order", orderAction(rec).line,
       rec.s !== undefined ? `size ${rec.s}` : null),
-    field("LLM review", rec.rv ? `${rec.rv.v === "hold" ? "held" : "proceed"}` : "not needed", rec.rv?.c ?? null),
+    field("AI check", rec.rv ? `${rec.rv.v === "hold" ? "held" : "proceed"}` : "not needed", rec.rv?.c ?? null),
     rec.tk ? field("Take target", String(rec.tk.id), `age ${rec.tk.age}s, fair then ${cents(rec.tk.ff)}, price ${cents(rec.tk.p)}`) : [],
     rec.sp !== undefined ? field("Staleness proof", String(rec.sp), rec.sxg !== undefined ? `size times gap USD ${rec.sxg}` : null) : [],
     rec.lat !== undefined ? field("Latency", typeof rec.lat === "object" ? JSON.stringify(rec.lat) : `${rec.lat} ms`) : []);
@@ -318,7 +318,7 @@ function ladderCard(ctx, row, auto) {
   const past = sel && sel.rec.m === row.market && newest?.seq !== sel.seq;
   const r = past ? rowAtRecord(row, sel.rec) : row;
   return h("div", { class: `ladder${r.stale ? " stale" : ""}` },
-    h("h3", {}, ticker(r.title, r.market), h("span", { class: "small" }, r.title ?? shortMarket(r.market)), r.pulled ? h("span", { class: "pulled-badge" }, "PULLED") : null,
+    h("h3", {}, ticker(r.title, r.market), h("span", { class: "small" }, r.title ?? shortMarket(r.market)), r.pulled ? h("span", { class: "pulled-badge" }, "WITHDRAWN") : null,
       r.last ? h("span", { class: ACCENT_KINDS.has(r.last.rec.k) ? "accent" : "" }, kindWord(r.last.rec.k)) : null),
     r.stale ? h("p", { class: "small accent" }, `As of ${r.asOf ?? "unknown time"} UTC, not current`) : null,
     past ? h("p", { class: "small accent" }, `At record #${sel.seq}, ${fmtTime(sel.rec.t)} UTC. Other orders were not recorded.`) : null,
@@ -414,8 +414,8 @@ function aiReadBlock(ctx, rec) {
 
 // The decision pipeline: seven steps, each with its result, status and LLM or code tag (1.4 #3).
 export function pipelineBlock(rec, seq, ctx = null) {
-  const pipe = pipelineFor(rec, seq);
-  return h("div", {}, h("div", { class: "label" }, h("span", {}, "Pipeline"), h("span", {}, "steps tagged LLM ran on the model; code steps did not")),
+  const pipe = pipelineFor(rec, seq, ctx?.cfg?.MODE);
+  return h("div", {}, h("div", { class: "label" }, h("span", {}, "Steps"), h("span", {}, "AI: ran on the language model. Code: fixed rules.")),
     h("div", { class: "pipe" }, pipe.map((c, i) => h("div", { class: c.status },
       h("span", { class: "st" }, `${i + 1} ${c.step}`), h("span", { class: "res" }, c.result),
       h("span", { class: "stat" }, `${PMARK[c.status]} ${PWORD[c.status]}`), h("span", { class: "tg" }, c.tag)))),

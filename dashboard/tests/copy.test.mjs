@@ -19,6 +19,6 @@ test("home example line: the real Prism and Polymarket 60k pair, with the Dec 16
 
 test("home keeps the exact tokens and the one-line subline", () => {
   assert.ok(home.includes("EXPERIMENTAL · NOT_PROVEN_EDGE"));
-  assert.ok(home.includes("Prices Prism markets from deeper venues, quotes or refuses on its own, and records every decision on Hedera."));
+  assert.ok(home.includes("It prices Prism markets from bigger markets, places or refuses orders on its own, and records every decision"));
   assert.ok(home.includes("record count unavailable"));
 });

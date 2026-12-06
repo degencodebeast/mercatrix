@@ -3,7 +3,7 @@
 import { h, link } from "./dom.mjs";
 import { hashscanTopicMessage } from "./views_board.mjs";
 
-export const ASK_LABEL = "Answers come from an LLM reading this agent's public records. It cannot trade.";
+export const ASK_LABEL = "Answers come from an AI reading this agent's public records. It cannot trade.";
 export const AI_LABEL = "AI summary. Check the linked records.";
 const EXAMPLES = ["Why did you hold BTC?", "What is your loss today?"];
 const QUESTION_MAX = 300;

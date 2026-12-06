@@ -7,7 +7,7 @@ export const NEUTRAL_KINDS = new Set(["hold"]);
 export const STARTING_WARN_MS = 5 * 60 * 1000; // F-06-3 [I]: five minutes of "starting" is a warning
 
 export const ROLE_SENTENCE =
-  "Mercatrix reads the rules of each new market the first time it sees them, and reviews its first quote on each market before it acts. The LLM can stop an order; it can never start or enlarge one.";
+  "Mercatrix reads the rules of each new market the first time it sees them, and reviews its first quote on each market before it acts. The AI can stop an order; it can never start or enlarge one.";
 
 export const cents = (x) => (x === null || x === undefined ? "none" : `${+Number(x).toFixed(1)}c`);
 export const microsToCents = (m) => (m === null || m === undefined ? null : Math.round(m / 100) / 100);
@@ -215,13 +215,13 @@ export function proofSteps(rec, seq, consensus) {
 // --- pipeline (1.4 #3) -----------------------------------------------------------------------------------
 
 export const PIPELINE = [
-  ["Rule read", "LLM"],
-  ["Match class", "code"],
+  ["Read the rules", "AI"],
+  ["Same event?", "code"],
   ["Fair price", "code"],
-  ["Risk gate", "code"],
-  ["LLM review", "LLM"],
+  ["Safety check", "code"],
+  ["AI check", "AI"],
   ["Order", "code"],
-  ["HCS", "code"],
+  ["Record on Hedera", "code"],
 ];
 const STOP_STEP = {
   check_mapping: 1, no_usable_reference: 1,
@@ -232,7 +232,8 @@ const STOP_STEP = {
 const NO_READ = new Set(["no_llm_key", "llm_cap", "llm_fail"]);
 
 // status: passed | skipped | held | tripped | stopped | notreached
-export function pipelineFor(rec, seq) {
+// `mode` names step 7: a PAPER run writes a local log, never Hedera; a LIVE run writes the Hedera log (HCS).
+export function pipelineFor(rec, seq, mode = "PAPER") {
   const code = rec.code ?? "";
   const acting = rec.k === "quote" || rec.k === "reprice" || rec.k === "take";
   let stop = null; // [index, status]
@@ -263,7 +264,10 @@ export function pipelineFor(rec, seq) {
         else if (acting && act.kind === "place" && cell.status === "passed") cell.result = rec.tx ? "on-chain" : act.step;
         else { cell.result = "no order"; if (cell.status === "passed") cell.status = "skipped"; }
         break;
-      case 6: cell.result = seq !== undefined ? `#${seq}` : "logged"; break;
+      case 6:
+        if (mode !== "LIVE") cell.step = "Record";
+        cell.result = seq !== undefined ? `${mode === "LIVE" ? "Hedera log (HCS)" : "PAPER log"} #${seq}` : "logged";
+        break;
       default: break;
     }
     if (i === 6) cell.status = "passed";

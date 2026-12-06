@@ -36,7 +36,7 @@ function view(data) {
     checkStep = h("li", {}, h("b", {}, "Check it on Hedera. "), live ? "No decision record yet." : "Not available in PAPER mode: this log is local and not on Hedera.");
   }
   const halted = data.status?.trading_state === "HALTED" && !staleness(data.status, Date.now()).stale;
-  const pipe = pick ? pipelineFor(pick.rec, pick.seq) : PIPELINE.map(([step, tag]) => ({ step, tag, status: "skipped", result: "" }));
+  const pipe = pick ? pipelineFor(pick.rec, pick.seq, cfg.MODE) : PIPELINE.map(([step, tag]) => ({ step, tag, status: "skipped", result: "" }));
   return h("div", { class: "wrap" },
     h("header", { class: "hdr home-hdr" }, h("div", { class: "hdr-row r1" }, h("div", { class: "line" },
       h("span", { class: "wordmark" }, "MERCATRIX"), h("span", { class: `tag ${live ? "solid" : "dashed"}` }, live ? "LIVE" : "PAPER"),
@@ -47,7 +47,7 @@ function view(data) {
         h("span", { class: "flap-row", "aria-hidden": "true" }, ["READS", "THE", "FINE", "PRINT"].map((w) => flap(w, { size: "l" }))),
         h("span", { class: "h1-line", "aria-hidden": "true" }, "before it quotes.")),
       halted ? h("p", { class: "accent", id: "halted-line" }, "The agent is HALTED. Every market is pulled. The board still opens.") : null,
-      h("p", { class: "one" }, "Prices Prism markets from deeper venues, quotes or refuses on its own, and records every decision on Hedera."),
+      h("p", { class: "one" }, `It prices Prism markets from bigger markets, places or refuses orders on its own, and records every decision ${live ? "on Hedera" : "in a PAPER log"}.`),
       h("p", { class: "example" }, EXAMPLE),
       h("div", { class: "cta" }, h("a", { class: "btn", href: "/board" }, "Enter the live board")),
       h("div", { class: "grid" },
@@ -61,7 +61,8 @@ function view(data) {
             h("small", {}, `${i + 1} ${c.tag}`), c.step, c.result ? h("small", {}, `${MARK[c.status]} ${c.result}`) : null))))),
       renderRunPanel(),
       data.errors?.length ? h("p", { class: "small", style: "margin-top:14px" }, `Read problem: ${data.errors[0]}`) : null),
-    h("footer", { class: "site" }, h("span", {}, "Built on Hedera"), cfg.REPO_URL ? link(cfg.REPO_URL, "Repo") : h("span", {}, "Repo link not set")));
+    h("footer", { class: "site" }, h("span", {}, "Built on Hedera"), cfg.REPO_URL ? link(cfg.REPO_URL, "Repo") : h("span", {}, "Repo link not set"),
+      h("span", {}, `${live ? "Live" : "PAPER"} data`), h("span", {}, "EXPERIMENTAL · NOT_PROVEN_EDGE")));
 }
 
 const app = document.getElementById("app");

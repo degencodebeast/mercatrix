@@ -1,4 +1,4 @@
-// Ticket 25 item 9: the status strip says "LLM spend USD x of 4.00" from /status.llm_spent_usd and the cap in the config record.
+// Ticket 25 item 9: the status strip says "AI spend USD x of 4.00" from /status.llm_spent_usd and the cap in the config record.
 // No call count is stored in /status, so none is shown. A missing number is left out, never made up.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -18,22 +18,22 @@ const strip = (st, cfg = { cap: 4, llm: 4 }) => {
 };
 
 test("25-9: the strip shows the spend with two decimals and the cap from the config record", () => {
-  assert.match(strip(status()), /LLM spend USD 0\.14 of 4\.00/);
-  assert.match(strip(status({ llm_spent_usd: 3.5 }), { llm: 6 }), /LLM spend USD 3\.50 of 6\.00/);
+  assert.match(strip(status()), /AI spend USD 0\.14 of 4\.00/);
+  assert.match(strip(status({ llm_spent_usd: 3.5 }), { llm: 6 }), /AI spend USD 3\.50 of 6\.00/);
 });
 
 test("25-9: no call count is shown (no field carries it)", () => {
   assert.doesNotMatch(strip(status()), /calls?\b/);
 });
 
-test("25-9: no cap in the config record: the spend shows alone; no spend number: nothing about LLM spend", () => {
+test("25-9: no cap in the config record: the spend shows alone; no spend number: nothing about AI spend", () => {
   const t = strip(status(), { cap: 4 });
-  assert.match(t, /LLM spend USD 0\.14(?! of)/);
-  assert.doesNotMatch(strip(status({ llm_spent_usd: undefined })), /LLM spend/);
-  assert.doesNotMatch(strip(status({ llm_spent_usd: "x" })), /LLM spend/);
+  assert.match(t, /AI spend USD 0\.14(?! of)/);
+  assert.doesNotMatch(strip(status({ llm_spent_usd: undefined })), /AI spend/);
+  assert.doesNotMatch(strip(status({ llm_spent_usd: "x" })), /AI spend/);
 });
 
 test("25-9: while the agent is starting there is no spend line", () => {
   const data = { rows: [], status: null, starting: true, errors: [], count: 0 };
-  assert.doesNotMatch(textOf(renderHeader({ cfg: { MODE: "PAPER", API_BASE_URL: "" }, data, run: splitRun([]), rows: [], stale: { stale: false } }, "board", NOW, NOW)), /LLM spend/);
+  assert.doesNotMatch(textOf(renderHeader({ cfg: { MODE: "PAPER", API_BASE_URL: "" }, data, run: splitRun([]), rows: [], stale: { stale: false } }, "board", NOW, NOW)), /AI spend/);
 });

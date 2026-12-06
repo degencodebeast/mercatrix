@@ -75,6 +75,7 @@ async function render() {
   else if (view === "receipts") content = renderReceiptsList(ctx);
   else content = h("div", {}, renderBoard(ctx), renderAsk(ctx));
   body.append(content, h("footer", { class: "site" }, h("span", {}, "Built on Hedera"), cfg.REPO_URL ? link(cfg.REPO_URL, "Repo") : h("span", {}, "Repo link not set"),
+    h("span", {}, `${cfg.MODE === "LIVE" ? "Live" : "PAPER"} data`), h("span", {}, "EXPERIMENTAL · NOT_PROVEN_EDGE"),
     h("span", {}, "No edge is proven. This page shows decisions, not profit.")));
   const hdr = h("div", { class: "wrap" }, headerEl(ctx));
   lastKey = redrawKey(view, data, ctx.stale.stale);

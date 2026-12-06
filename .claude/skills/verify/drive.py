@@ -283,7 +283,7 @@ def main() -> int:
             check(home, "home", [">PAPER<", "Enter the live board", "The market maker that reads the fine print before it quotes.", "Judge path", "Prism and Polymarket both list a Bitcoin 60k market"], failures)
             board = go(f"/board#receipt={hbar_seq}", "board", tall)
             check(board, "board", [">PAPER<", "EXPERIMENTAL \u00b7 NOT_PROVEN_EDGE", "reads the rules of each new market", "<tr data-seq=",
-                                   "Decision ladder", "Decision receipt", "Pipeline", "Timeline: HBAR", 'aria-label="ACTIVE"', "Quoting inside the limits"], failures)
+                                   "Decision ladder", "Decision receipt", "Steps", "Timeline: HBAR", 'aria-label="ACTIVE"', "Quoting inside the limits"], failures)
             if 'class="mkt-card"' in board:
                 failures.append("board: the market cards are on /board (D1: one ladder; the cards are on #markets)")
             if board.count('class="ladder"') + board.count('class="ladder stale"') != 1:
@@ -300,7 +300,7 @@ def main() -> int:
             check(go("/board#receipts", "receipts", wide), "receipts", ["Receipts"], failures)
             check(go("/board#markets", "markets", tall), "markets", ['class="mkt-card"', "Rule read", "Venue bid", "Fair price"], failures)
             check(go("/board#proves", "proves", wide), "proves", ["What this proves", "No edge is proven"], failures)
-            check(board, "board", ["Ask the agent", "Answers come from an LLM reading this agent's public records. It cannot trade."], failures)
+            check(board, "board", ["Ask the agent", "Answers come from an AI reading this agent's public records. It cannot trade."], failures)
             asked = json.load(urllib.request.urlopen(urllib.request.Request(
                 base + "/ask", data=json.dumps({"question": "why did you hold?"}).encode(), headers={"content-type": "application/json"}), timeout=10))
             print(f"ask: kind {asked['kind']}, cited {asked['cited_seqs']}")

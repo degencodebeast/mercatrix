@@ -69,7 +69,10 @@ test("whySentence: built from the record fields, with the market title", () => {
 test("pipelineFor: Refuse stops at Match class; later steps not reached; HCS passed", () => {
   const p = pipelineFor({ k: "refuse", mc: "DIFFERENT", code: "different" }, 7);
   assert.deepEqual(p.map((c) => c.status), ["passed", "stopped", "notreached", "notreached", "notreached", "notreached", "passed"]);
-  assert.equal(p[6].result, "#7");
+  assert.equal(p[6].result, "PAPER log #7");
+  assert.equal(p[6].step, "Record");
+  assert.equal(pipelineFor({ k: "quote" }, 7, "LIVE")[6].result, "Hedera log (HCS) #7");
+  assert.equal(pipelineFor({ k: "quote" }, 7, "LIVE")[6].step, "Record on Hedera");
 });
 
 test("pipelineFor: veto hold is held at LLM review; Reprice has review 'not needed'", () => {

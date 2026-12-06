@@ -107,7 +107,7 @@ export function renderTry(ctx, fetchFn = fetch) {
   };
   const mk = (text, onclick, ghost) => { const b = h("button", { class: `btn${ghost ? " ghost" : ""}`, type: "button", onclick }, text); buttons.push(b); return b; };
   return h("div", {},
-    h("div", { class: "sec-head" }, h("h2", {}, "Judge try"), h("span", { class: "small" }, "no order path: this panel only reads rules. No free text.")),
+    h("div", { class: "sec-head" }, h("h2", {}, "Judge try"), h("span", { class: "small" }, "This test cannot place orders.")),
     h("div", { class: "box" }, h("div", { class: "label" }, "Pick a live market"),
       h("div", { class: "try-row" }, select, mk("Read this market", () => run({ market: select.value }, [], false)))),
     h("div", { class: "box test", style: "margin-top:14px" }, h("div", { class: "label" }, "TEST INPUT: try a planted rule text"),
@@ -233,7 +233,7 @@ export function renderProof(ctx) {
       cfgRec?.run ? row("Full run id", h("span", { class: "mono" }, cfgRec.run), copyBtn(cfgRec.run)) : null,
       row("Agent ID (UAID)", h("span", { class: "mono" }, uaid ?? "unknown"), uaid ? copyBtn(uaid) : null,
         ctx.run.identity ? null : h("div", { class: "small" }, live ? "No identity record read yet." : "PAPER: from /status. A PAPER id is never an HCS-14 id.")),
-      row("Short id (computed)", h("span", { class: "mono" }, computed), h("div", { class: "small" }, "first 8 hex of sha256 of the UAID text (R48); records carry this as `id`")),
+      row("Short id (computed)", h("span", { class: "mono" }, computed), h("div", { class: "small" }, "first 8 hex of sha256 of the UAID text; records carry this as `id`")),
       row("Policy hash", h("span", { class: "mono" }, badge.config ?? "unknown"), badge.config ? copyBtn(badge.config) : null,
         h("div", {}, h("span", { class: `badge${badge.state === "changed" ? " changed" : ""}` }, badge.state === "match" ? "MATCH" : badge.state === "changed" ? "CHANGED" : "NO DATA"), " ", h("span", { class: "small" }, badge.text))),
       row("Where it really happened", live && top ? [link(`${hs}/topic/${top}`, `HashScan topic ${top}`), " · ", link(`${ctx.cfg.MIRROR_BASE_URL}/api/v1/topics/${top}/messages`, "mirror node messages")] : "PAPER: nowhere on Hedera. This is a local log."),
