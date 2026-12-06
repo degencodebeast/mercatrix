@@ -177,6 +177,11 @@ class MarketCache:
         self._markets: list[PrismMarket] | None = None
         self._at: datetime | None = None
 
+    @property
+    def refusal(self) -> VenueRefusal | None:
+        """The inner client's 403/429 flag, when it has one."""
+        return getattr(self.inner, "refusal", None)
+
     def get_markets(self) -> Sequence[PrismMarket]:
         now = self.clock()
         if self._markets is None or self._at is None or now - self._at >= self.refresh:

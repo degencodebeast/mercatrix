@@ -72,6 +72,13 @@ class TryUnavailable(Exception):
     """A public read the answer needs failed (Prism or a feed). Nothing was spent on a guess."""
 
 
+class TryPaused(TryUnavailable):
+    """Prism refused a request (HTTP 403 or 429), here or in the agent: no Prism read is made until a restart."""
+
+
+PAUSED_MESSAGE = "paused: the venue refused a request; the agent is halted"
+
+
 @dataclass(frozen=True)
 class TryAnswerRefs(TryAnswer):
     """A TryAnswer that also names every reference the identity check saw (D3). `refs`: {venue, name, match, used, planted}
@@ -314,6 +321,9 @@ class LiveTryPanel:
         from mercatrix.feeds.hub import FeedError
         from mercatrix.venue.prism_read import PrismReadError
 
+        refusal = getattr(self.read, "refusal", None)
+        if refusal is not None and refusal.refused:  # this process was refused before: no Prism read at all
+            raise TryPaused(refusal.detail or "venue refused")
         try:
             markets = list(self.read.get_markets())
             m = next((x for x in markets if x.market == market), None)
@@ -447,9 +457,11 @@ def _default_read(p: Policy, rt: RuntimeConfig) -> PrismRead:
     from mercatrix.venue.accounts import AccountNormalizer
     from mercatrix.venue.endpoints import PRISM_BASE_URL
     from mercatrix.venue.prism_read import MarketCache, PrismReadHttp, StubPrismRead
+    from mercatrix.venue.refusal import VenueRefusal
 
     if p.mode == "PAPER":
         return StubPrismRead()
     http = httpx.Client(base_url=PRISM_BASE_URL, timeout=p.net_timeout_s)
     norm = AccountNormalizer(rt.mirror_base_url, p.net_timeout_s)
-    return MarketCache(PrismReadHttp(http, owner_of=norm.to_account_id), p.metadata_refresh)
+    # web's own sticky flag (a separate process from the agent): one for every Prism client of web
+    return MarketCache(PrismReadHttp(http, owner_of=norm.to_account_id, refusal=VenueRefusal()), p.metadata_refresh)

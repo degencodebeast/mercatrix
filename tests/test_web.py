@@ -602,7 +602,7 @@ def test_shared_text_not_reread_inside_a_live_hold_when_another_key_expires(tmp_
     c = _Clocks()
     reader = AlwaysFailReader()
     rig = Rig(tmp_path, reader=reader, mono=c.mono, clock=c.wall)
-    post = lambda body: rig.client.post("/try", json=body).status_code  # noqa: E731
+    post = lambda body: rig.client.post("/try", json=body).status_code
     shared = WALKING_PRISM_MARKET.rules_text
     post({"planted": "dip_to_60k"})  # t=0: reads the text
     n0 = reader.texts.count(shared)
@@ -626,3 +626,78 @@ def test_stale_failure_does_not_block_a_first_press(tmp_path: Path) -> None:
     c.t = 100.0
     ok = rig.client.post("/try", json={"planted": "planted_2"}).json()  # same text as dip, first press of this button
     assert ok["match"] is not None and reader.calls > before
+
+
+# --- ticket 28 item 6B: /try respects a venue refusal -------------------------------------------------------
+
+
+class _CountingRead(StubPrismRead):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+
+    def get_markets(self):  # type: ignore[no-untyped-def]
+        self.calls += 1
+        return super().get_markets()
+
+    def get_book(self, market):  # type: ignore[no-untyped-def]
+        self.calls += 1
+        return super().get_book(market)
+
+
+def _rig_with_read(tmp_path: Path, read: Any) -> Rig:
+    r = Rig(tmp_path)
+    feeds = make_feeds(r.p, r.rt, transport=httpx.MockTransport(feed_router))
+    r.panel = make_trypanel(r.p, r.rt, Secrets(role="web"), r.web_store, reader=r.reader, read=read, feeds=feeds)
+    r.app = make_app(r.p, r.rt.jsonl_path, store=r.web_store, panel=r.panel, stop_secret=SECRET, cors_origin=ORIGIN)
+    r.client = TestClient(r.app)
+    return r
+
+
+def _status(rig: Rig, state: str, cause: str | None) -> None:
+    from mercatrix.store import StoreEvent
+
+    data: dict[str, object] = {"trading_state": state}
+    if cause:
+        data["cause"] = cause
+    rig.store.append(StoreEvent(kind="status", at=datetime.now(UTC), data=data))
+
+
+def test_try_with_an_agent_venue_refused_status_makes_no_prism_read(tmp_path: Path) -> None:
+    read = _CountingRead()
+    rig = _rig_with_read(tmp_path, read)
+    _status(rig, "HALTED", "venue_refused")
+    r = rig.client.post("/try", json={"market": str(WALKING_MARKET)})
+    assert r.status_code == 503 and r.json()["detail"].startswith("paused: the venue refused a request")
+    assert read.calls == 0 and rig.reader.calls == 0
+    planted = rig.client.post("/try", json={"planted": "dip_to_60k"})  # needs no Prism read: still answered
+    assert planted.status_code == 200 and read.calls == 0
+
+
+def test_try_with_a_normal_status_is_unchanged(tmp_path: Path) -> None:
+    read = _CountingRead()
+    rig = _rig_with_read(tmp_path, read)
+    _status(rig, "ACTIVE", None)
+    assert rig.client.post("/try", json={"market": str(WALKING_MARKET)}).status_code == 200
+    assert read.calls > 0
+    _status(rig, "HALTED", "reconcile_mismatch")  # another HALT cause does not pause /try
+    assert rig.client.post("/try", json={"market": str(WALKING_MARKET)}).status_code == 200
+
+
+def test_a_web_side_429_stops_every_later_prism_read(tmp_path: Path) -> None:
+    from mercatrix.venue.prism_read import MarketCache, PrismReadHttp
+
+    seen: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req.url.path)
+        return httpx.Response(429)
+
+    http = httpx.Client(base_url="https://prism.invalid", transport=httpx.MockTransport(handler))
+    rig = _rig_with_read(tmp_path, MarketCache(PrismReadHttp(http), timedelta(minutes=5)))
+    first = rig.client.post("/try", json={"market": str(WALKING_MARKET)})
+    assert first.status_code == 503 and len(seen) == 1  # the 429 was seen
+    for _ in range(3):
+        again = rig.client.post("/try", json={"market": str(WALKING_MARKET)})
+        assert again.status_code == 503 and again.json()["detail"].startswith("paused:")
+    assert len(seen) == 1  # no further Prism call from web

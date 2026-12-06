@@ -28,7 +28,9 @@ from mercatrix.livemarket import LiveMarket, UnknownLiveMarket
 from mercatrix.pricer import RH_HEX
 from mercatrix.store import EventKind, Store, StoreEvent
 from mercatrix.trypanel import (
+    PAUSED_MESSAGE,
     TryPanel,
+    TryPaused,
     TryRateLimited,
     TryUnavailable,
     UnknownMarket,
@@ -253,6 +255,10 @@ def make_app(
             if (body.market is None) == (body.planted is None):
                 raise HTTPException(status_code=422, detail="give exactly one of market and planted")
             visitor = request.client.host if request.client else "unknown"
+            if body.market is not None and own is not None:  # a market press reads Prism; a planted one does not
+                st = _last_status(own, datetime.now(UTC))
+                if st is not None and st.get("trading_state") == "HALTED" and st.get("cause") == "venue_refused":
+                    return JSONResponse({"detail": PAUSED_MESSAGE}, status_code=503)  # no Prism read: same egress IP
             try:
                 a = panel.answer(MarketId(body.market) if body.market else None, body.planted, visitor)
             except TryRateLimited as e:
@@ -260,6 +266,8 @@ def make_app(
                                     headers={"Retry-After": str(int(e.retry_after_s) + 1)})
             except UnknownMarket:
                 raise HTTPException(status_code=404, detail="unknown market") from None
+            except TryPaused:
+                return JSONResponse({"detail": PAUSED_MESSAGE}, status_code=503)
             except TryUnavailable:
                 raise HTTPException(status_code=503, detail="a public read failed; try again") from None
             return JSONResponse(answer_json(a))
