@@ -513,6 +513,7 @@ class Agent:
 
         for c in changes:
             self._submit(c, {"ri": self.ri})
+        self._tick_lines("begin_tick")
         for (d, _), (raw, extras) in zip(final, records, strict=True):
             sent_d = self.ex.as_sent(d)  # R13: a one-sided quote or a Hold says so, with its code
             if sent_d is not d:  # the record shows what went out; re-encoded (never larger than the checked one)
@@ -524,6 +525,7 @@ class Agent:
                 self._emit_line(raw, receipt, before)
                 self._note_written(receipt)
             self._last[d.market] = d
+        self._tick_lines("end_tick")  # ticket 37: one terminal line per market for this tick
 
         status = self._status(now, markets, books, self.ledger.view())
         self.store.append(StoreEvent(kind="status", at=now, data=status_data(status)))
@@ -645,6 +647,21 @@ class Agent:
                 self._print_warned = True
                 _LOG.warning("terminal line not printed (%s); the agent goes on", type(e).__name__)
             if isinstance(e, (OSError, ValueError)):  # closed or broken stream: stop trying
+                self.line_printer = None
+
+    def _tick_lines(self, method: str) -> None:
+        """Ticket 37: tell a printer that groups a tick's lines per market when the tick's records begin and end. Same
+        guard as every print: catch everything, warn once, never fail a tick."""
+        fn = getattr(self.line_printer, method, None)
+        if fn is None:
+            return
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001 - a print must never change a tick
+            if not self._print_warned:
+                self._print_warned = True
+                _LOG.warning("terminal line not printed (%s); the agent goes on", type(e).__name__)
+            if isinstance(e, (OSError, ValueError)):
                 self.line_printer = None
 
     def _emit_note(self, text: str) -> None:

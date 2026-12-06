@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Mapping
 from typing import Any, TextIO
 
@@ -32,6 +33,40 @@ def clean(text: object, limit: int = 160) -> str:
     return "".join(c if c.isprintable() else " " for c in str(text))[:limit]
 
 
+_REASON_WORDS = {
+    "leg_rejected": "Prism rejected the order",
+    "leg_unknown": "Prism's answer to the order is not known",
+    "leg_error": "an error stopped the second order, so the first was cancelled",
+    "book_read_failed": "the order book could not be read",
+    "halt_pending": "a halt is pending",
+    "ledger_refused": "the order ledger refused it",
+    "stop_requested": "a stop was requested",
+    "would_cross": "it would cross a resting order",
+    "outside_tick_band": "the price is outside the allowed band",
+    "off_tick": "the price is not on the price grid",
+    "below_min_size": "the order is below the minimum size",
+    "no_market_tick": "no price grid is known for the market",
+}
+_UNTIL = r"[^\s;,)]*"
+
+
+def plain_words(text: str) -> str:
+    """Ticket 37, terminal only: code-made reason text in plain words. The records themselves are not changed."""
+    t = re.sub(r"\bF (-?[\d.]+c) u (-?[\d.]+c) delta (-?[\d.]+c)", r"fair \1 ±\2, buffer \3", text)
+    t = re.sub(r"\bF (-?[\d.]+c) -> (-?[\d.]+c)", r"fair \1 -> \2", t)
+    t = re.sub(r"\bF (-?[\d.]+c)", r"fair \1", t)
+    t = re.sub(rf"price_model:(\w+)(?::{_UNTIL})?", r"\1 price model", t)
+    for code, words in _REASON_WORDS.items():
+        t = re.sub(rf"\b{code}\b", words, t)
+    return t
+
+
+def _tag(rec: Mapping[str, Any]) -> str:
+    code = rec.get("code")
+    word = _REASON_WORDS.get(str(code)) if code else None
+    return word or (str(code).replace("_", " ") if code else str(rec.get("k")))
+
+
 def _why(rec: Mapping[str, Any]) -> str | None:
     k = rec.get("k")
     if k == "refuse":
@@ -46,7 +81,7 @@ def _why(rec: Mapping[str, Any]) -> str | None:
         return "took a stale order"
     if k in ("hold", "pull"):
         text = plain_reason(rec) or rec.get("why")
-        return clean(text) if text else None
+        return clean(plain_words(str(text))) if text else None
     return None
 
 
@@ -84,10 +119,28 @@ class TermPrinter:
         self.stream = stream
         self.paper = paper
         self.color = color
+        self._group: dict[str, list[tuple[Mapping[str, Any], str]]] | None = None  # market -> (record, line), in a tick
 
     def __call__(self, raw: bytes, sequence: int | None) -> None:
         rec = json.loads(raw)
-        self.stream.write(format_line(rec, sequence, self.paper, self.color) + "\n")
+        line = format_line(rec, sequence, self.paper, self.color)
+        if self._group is not None and rec.get("m") is not None:
+            self._group.setdefault(str(rec["m"]), []).append((rec, line))  # one line per market per tick (end_tick)
+            return
+        self.stream.write(line + "\n")
+        self.stream.flush()
+
+    def begin_tick(self) -> None:
+        self._group = {}
+
+    def end_tick(self) -> None:
+        """One line per market: the last record in full; earlier records of that market as short tags."""
+        group, self._group = self._group, None
+        for items in (group or {}).values():
+            line = items[-1][1]
+            if len(items) > 1:
+                line += "  (earlier this tick: " + ", ".join(_tag(r) for r, _ in items[:-1]) + ")"
+            self.stream.write(line + "\n")
         self.stream.flush()
 
     def note(self, text: str) -> None:
