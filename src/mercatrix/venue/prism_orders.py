@@ -71,10 +71,10 @@ STEP1_MAX = 2  # step-1 sends per intent (one re-send after an UNKNOWN, mirror c
 
 
 def is_not_yet(reason: str | None) -> bool:
-    """The exact NOT-YET reply of Prism's step 2: HTTP 200, grpc-status 2, the authorization is still active
-    on-chain. A state, not a refusal [E: B6b]."""
+    """The NOT-YET reply of Prism's step 2: HTTP 200, grpc-status 2 and the phrase "authorization is still active
+    on-chain" (the phrase only: Prism may reword the rest). A state, not a refusal [E: B6b]."""
     return bool(reason and reason.startswith("http=200 ") and re.search(r"grpc-status=2(?!\d)", reason)
-                and "still active on-chain" in reason.lower())
+                and "authorization is still active on-chain" in reason.lower())
 
 
 def is_pending_reason(reason: str | None) -> bool:

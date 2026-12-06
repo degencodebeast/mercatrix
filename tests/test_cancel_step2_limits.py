@@ -24,19 +24,29 @@ from mercatrix.venue.prism_orders import (
     is_not_yet,
 )
 
-# The B6b reply: HTTP 200, grpc-status 2 and this message (the ticket quotes it with elisions; the middle words
-# here are a reconstruction, the matched phrase "still active on-chain" is the quoted one).
-NOT_YET = ("on-chain cancellation is required for this order: the authorization is still active on-chain; "
-           "approve cancelAuthorization and wait for confirmation before removing the order")
+# The B6b reply as Prism sent it (HTTP 200, grpc-status 2): the txId in it is a plausible 32-hex stand-in.
+NOT_YET = ("on-chain cancellation is required for txId 01a24987c72f70be9ba5af4aac598da4: authorization is still "
+           "active on-chain; approve cancelAuthorization and wait for confirmation before removing the order")
+# What ticket 28's printer showed for it: our scrubber replaced the txId.
+PRINTED = ("http=200 grpc-status=2 grpc-message=on-chain cancellation is required for txId [redacted]: authorization "
+           "is still active on-chain; approve cancelAuthorization and wait for confirmation before removing the order")
 
 
 def _reason(status: int, msg: str) -> str | None:
     return classify_with_reason(httpx.Response(200, content=w.grpc_body(b"", status=status, message=msg)))[2]
 
 
+def test_the_b6b_reply_is_not_yet_and_the_kept_reason_is_the_printed_line() -> None:
+    assert _reason(2, NOT_YET) == PRINTED  # the txId became [redacted], nothing else changed
+    assert is_not_yet(PRINTED) is True
+
+
 def test_the_b6b_reply_is_not_yet_and_nothing_else_is() -> None:
     assert is_not_yet(_reason(2, NOT_YET)) is True
-    assert _reason(2, NOT_YET) is not None and "http=200 grpc-status=2" in str(_reason(2, NOT_YET))
+    assert is_not_yet(_reason(2, "authorization is still active")) is False  # the phrase must be whole
+    assert is_not_yet(_reason(2, "reworded: the authorization is still active on-chain, wait")) is True
+    assert is_not_yet(_reason(2, "Authorization IS STILL ACTIVE on-chain")) is True  # the case does not matter
+    assert is_not_yet(_reason(2, "the cancel is still active on-chain")) is False  # not the authorization
     assert is_not_yet(_reason(2, "internal error")) is False  # grpc 2 without the phrase
     assert is_not_yet(_reason(3, NOT_YET)) is False  # the phrase with another status
     assert is_not_yet(_reason(13, NOT_YET)) is False
