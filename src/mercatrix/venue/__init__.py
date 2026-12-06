@@ -67,6 +67,7 @@ def make_venue(
     )
     from mercatrix.venue.prism_sig import long_zero_address
     from mercatrix.venue.prism_wire import OrderWire
+    from mercatrix.venue.refusal import VenueRefusal
     from mercatrix.venue.signer import AllowlistSigner
 
     allow: dict[TxKind, str] = {
@@ -102,11 +103,12 @@ def make_venue(
         chain = hiero
     read_http = httpx.Client(base_url=PRISM_BASE_URL, timeout=p.net_timeout_s, transport=read_transport)
     order_http = httpx.Client(base_url=PRISM_BASE_URL, timeout=p.net_timeout_s, transport=order_transport)
-    live_read: PrismRead = PrismReadHttp(read_http, owner_of=normalizer.to_account_id)
+    refusal = VenueRefusal()  # one 403/429 flag for every Prism client of this process
+    live_read: PrismRead = PrismReadHttp(read_http, owner_of=normalizer.to_account_id, refusal=refusal)
     if p.mode == "PAPER":
-        live_read = PaperOverlayRead(live_read, PrismReadHttp(order_http))  # own rows and portfolio: FakePrism
+        live_read = PaperOverlayRead(live_read, PrismReadHttp(order_http, refusal=refusal))  # own rows: FakePrism
     read = MarketCache(live_read, p.metadata_refresh)
     orders = PrismOrdersClient(order_http, wire, signer, account, rt.evm_address or "",
-                               chain=chain if p.mode != "PAPER" else None)
+                               chain=chain if p.mode != "PAPER" else None, refusal=refusal)
     tracker = BookTracker(owner_of=normalizer.to_account_id, start_window=timedelta(seconds=p.tick_s))
     return read, orders, chain, signer, tracker

@@ -16,6 +16,7 @@ import httpx
 from mercatrix.domain import Book, MarketId, Micros, Portfolio, PrismMarket
 from mercatrix.venue import prism_wire as w
 from mercatrix.venue.endpoints import PRISM_NET
+from mercatrix.venue.refusal import VenueRefusal
 from mercatrix.walking_path import WALKING_PRISM_MARKET
 
 # [I] The UI rounds to 1c between 5c and 95c; the server tick there is unknown (spec 11). One tick for all.
@@ -103,19 +104,24 @@ class PrismReadHttp:
         tick: Micros = PRISM_TICK,
         net: str = PRISM_NET,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        refusal: VenueRefusal | None = None,
     ) -> None:
         self._http = http
+        self.refusal = refusal or VenueRefusal()  # shared with the order client: one flag per process
         self._owner_of = owner_of
         self.tick = tick
         self.net = net
         self.clock = clock
 
     def _call(self, path: str, body: bytes) -> httpx.Response:
+        if self.refusal.refused:  # 403 or 429 earlier: nothing more is sent
+            raise PrismReadError(f"{path}: not sent, {self.refusal.detail}")
         try:
             r = self._http.post(path, content=w.frame(body),
                                 headers={"content-type": "application/grpc-web+proto", "x-grpc-web": "1"})
         except httpx.HTTPError as e:
             raise PrismReadError(f"{path}: {type(e).__name__}") from None
+        self.refusal.observe(path, r.status_code)
         if r.status_code != 200:
             raise PrismReadError(f"{path}: HTTP {r.status_code}")
         return r

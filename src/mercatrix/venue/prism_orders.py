@@ -32,6 +32,7 @@ from mercatrix.domain import (
 from mercatrix.venue import prism_wire as w
 from mercatrix.venue.endpoints import PRISM_NET
 from mercatrix.venue.prism_wire import CancelFields, OrderWire, PlaceFields, WireFactsMissing
+from mercatrix.venue.refusal import VenueRefusal
 
 if TYPE_CHECKING:
     from mercatrix.venue.chain import Chain
@@ -57,6 +58,10 @@ class PrismOrders(Protocol):
 
 
 OrderNotSent = w.OrderNotSent
+
+
+class VenueRefused(OrderNotSent):
+    """Prism refused this process earlier (HTTP 403 or 429); the request was not sent."""
 
 
 class LoginFailed(OrderNotSent):
@@ -172,8 +177,10 @@ class PrismOrdersClient:
         evm_address: str,
         net: str = PRISM_NET,
         chain: Chain | None = None,
+        refusal: VenueRefusal | None = None,
     ) -> None:
         self._http = http
+        self.refusal = refusal or VenueRefusal()  # shared with the read client: one flag per process
         self.wire = wire
         self._signer = signer
         self.account_id = account_id
@@ -193,10 +200,14 @@ class PrismOrdersClient:
         return self._jwt is not None
 
     def _post(self, path: str, body: bytes, auth: bool) -> httpx.Response:
+        if self.refusal.refused:  # 403 or 429 earlier: nothing more is sent
+            raise VenueRefused(f"{path}: not sent, {self.refusal.detail}")
         headers = {"content-type": "application/grpc-web+proto", "x-grpc-web": "1"}
         if auth and self._jwt is not None:
             headers["authorization"] = self._jwt
-        return self._http.post(path, content=w.frame(body), headers=headers)
+        r = self._http.post(path, content=w.frame(body), headers=headers)
+        self.refusal.observe(path, r.status_code)
+        return r
 
     def login(self) -> None:
         """Challenge -> signature through the signer -> JWT in memory. Raises LoginFailed (or

@@ -209,7 +209,7 @@ The Policy is a read-only file. Its hash is the first HCS record (`config`), so 
 - **CORS.** The web API sends CORS headers only to `CORS_ORIGIN` (`test_cors_only_origin`). CORS is not an abuse guard; `/try` and `/ask` have their own rate and spend limits.
 - **Shared host.** The agent runs on an existing shared host, not a dedicated host for a signing key. The standard is a dedicated host. We accept this because the allowance caps the on-chain loss at USD 4 ([ADR 0007](docs/adr/0007-shared-host-deviation.md)).
 
-Trading state cause tags (`CauseTag` in `src/mercatrix/domain.py`): `operator_stop`, `stop_endpoint`, `session_loss`, `daily_loss`, `stale_reference`, `reconcile_mismatch`, `inventory_limit`, `breaker_escalation`, `preflight_fail`, `balance_mismatch`, `unknown_submit`, `shutdown`, `rearm`, `store_missing`, `take_rested`, `leave_orders`, `resting_after_cancel_all`, `cancel_not_working`, `hcs_config_failed`, `orders_left_at_exit`, `startup_read_failed`.
+Trading state cause tags (`CauseTag` in `src/mercatrix/domain.py`): `operator_stop`, `stop_endpoint`, `session_loss`, `daily_loss`, `stale_reference`, `reconcile_mismatch`, `inventory_limit`, `breaker_escalation`, `preflight_fail`, `balance_mismatch`, `unknown_submit`, `shutdown`, `rearm`, `store_missing`, `take_rested`, `leave_orders`, `resting_after_cancel_all`, `cancel_not_working`, `hcs_config_failed`, `orders_left_at_exit`, `startup_read_failed`, `venue_refused`.
 
 ### Network time limits
 

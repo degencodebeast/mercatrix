@@ -255,16 +255,31 @@ class Agent:
     def _halt_startup_read(self, e: PrismReadError) -> None:
         """A Prism read kept failing at startup: HALT with `startup_read_failed` and stay up (a crash loop would
         hammer the API). `run()` then only writes the HALTED status each tick; the operator reads the cause there."""
+        cause: CauseTag = "venue_refused" if self._venue_refusal() else "startup_read_failed"
         detail = f"Prism read failed at startup: {e}"[:STARTUP_HALT_DETAIL_MAX]
-        change = self.risk.halt("startup_read_failed", detail)
+        change = self.risk.halt(cause, detail)
         if change is not None:
             self._submit(change, {"ri": self.ri})
         self._startup_halted = True
-        self._halted_status(self.clock())
+        self._halted_status(self.clock(), cause)
 
-    def _halted_status(self, now: datetime) -> None:
+    def _venue_refusal(self) -> str | None:
+        """The 403 or 429 detail when Prism refused this process (sticky until a restart), else None."""
+        refusal = getattr(getattr(self.ex, "orders", None), "refusal", None)  # test doubles have none
+        return refusal.detail if refusal is not None else None
+
+    def _halt_venue_refused(self, now: datetime, detail: str) -> list[Decision]:
+        """HTTP 403 or 429 on any Prism call: HALT `venue_refused` (one state record), send nothing more, write the
+        HALTED status. The flag is never cleared in this process, so a rearm cannot reopen the venue."""
+        change = self.risk.halt("venue_refused", detail[:STARTUP_HALT_DETAIL_MAX])
+        if change is not None:
+            self._submit(change, {"ri": self.ri})
+        self._halted_status(now, self.risk.state()[1] or "venue_refused")
+        return []
+
+    def _halted_status(self, now: datetime, cause: CauseTag = "startup_read_failed") -> None:
         status = dataclasses.replace(self._status(now, [], {}, self.ledger.view()),
-                                     trading_state=TradingState.HALTED, cause="startup_read_failed")
+                                     trading_state=TradingState.HALTED, cause=cause)
         self.store.append(StoreEvent(kind="status", at=now, data=status_data(status)))
 
     def apply_requests(self, now: datetime) -> list[StateChange]:
@@ -278,6 +293,10 @@ class Agent:
 
     def _rearm(self, e: StoreEvent, now: datetime, applied: Callable[[str], StoreEvent]) -> StateChange | None:
         """R38 with the agent's inputs: the preflight report, the loss rebuilt now, the venue's own open intents."""
+        refused = self._venue_refusal()
+        if refused:  # the flag lives until a restart; a rearm cannot clear it
+            self.store.append(applied(f"refused: venue refused ({refused}); restart the agent"))
+            return None
         portfolio = self.read.get_portfolio(self.rt.evm_address or "")
         try:
             if not portfolio.read_ok:
@@ -349,6 +368,23 @@ class Agent:
     # --- the tick (spec 7.1) ------------------------------------------------------------------
 
     def tick(self, now: datetime) -> list[Decision]:
+        """One tick. A 403 or 429 from Prism (before, or during this tick) HALTs `venue_refused` and ends it."""
+        refused = self._venue_refusal()
+        if refused:
+            return self._halt_venue_refused(now, refused)
+        try:
+            decisions = self._tick(now)
+        except PrismReadError:
+            refused = self._venue_refusal()
+            if not refused:
+                raise
+            return self._halt_venue_refused(now, refused)
+        refused = self._venue_refusal()
+        if refused:
+            self._halt_venue_refused(now, refused)
+        return decisions
+
+    def _tick(self, now: datetime) -> list[Decision]:
         """One tick in the spec 7.1 order (R109). Later tickets replace parts, never this order."""
         changes = self.apply_requests(now)
         markets = self._open_markets(list(self.read.get_markets()), now)

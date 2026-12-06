@@ -17,6 +17,7 @@ from mercatrix.venue.prism_order_wire import PrismOrderWire
 from mercatrix.venue.prism_orders import PrismOrdersClient
 from mercatrix.venue.prism_read import PrismReadHttp
 from mercatrix.venue.prism_sig import long_zero_address
+from mercatrix.venue.refusal import VenueRefusal
 from mercatrix.venue.signer import AllowlistSigner
 
 NOW = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
@@ -49,11 +50,12 @@ def real_clients(fake: FakePrism, signer: AllowlistSigner | None = None, chain: 
                  requires_login: bool = True) -> tuple[PrismReadHttp, PrismOrdersClient]:
     """The production shape: real wire and signer on FakePrism; a place needs a login first (R123)."""
     http = http_over(fake)
-    read = PrismReadHttp(http, clock=lambda: NOW)
+    refusal = VenueRefusal()
+    read = PrismReadHttp(http, clock=lambda: NOW, refusal=refusal)
     signer = signer or throwaway_signer()
     wire = PrismOrderWire(signer, long_zero_address("0.0.10942279"), requires_login=requires_login)  # real encoder; FakePrism reads it
     evm = "0x" + signer.prism_identity()[1]
-    return read, PrismOrdersClient(http, wire, signer, OWN_ACCOUNT, evm, chain=chain)
+    return read, PrismOrdersClient(http, wire, signer, OWN_ACCOUNT, evm, chain=chain, refusal=refusal)
 
 
 def clients(fake: FakePrism, signer: AllowlistSigner | None = None, chain: Chain | None = None
