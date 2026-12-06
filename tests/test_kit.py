@@ -141,6 +141,24 @@ def test_status_prints_last_status_event(kit_env: Path, capsys: pytest.CaptureFi
     assert '"trading_state": "ACTIVE"' in capsys.readouterr().out
 
 
+def test_status_json_golden(kit_env: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Ticket 27: the machine output of `kit status` is pinned byte for byte (it becomes `status --json`)."""
+    from datetime import UTC, datetime
+
+    from mercatrix.store import StoreEvent
+
+    s = SqliteStore(str(kit_env))
+    at = datetime(2026, 12, 6, 3, 23, 48, tzinfo=UTC)
+    s.append(StoreEvent("status", at, {"trading_state": "ACTIVE", "run_id": "r1", "markets": [{"id": "m1", "fair": 0.33}]}))
+    s.close()
+    capsys.readouterr()
+    assert kit.main(["status"]) == 0
+    assert capsys.readouterr().out == (
+        '{\n  "at": "2026-12-06T03:23:48+00:00",\n  "markets": [\n    {\n      "fair": 0.33,\n      "id": "m1"\n    }\n  ],\n'
+        '  "run_id": "r1",\n  "trading_state": "ACTIVE"\n}\n'
+    )
+
+
 def test_agent_single_writer() -> None:
     """R82: web process code writes no trading kind to the Store (agent is the only writer of trading state)."""
     from mercatrix.web import WEB_KINDS
