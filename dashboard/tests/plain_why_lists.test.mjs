@@ -97,7 +97,7 @@ test("item 7 N1: a Pull or Hold with a code outside the reason table does not sh
     assert.match(visible, /We pulled our orders on /);
     assert.ok(textOf(details(cell)[0]).includes("stale reference: deribit:BTC-X"), "raw text reachable in the disclosure");
   }
-  assert.ok(M.whySentence(rec, "T", null).includes("stale reference: deribit"), "the default sentence (selected panel, parity fixture) is unchanged");
+  assert.ok(M.whySentence(rec, "T", null).includes("Deribit has no fresh price, so we pulled our orders."), "the sentence names the stale source in plain words (the raw text stays in the disclosure)");
 });
 
 test("feed and Receipts Why cells name the market once, by its short line, never the full question", () => {

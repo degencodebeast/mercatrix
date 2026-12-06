@@ -62,6 +62,28 @@ export function clausePreview(cl) {
 const KIND_WORD = { quote: "QUOTE", reprice: "REPRICE", hold: "HOLD", refuse: "REFUSE", pull: "PULL", take: "TAKE" };
 export const kindWord = (k) => KIND_WORD[k] ?? String(k).toUpperCase();
 
+// A reference id in plain words: "price_model:SAUCE:SAUCE-USD@2026-12-16T18:00Z" reads "SAUCE price model". Text layer only: the record and the mirror keep the id.
+export const plainRefs = (text) => String(text ?? "").replace(/price_model:([A-Za-z0-9._-]+):[^\s,;()]*/g, "$1 price model");
+
+// The stale sources of a still_stale / stale_reference record's own text ("still stale: price_model:SAUCE:SAUCE-USD@... (no quote), deribit:BTC (local time)"),
+// as a plain subject: "The SAUCE price model and Deribit". null when the text names none.
+const STALE_VENUE_NAMES = { deribit: "Deribit", polymarket: "Polymarket", kalshi: "Kalshi", chainlink: "Chainlink", saucerswap: "SaucerSwap" };
+function staleSubject(why) {
+  const body = String(why ?? "").replace(/^(?:still stale|stale reference):\s*/, "").replace(/;.*$/, "");
+  const names = [];
+  for (const part of body.split(/,\s*(?![^()]*\))/)) {
+    const m = /^\s*([a-z_]+):([^\s(]+)/i.exec(part);
+    if (!m) continue;
+    const name = m[1] === "price_model" ? `${m[2].split(":")[0]} price model` : STALE_VENUE_NAMES[m[1]] ?? m[1][0].toUpperCase() + m[1].slice(1);
+    if (!names.includes(name)) names.push(name);
+  }
+  if (!names.length) return null;
+  const withThe = names.map((n) => (/price model$/.test(n) ? `the ${n}` : n));
+  const text = withThe.length > 1 ? `${withThe.slice(0, -1).join(", ")} and ${withThe[withThe.length - 1]}` : withThe[0];
+  return { text: text[0].toUpperCase() + text.slice(1), many: names.length > 1 };
+}
+const staleReason = (rec, ending) => { const s = staleSubject(rec.why); return s ? `${s.text} ${s.many ? "have" : "has"} no fresh price, so we ${ending}.` : `A price source has no fresh price, so we ${ending}.`; };
+
 // Hold and Refuse codes in plain words (1.4 #11). `rec` adds the numbers the record carries.
 export function plainReason(rec) {
   const code = rec.code ?? "";
@@ -85,6 +107,8 @@ export function plainReason(rec) {
     first_seen: "We saw this order for the first time. We cannot prove it is stale yet.",
     not_proven: "We could not prove the order is stale, so we do not take it.",
   };
+  if (code === "still_stale") return staleReason(rec, "do not quote");
+  if (code === "stale_reference") return staleReason(rec, "pulled our orders");
   return table[code] ?? null;
 }
 
@@ -186,11 +210,11 @@ export function whySentence(rec, title, prev = null, { raw = true } = {}) {
     case "take":
       return `We took a stale order on ${name} at ${cents(rec.tk?.p)}. Fair was ${cents(rec.f)}.`;
     case "pull":
-      return `We pulled our orders on ${name}. ${plainReason(rec) ?? (raw ? String(rec.why ?? "") : "")}`.trim();
+      return `We pulled our orders on ${name}. ${plainReason(rec) ?? (raw ? plainRefs(rec.why) : "")}`.trim();
     case "refuse":
       return `We refused to quote ${name}: its rules do not settle on the same event (${rec.mc ?? "no class"}).`;
     default:
-      return `We held on ${name}. ${plainReason(rec) ?? (raw ? String(rec.why ?? "") : "")}`.trim();
+      return `We held on ${name}. ${plainReason(rec) ?? (raw ? plainRefs(rec.why) : "")}`.trim();
   }
 }
 
