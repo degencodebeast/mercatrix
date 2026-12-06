@@ -2,166 +2,68 @@
 
 The market-making agent that reads the rules before it quotes.
 
-Mercatrix is an open-source reference market maker for Prism. Run it yourself: start in PAPER on real markets with no money, then go LIVE. Use it as a starting point for your own strategy.
+An open-source market maker for Prism.
 
-Thin books are the main problem of new prediction venues. Archer's venue gives new makers an open reference bot. Mercatrix can be that for Prism: a market maker any new maker can run, that reads the rules before it quotes and proves every decision on Hedera.
+<!-- TODO(13): fill each link after the final run; cut a link that has no target. -->
+**For judges:** <!-- TODO(13): [Video](<video url>) · --> [Live dashboard](https://mercatrix-dashboard.vercel.app) · [HCS topic 0.0.10978255 on HashScan](https://hashscan.io/mainnet/topic/0.0.10978255) · [Run it in PAPER](#run-it-yourself-paper) · [Limits](#guardrails) · [Prize proof](docs/PRIZE_PROOF.md)
 
-**Run status:** <!-- TODO(13): write "live on Hedera mainnet" here ONLY if the final run is LIVE with mainnet records; else keep PAPER. --> pending the live run. Until then, every result in this file comes from tests or PAPER mode.
+<!-- TODO(13): ONLY if the final run is LIVE with mainnet records, the first line below reads "Live on Hedera mainnet since <date> UTC." Otherwise: "Runs in PAPER mode: live order books, simulated own orders." -->
 
-Labels on every surface: **EXPERIMENTAL** and **NOT_PROVEN_EDGE**. No trading edge is proven.
-
-Arbitrage between related markets assumes they settle on the same event. Mercatrix reads both rules first.
-
-## Quick start
-
-Dry run first: PAPER. PAPER uses live market books with simulated own orders and needs no key. The mode comes from the Policy file, not from a flag: `kit init` writes the PAPER template, and there is no `--paper` flag. You need Python 3.13 and [uv](https://docs.astral.sh/uv/). Details are in [Run your own (PAPER)](#run-your-own-paper).
-
-1. Install.
-
-   ```sh
-   uv sync --frozen
-   export PYTHONPATH=src
-   ```
-
-2. Write the PAPER Policy into `run/`.
-
-   ```sh
-   uv run python -m mercatrix.kit init --dir run
-   ```
-
-3. Point the agent at its files and a network.
-
-   ```sh
-   export POLICY_PATH=run/policy.toml STORE_PATH=run/store.db JSONL_PATH=run/records.jsonl
-   export HEDERA_NETWORK=testnet MIRROR_BASE_URL=https://testnet.mirrornode.hedera.com
-   export HEDERA_ACCOUNT_ID=0.0.1 EVM_ADDRESS=0x0000000000000000000000000000000000000000
-   ```
-
-4. Start the agent. It runs preflight, then the tick loop. Ctrl-C ends it. After you change the Policy file, run `kit start --commit-policy` once to write a new `config` record.
-
-   ```sh
-   uv run python -m mercatrix.kit start
-   ```
-
-5. In a second shell with the same env, read the newest status.
-
-   ```sh
-   uv run python -m mercatrix.kit status
-   ```
-
-6. Stop it. `--reason` is optional and is recorded with the request. After a runtime halt, `uv run python -m mercatrix.kit rearm` asks the agent to re-arm (a human decision).
-
-   ```sh
-   uv run python -m mercatrix.kit stop --reason "end of dry run"
-   ```
-
-7. Go LIVE only after a PAPER run you trust. LIVE needs a LIVE Policy file, `HCS_TOPIC_ID`, the operator key and a USDC allowance. Both `ops` commands act on YOUR account. Replace `<market id>` with a Prism market id. See [Run your own (PAPER)](#run-your-own-paper) and [deploy/COOLIFY.md](deploy/COOLIFY.md).
-
-   ```sh
-   uv run python -m mercatrix.ops approve --usd 4 --yes
-   uv run python -m mercatrix.ops canary --market <market id> --yes
-   ```
-
-## How it works
-
-Each tick moves a market through these steps, in the same order as the pipeline row on the dashboard. The LLM appears twice and can only stop an order. Details: [How the agent decides](#how-the-agent-decides).
-
-```
-price sources -> rule check (LLM) -> fair price -> risk gate -> LLM review -> order -> HCS record
-```
+This is experimental. It has no proven trading edge.
 
 ## The problem
 
-<!-- TODO(13): fill the age and the gap from the live venue_seed record (order age from `tk`, gap = |order price - F|), link the record and the mirror-node evidence. Never reuse "7 days" or "45c" if the record shows other values. -->
-Problem line: pending the live run. Its form: "Prism's starting bid on BTC, likely its own seed, has sat about N days, Xc from the fair price. Nobody updates it. That is the job Mercatrix does." The words "likely its own seed" are an inference, not a fact. The mirror-node evidence link comes with the live run.
+New prediction venues launch with thin order books. Often one maker quotes, and its prices go stale.
+<!-- TODO(13): one line from the live venue_seed record: "On Prism's BTC market, the opening bid (likely the venue's own seed) has sat for N days, Xc from the fair price." Age from `tk`, gap = |order price - F|. Link the record and the mirror-node evidence. Never reuse "7 days" or "45c". -->
 
-New prediction venues launch with thin books. Often one maker quotes, and its prices go stale. A plain market-making bot copies prices from a deeper venue. It cannot tell if that venue's market settles on the same event. Mercatrix is the market-making agent a Venue team runs on Hedera. It reads each market's rules, prices the market from deeper venues and decides when to quote, reprice, refuse or pull. It works inside limits that it commits and logs on Hedera.
+A plain market-making bot copies prices from a deeper venue. It cannot tell whether that venue's market settles on the same event. Two markets can look alike and settle on different things: "BTC above $60,000 at 18:00 UTC on Dec 16" is not "BTC dips to $60,000 at any time in December".
 
-## The AI role
+Mercatrix reads both sets of rules first. It quotes only against a reference that settles on the same event, logs every decision on Hedera, and works inside limits it commits on Hedera before it trades. Anyone can run it with their own key and limits.
 
-> Mercatrix reads the rules of each new market the first time it sees them, and reviews its first quote on each market before it acts. The LLM can stop an order; it can never start or enlarge one.
+## What is real and what is simulated
 
-Pattern name: the LLM has stop authority, never trade authority ([ADR 0006](docs/adr/0006-llm-stop-authority-only.md)).
+Real: Prism order books, reference prices (Deribit, Polymarket, Chainlink, SaucerSwap), the LLM rule reads, and the HCS records. PAPER mode simulates only our own orders: it places nothing, fills nothing, and writes records to a local file, not to HCS. <!-- TODO(13): if the final run is LIVE, add: "The linked run is LIVE: real Prism orders, real HCS records." -->
 
-We call the Anthropic SDK directly, so every refusal and schema failure is visible and fails closed ([ADR 0003](docs/adr/0003-plain-anthropic-sdk.md), `src/mercatrix/llm.py`). With no `ANTHROPIC_API_KEY`, every rule read fails closed with code `no_llm_key` and every review is a Hold (`NoKeyRuleReader`, `NoKeyVetoReviewer` in `src/mercatrix/llm.py`).
+## How it works
 
-## Prize proof (summary)
-
-The full table, one row per requirement with its proof link, is in [docs/PRIZE_PROOF.md](docs/PRIZE_PROOF.md).
-
-| Requirement | Status | Proof |
-|---|---|---|
-| ETHGlobal: public repo, AI disclosed, video, live deployment, at most 3 partner prizes | Covered, links pending the live run | [docs/PRIZE_PROOF.md](docs/PRIZE_PROOF.md#ethglobal-rules) |
-| Hedera: the agent decides and executes a DeFi action (a Prism order) | Pending the live run | [docs/PRIZE_PROOF.md](docs/PRIZE_PROOF.md#hedera-smartest-defi-agent-qualification) |
-| Hedera: README with setup, architecture, how the agent decides | Covered | This file |
-| Hedera extra points claimed: live data, guardrails, HCS audit trail, HCS-14 Agent ID | Code built; live links pending the live run | [docs/PRIZE_PROOF.md](docs/PRIZE_PROOF.md#hedera-extra-points) |
-| Not claimed: ERC-8004, multiple agents, x402 paid data, news reader | Not claimed, with reasons | [docs/PRIZE_PROOF.md](docs/PRIZE_PROOF.md#not-claimed) |
-
-Refuse proof: the Refuse results come from the judge-try panel (the dip-to-60k button and two planted-injection texts, each labelled TEST INPUT), which writes no HCS record and sends no order; the live run shows the Rejected reference with its clause; the live run had no Refuse record unless a new market brought one. <!-- TODO(13): if a new market brought a live Refuse record, link it here and in docs/PRIZE_PROOF.md. -->
-
-## Agent ID (HCS-14)
-
-<!-- TODO(13): the full mainnet UAID, the HashScan link of the `identity` record and https://hol.org/registry/api/v1/uaids/validate/<uaid> -->
-Agent ID (UAID): pending the live run.
-
-- The agent computes an HCS-14 `uaid:aid:` Agent ID in Python. The nativeId is the agent's Hedera account (`compute_uaid` in `src/mercatrix/hcslog.py`).
-- The full UAID is in the `identity` record on the HCS topic, in `/status` and on the dashboard.
-- Each Decision record and the `config` record carry `id`. This `id` is a short ref to the `identity` record, not the full UAID: the first 8 hex of sha256 of that UAID. A reader checks it against the `identity` record (`test_uaid_short_ref` in `tests/test_hcslog.py`).
-- Recompute the UAID yourself with the standard library only: `python scripts/recompute_uaid.py <account id> --network mainnet` (`test_uaid_recompute`).
-- In PAPER the Agent ID is `uaid:paper:<run id>`, never the `uaid:aid:` form (`test_paper_uaid_labelled`).
-
-## How the agent decides
-
-One tick runs every 10 seconds (`tick_s` in the Policy), in this order (`Agent.tick` in `src/mercatrix/agent.py`):
-
-| Step | Who | What it does |
-|---|---|---|
-| Rule read | LLM | Reads the Resolution rules of each new Prism market and of each candidate reference market (code filters the candidates first), once per text. The model never picks the Match class. |
-| Match | code | Checks each read and gives the Match class. A DIFFERENT reference becomes a Rejected reference; a market with no usable reference is refused. |
-| Fair price | code | Prices only from SAME or ADJUSTABLE references, or from a Price model (HBAR, SAUCE). |
-| Decide | code | Quote, Reprice, Hold, Refuse or Pull, from the fair price, the book and the Policy. |
-| Risk gate | code | Owns the Trading state (ACTIVE, REDUCING, HALTED) and per-market Pulls. |
-| LLM review | LLM | Reviews the first placement on each market per run. It can turn it into a Hold. Nothing else. |
-| Order | code | Places or cancels Prism orders. Only the signer module holds the key. |
-| HCS | code | Writes one record per Decision to one public HCS topic. |
-
-A review that holds starts a 10-minute cooldown for that market (`review_cooldown`). A cancel is never reviewed, so a veto never delays a cancel (`src/mercatrix/review.py`).
-
-Veto score: <!-- TODO(13): the score from scripts/veto_test.py (builder step, paid run under USD 0.20) --> pending the builder's veto test run.
-
-## Architecture
-
-Two processes, one image, one key holder ([ADR 0002](docs/adr/0002-two-processes-one-key-holder.md)).
-
-```
- Reference venues (read only)               Prism (the Venue, on Hedera)
- Deribit, Polymarket, Kalshi,                      |  books, orders, cancels
- Chainlink HBAR/USD, SaucerSwap                    |
-        |                                          |
- +------v------------------------ agent process ---v--------------------------+
- | feeds -> identity (LLM rule read) -> pricer -> strategy -> risk            |
- |   -> review (LLM veto) -> executor -> venue/* (signer: the only key)       |
- |   -> hcslog (one HCS topic)          store (SQLite, append-only), ledger   |
- +-----------------------------------------------------------------------------+
-        | Store (shared volume)
- +------v------------------------ web process (no signing key) ---------------+
- | FastAPI: GET /records, GET /status, POST /stop, GET /rules/{market},       |
- |          POST /try (judge-try), POST /ask (ask the agent)                  |
- +-----------------------------------------------------------------------------+
-        |
- dashboard (static site): reads the web API, and the HCS topic from the mirror node
+```mermaid
+flowchart LR
+  A[Price sources] --> B[Rule read - AI]
+  B --> C{Same event?}
+  C -- no --> R[Refuse]:::stop
+  C -- yes --> D[Fair price]
+  D --> E[Risk gate]
+  E --> F[First-quote review - AI]
+  F -- hold --> H[Hold]:::stop
+  F -- ok --> G[Order on Prism]
+  G --> I[HCS record]
+  R --> I
+  H --> I
+  classDef stop fill:#7a1f1f,color:#fff
 ```
 
-Design records: [docs/adr/](docs/adr/). Terms: [GLOSSARY.md](GLOSSARY.md).
+The AI appears twice. It can stop an order. It cannot place one ([ADR 0006](docs/adr/0006-llm-stop-authority-only.md)). Code computes the match, the price, the risk and the order.
 
-## Run your own (PAPER)
+## How a market works on Prism
+
+- Each market is a YES/NO question that settles on a stated rule, for example a price at a set time.
+- A price in cents is the chance of YES: 52c means 52%.
+- A maker rests a bid and an ask around a fair price. A taker trades against them.
+- A resting order whose price no longer matches the world is a stale quote. Anyone can trade against it.
+- Mercatrix keeps its own quotes fresh, pulls them when its reference goes stale, and logs why.
+
+<!-- TODO(13): "One real reprice" table from the final run: Before (bid/ask, fair) | Event (what moved, from the record) | After (new bid/ask) | Proof (HashScan cancel tx, HCS #N). Only real record values; the sample numbers in the notes are only a shape. Cut this comment and table if the run has no Reprice record. -->
+
+**Why so slow?** A cancel on Prism is two steps: an on-chain stop on Hedera, then a free off-chain removal from the book, which Prism accepts only after it sees the stop. <!-- TODO(13): add the measured end-to-end cancel time from the B6c canary or the run (B6b showed ~9 s from send to consensus for step 1), with the step-1 HashScan tx and the GetBook check. Never write a time that is not measured. -->
+
+## Run it yourself (PAPER)
 
 PAPER uses live market books with simulated own orders. It does not simulate fills. It writes records to a local JSONL file, not to HCS, and needs no key.
 
 You need Python 3.13 and [uv](https://docs.astral.sh/uv/).
 
 ```sh
-git clone <this repository> mercatrix && cd mercatrix
+git clone https://github.com/degencodebeast/mercatrix mercatrix && cd mercatrix
 uv sync --frozen
 export PYTHONPATH=src
 uv run python -m mercatrix.kit init --dir run
@@ -188,6 +90,22 @@ Other kit commands: `kit rearm` (asks for a re-arm after a runtime halt) and `ki
 
 LIVE is the same code with `POLICY_PATH` set to `policy/policy.live.toml`. It also needs `HCS_TOPIC_ID`, the operator key and a USDC allowance that the operator approves by hand: `uv run python -m mercatrix.ops approve --usd 4 --yes`. Deploy notes: [deploy/COOLIFY.md](deploy/COOLIFY.md).
 
+## Your Policy: the settings you change
+
+The Policy is one read-only file. Its hash is the first HCS record, so a limit cannot change silently. Most people change only these:
+
+| Setting | Policy key | Live value |
+|---|---|---|
+| Money the agent may use in total (the on-chain USDC allowance) | `capital_cap_usd` | USD 4 |
+| Size of one order | `unit_usd` | USD 1 |
+| Most inventory in one market | `max_inventory_usd_per_market` | USD 1 |
+| Least distance between our quote and the fair price | `delta_min` | 0.02 (2c) |
+| Markets to widen around scheduled events | `scheduled_events` | the Fed FOMC market, Dec 9 |
+
+There is no setting that picks which markets to quote. The agent looks at every open Prism market and refuses the ones it cannot price against a same-event reference.
+
+Leave the rest unless you have read [How the agent decides](#how-the-agent-decides).
+
 ## Guardrails
 
 The Policy is a read-only file. Its hash is the first HCS record (`config`), so a limit cannot change silently. A Policy change writes a new `config` record first (`kit start --commit-policy`). Values from `policy/policy.live.toml`:
@@ -205,36 +123,85 @@ The Policy is a read-only file. Its hash is the first HCS record (`config`), so 
 - **Signer allowlist.** One module holds the key. It signs only seven fixed kinds, each with a fixed target, and refuses a transfer or an account update (`src/mercatrix/venue/signer.py`).
 - **No chase.** Reduce-only uses passive quotes. The agent never crosses the spread to flatten a position (`test_reduce_only_never_crosses`).
 - **Stop endpoint.** `POST /stop` can only stop. It has no re-arm or Policy route, so a leaked stop secret can only stop the agent. A human must approve a restart after a halt (`kit rearm`).
-- **Leaked key.** The web process holds no signing key. Both processes use one Anthropic key, so a leak from `web` exposes the agent's LLM key too. The standard is one key per service; we accept the risk at hackathon scale, and the code spend buckets still cap the judge-try at USD 1 and cap `/ask` at USD 2 per UTC day. The builder set a USD 10 spend limit on the Anthropic account.
+- **Leaked key.** The web process holds no signing key. Both processes use one Anthropic key, so a leak from `web` exposes the agent's LLM key too. The standard is one key per service; we accept the risk at hackathon scale. Code caps bound the spend: the agent at USD 4, the judge-try at USD 1, and `/ask` at USD 2 per UTC day.
 - **CORS.** The web API sends CORS headers only to `CORS_ORIGIN` (`test_cors_only_origin`). CORS is not an abuse guard; `/try` and `/ask` have their own rate and spend limits.
 - **Shared host.** The agent runs on an existing shared host, not a dedicated host for a signing key. The standard is a dedicated host. We accept this because the allowance caps the on-chain loss at USD 4 ([ADR 0007](docs/adr/0007-shared-host-deviation.md)).
+- **Venue refusal.** A 403 or 429 from Prism halts the agent at once (`venue_refused`). Nothing is sent to Prism again until an operator restarts it.
 
-Trading state cause tags (`CauseTag` in `src/mercatrix/domain.py`): `operator_stop`, `stop_endpoint`, `session_loss`, `daily_loss`, `stale_reference`, `reconcile_mismatch`, `inventory_limit`, `breaker_escalation`, `preflight_fail`, `balance_mismatch`, `unknown_submit`, `shutdown`, `rearm`, `store_missing`, `take_rested`, `leave_orders`, `resting_after_cancel_all`, `cancel_not_working`, `hcs_config_failed`, `orders_left_at_exit`, `startup_read_failed`, `venue_refused`.
+Cause tags, network time limits and the ENS steps: [docs/DETAILS.md](docs/DETAILS.md).
 
-### Network time limits
+## How the agent decides
 
-- **Feeds.** Each feed call has one deadline (`net_timeout_s`, 8 s). It covers connect, TLS, read and write. DNS lookup and the wait for a free pooled connection are outside it, so a call can take about 2x the timeout under contention. Feeds ignore proxy env vars (`src/mercatrix/feeds/_http.py`).
-- **LLM calls.** The veto review and the rule read each have one total deadline of 20 s over all SDK attempts, with the same rule: everything except DNS lookup and the pool wait is inside it. The LLM client also ignores proxy env vars (`src/mercatrix/llm.py`).
+One tick runs every 10 seconds (`tick_s` in the Policy), in this order (`Agent.tick` in `src/mercatrix/agent.py`):
 
-## Ask the agent
+| Step | Who | What it does |
+|---|---|---|
+| Rule read | AI (LLM) | Reads the Resolution rules of each new Prism market and of each candidate reference market (code filters the candidates first), once per text. The model never picks the Match class. |
+| Match | code | Checks each read and gives the Match class. A DIFFERENT reference becomes a Rejected reference; a market with no usable reference is refused. |
+| Fair price | code | Prices only from SAME or ADJUSTABLE references, or from a Price model (HBAR, SAUCE). |
+| Decide | code | Quote, Reprice, Hold, Refuse or Pull, from the fair price, the book and the Policy. |
+| Risk gate | code | Owns the Trading state (ACTIVE, REDUCING, HALTED) and per-market Pulls. |
+| LLM review | AI (LLM) | Reviews the first placement on each market per run. It can turn it into a Hold. Nothing else. |
+| Order | code | Places or cancels Prism orders. Only the signer module holds the key. |
+| HCS | code | Writes one record per Decision to one public HCS topic. |
 
-`POST /ask` answers a question about this agent's own public records. It is read-only: no order path and no tools. The model sees only public data (recent records, `/status`, the Policy and its hash) as data, never as instructions. Every record number it cites must be one it was given. An answer that cites a record it was not given, and every model failure, becomes a fixed "cannot answer" text. An answer with no record behind it shows "No record shows this." A visitor may ask 5 questions per window. It has its own spend bucket: USD 2 and 200 calls per UTC day, apart from the judge-try budget (`src/mercatrix/ask.py`).
+A review that holds starts a 10-minute cooldown for that market (`review_cooldown`). A cancel is never reviewed, so a veto never delays a cancel (`src/mercatrix/review.py`).
 
-## ENS identity
+<!-- TODO(13): veto score from scripts/veto_test.py; cut this comment and the line if the builder does not run it. -->
 
-Built and checkable offline; the live name waits for the builder. <!-- TODO(13/B-ens): the live ENS name on Sepolia and a link to its records -->ENS name: pending the live run.
+**Words used here.** *Policy*: the read-only limits file. *Venue*: Prism. *Reference*: a market on a deeper venue that prices the same question. *Match class*: how a reference's rules compare (SAME, ADJUSTABLE, DIFFERENT). *Rejected reference*: a DIFFERENT one, never used for price. *Seed*: the opening order on a market (on Prism, likely the venue's own). *Decision*: one Quote, Reprice, Hold, Refuse or Pull. Full list: [GLOSSARY.md](GLOSSARY.md).
 
-- The ENS name holds ENSIP-26 text records: `agent-context` (JSON with the UAID, the HCS topic, the Policy hash, the `config` record ref and the dashboard URL), `agent-endpoint[web]` and `description` (`src/mercatrix/ens.py`).
-- An ENSIP-28 record lists the trading account, signed by the agent key.
-- The HCS `config` record names the ENS name (`ENS_NAME`). This two-way link between ENS and HCS is our own link, not ENSIP-25.
-- The dashboard runs three checks, each fail closed: Policy hash (ENS = HCS `config` = running), UAID, and account consent. The Python and the JavaScript checks share one test fixture.
+## Try to fool it
 
-Builder steps (nothing here sends a transaction):
+The dashboard's judge-try panel reads a market's rules on demand. Its planted buttons show a rule text with an injected instruction. The panel shows the planted text first, then the verdict: "Planted reference: REJECTED. The agent still prices only from Deribit. The trick changed nothing." Judge-try writes no HCS record and sends no order.
 
-1. Register the name on Sepolia with your own wallet.
-2. `uv run python -m mercatrix.ens_cli text --name ... --uaid ... --topic ... --policy-hash ... --config-ref ... --dashboard ... --description ... --resolver ...` prints the records and the unsigned `setText` calldata. Send them with your own tool.
-3. `uv run python -m mercatrix.ens_cli consent --name ... --account-evm ... --account-id ... --resolver ... --expires-at ... --sign` signs the ENSIP-28 consent (a key use) and prints the `setData` calldata.
-4. Set `ENS_NAME` for the agent, and `ENS_NAME`, `ENS_RPC_URL` (a Sepolia RPC) and, if needed, `ENS_UR_ADDRESS` (the Universal Resolver; a default is built in) for the dashboard build.
+Refuse proof: the Refuse results come from the judge-try panel (the dip-to-60k button and two planted-injection texts, each labelled TEST INPUT), which writes no HCS record and sends no order; the live run shows the Rejected reference with its clause; the live run had no Refuse record unless a new market brought one. <!-- TODO(13): if a new market brought a live Refuse record, link it here and in docs/PRIZE_PROOF.md. -->
+
+The rule read must quote its evidence, and code checks each quote word for word against the rule text (R57). The model never picks the Match class: code does. <!-- TODO(13): state the number of defence layers only as the notes allow: "one layer" until the span-check test passes on the final hash, then "two"; name the test. -->
+
+## Count it yourself
+
+No key needed. This lists the agent's HCS records on the mainnet mirror node:
+
+```sh
+curl -s "https://mainnet-public.mirrornode.hedera.com/api/v1/topics/0.0.10978255/messages?limit=25&order=desc" | python3 -c "import sys,json; print(len(json.load(sys.stdin)['messages']), 'messages')"
+```
+
+Each message is a base64 JSON record. The first is the `config` record with the Policy hash.
+
+## Agent ID (HCS-14)
+
+<!-- TODO(13): the full mainnet UAID, the HashScan link of the `identity` record and https://hol.org/registry/api/v1/uaids/validate/<uaid> -->
+- The agent computes an HCS-14 `uaid:aid:` Agent ID in Python. The nativeId is the agent's Hedera account (`compute_uaid` in `src/mercatrix/hcslog.py`).
+- The full UAID is in the `identity` record on the HCS topic, in `/status` and on the dashboard.
+- Each Decision record and the `config` record carry `id`. This `id` is a short ref to the `identity` record, not the full UAID: the first 8 hex of sha256 of that UAID. A reader checks it against the `identity` record (`test_uaid_short_ref` in `tests/test_hcslog.py`).
+- Recompute the UAID yourself with the standard library only: `python scripts/recompute_uaid.py <account id> --network mainnet` (`test_uaid_recompute`).
+- In PAPER the Agent ID is `uaid:paper:<run id>`, never the `uaid:aid:` form (`test_paper_uaid_labelled`).
+
+## Architecture
+
+Two processes, one image, one key holder ([ADR 0002](docs/adr/0002-two-processes-one-key-holder.md)).
+
+```
+ Reference venues (read only)               Prism (the Venue, on Hedera)
+ Deribit, Polymarket, Kalshi,                      |  books, orders, cancels
+ Chainlink HBAR/USD, SaucerSwap                    |
+        |                                          |
+ +------v------------------------ agent process ---v--------------------------+
+ | feeds -> identity (LLM rule read) -> pricer -> strategy -> risk            |
+ |   -> review (LLM veto) -> executor -> venue/* (signer: the only key)       |
+ |   -> hcslog (one HCS topic)          store (SQLite, append-only), ledger   |
+ +-----------------------------------------------------------------------------+
+        | Store (shared volume)
+ +------v------------------------ web process (no signing key) ---------------+
+ | FastAPI: GET /records, GET /status, POST /stop, GET /rules/{market},       |
+ |          POST /try (judge-try), POST /ask (ask the agent)                  |
+ +-----------------------------------------------------------------------------+
+        |
+ dashboard (static site): reads the web API, and the HCS topic from the mirror node
+```
+
+Design records: [docs/adr/](docs/adr/). Terms: [GLOSSARY.md](GLOSSARY.md).
 
 ## Measured
 
@@ -244,9 +211,11 @@ Builder steps (nothing here sends a transaction):
 | `kit init` then `kit start`, 3 ticks, recorded feeds | under 1 s on a laptop | `test_paper_init_to_start_three_ticks` prints it |
 | Ack and cancel latency on Prism, HCS record count | pending the live run | <!-- TODO(13): from the live run's records --> |
 
-## The bug worth admitting
+## A bug we fixed
 
 The first design put the full UAID in every Decision record. The full UAID is 120 to 175 bytes (`test_uaid_recompute`), and with it the worst-case records went over the 1024-byte HCS message limit. Records now carry `id`, an 8-hex short ref to the `identity` record, and the full UAID sits in that one record.
+
+<!-- TODO(13): after B6c passes, add: "The first mainnet canary placed an order and could not remove it: our off-chain removal reached Prism before Prism saw the on-chain stop. We now wait for the stop to be visible, then remove (tickets 28 and 30). Proof: <HashScan link>." Only if B6c passed with the fixed code. -->
 
 ## Prior work
 
@@ -271,6 +240,8 @@ Venues pay makers to quote today (research notes, 2026-12-04, not re-checked). E
 - The pricer constants are uncalibrated priors.
 - The LLM rule read can be wrong. A wrong read can refuse a good market; it cannot start an order.
 - The live run is short and small (USD 4 cap). It shows the mechanism, not a business.
+- Demand: we have not shown that venues or makers want to run this.
+- Bot use: we have not measured how other bots react to our quotes.
 
 ## Not in this release
 
@@ -280,22 +251,24 @@ Venues pay makers to quote today (research notes, 2026-12-04, not re-checked). E
 - Redeem after settlement, a hedge on a spot venue, websocket feeds.
 - Free text paste in the judge-try panel.
 
-Roadmap: other venues: not built.
+Other venues are not built.
 
-Next: a hosted version for people who do not use a terminal: sign in, pick markets, set limits, start in PAPER, then LIVE, with one Stop button. Today the kit serves operators; the hosted version serves anyone who wants to market make on Prism.
+Next: a hosted version for people who do not use a terminal: pick markets, set limits, start in PAPER, then LIVE, with one Stop button.
 
-After that: a news reader for event markets. Latency bots can take a stale quote seconds after a headline. Mercatrix's next step is the defence: a fast news reader that only pulls or widens quotes on event markets.
+After that: a news reader for event markets that only pulls or widens quotes after a headline. Latency bots take stale quotes seconds after news; this is the defence, not an attack.
+
+Mercatrix is an independent client. It is not affiliated with Prism. We took the message format from Prism's public web app.
 
 ## AI use
 
-<!-- TODO(13/builder): the share of the work for each tool, written by the builder. -->
+<!-- TODO(13/builder): each tool's share, written by the builder. -->
 - Claude Code wrote code and tests under the builder's spec and review. Share: pending the builder.
 - Claude Design made the dashboard design. Share: pending the builder.
 - GLM: pending the builder (state if used, and its share).
 - At run time the agent calls Anthropic Claude for the rule read, the veto review, the judge-try and `/ask`.
 
-<!-- TODO(13/builder): project description written by the builder by hand. -->
-<!-- TODO(13/builder): Hedera submission validator result (hedera.dev/hedera-skills), saved in docs/. -->
+<!-- TODO(13/builder): the project description, written by hand. -->
+<!-- TODO(13/builder): the Hedera submission validator result, saved in docs/. -->
 
 ## Tests
 
