@@ -296,3 +296,18 @@ def test_a_tick_reads_the_mirror_for_one_intent_at_most_every_five_seconds(tmp_p
     ag.step_clock[0] += timedelta(seconds=1)  # type: ignore[attr-defined]
     ag.ex.poll_step2_waits()  # 5 s: reads again
     assert chain.mirror_checks[first] == after_first + 1
+
+
+def test_mirror_path_pads_the_nanos_to_nine_digits() -> None:
+    """A tx id whose nanos print short (leading zeros dropped) must still give the mirror's 9-digit form."""
+    seen: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req.url.path)
+        return httpx.Response(200, json=_result())
+
+    chain = _hiero(handler)
+    assert chain.authorization_canceled(INTENT, TxId(f"{ACCT}@1796400000.4567")) is True
+    assert chain.authorization_canceled(INTENT, TxId(f"{ACCT}@1796400000.123456789")) is True
+    assert seen == [f"/api/v1/contracts/results/{ACCT}-1796400000-000004567",
+                    f"/api/v1/contracts/results/{ACCT}-1796400000-123456789"]

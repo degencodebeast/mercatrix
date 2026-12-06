@@ -289,7 +289,7 @@ class HieroChain:
         payer, ts = str(step1_tx).split("@", 1)
         sec, _, nanos = ts.partition(".")
         try:
-            data = self._get(f"/api/v1/contracts/results/{payer}-{sec}-{nanos}")
+            data = self._get(f"/api/v1/contracts/results/{payer}-{sec}-{nanos.zfill(9)}")
         except (MirrorError, ValueError):  # 404 (not indexed yet), any other status, bad JSON: not seen yet
             return False  # a timeout or connection error is NOT caught here: the caller counts it and stops polling
         if str(data.get("result")) != "SUCCESS":
