@@ -140,3 +140,62 @@ def test_ops_approve_through_the_client_seam(tmp_path: Path, monkeypatch: pytest
     assert body.cryptoApproveAllowance.tokenAllowances[0].amount == 4_000_000
     assert _id(body.transactionID.accountID, "accountNum") == rt.account_id  # payer = the agent account
     assert lines[0].startswith("approve SUCCESS tx ") and key.to_string_der() not in "".join(lines)
+
+
+# --- ticket 30 item 1: step 1 waits for its Hedera receipt ----------------------------------------------
+
+
+def test_sdk_default_waits_for_the_receipt() -> None:
+    """The installed SDK's Transaction.execute waits for consensus and returns the receipt by default."""
+    import inspect
+
+    from hiero_sdk_python.transaction.transaction import Transaction  # type: ignore[import-untyped]
+
+    assert inspect.signature(Transaction.execute).parameters["wait_for_receipt"].default is True
+
+
+def test_production_submit_asks_for_the_receipt() -> None:
+    """SdkHederaClient.submit passes only the client: no wait_for_receipt=False, no early return."""
+    from mercatrix.venue.chain import SdkHederaClient
+
+    calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    class Tx:
+        def execute(self, *a: Any, **k: Any) -> str:
+            calls.append((a, k))
+            return "receipt"
+
+    sdk = object.__new__(SdkHederaClient)
+    sdk._client = "the-client"  # type: ignore[attr-defined]
+    assert sdk.submit(Tx()) == "receipt"
+    assert calls == [(("the-client",), {})]
+
+
+@pytest.mark.parametrize(("receipt_status", "expect"), [
+    (ResponseCode.SUCCESS, "SUCCESS"), (ResponseCode.CONTRACT_REVERT_EXECUTED, "FAILED"),
+    (ResponseCode.INSUFFICIENT_TX_FEE, "FAILED"),
+])
+def test_cancel_authorization_result_is_the_receipt_status(receipt_status: Any, expect: str,
+                                                           no_network: None) -> None:
+    """Step 1 is SUCCESS only when the consensus receipt says SUCCESS; any other receipt is FAILED."""
+
+    class Client(FakeHederaClient):
+        def submit(self, tx: Any) -> Any:
+            super().submit(tx)
+            r = _Receipt()
+            r.status = receipt_status  # type: ignore[misc]
+            return r
+
+    intent = IntentId("01a21f85-7676-7505-957a-962e3c1ac61c")
+    assert _chain(Client()).cancel_authorization(intent).status == expect
+
+
+def test_cancel_authorization_error_while_waiting_is_unknown_not_success(no_network: None) -> None:
+    """A timeout or error while waiting for the receipt: UNKNOWN (the caller checks the mirror, never a blind retry)."""
+
+    class Client(FakeHederaClient):
+        def submit(self, tx: Any) -> Any:
+            raise TimeoutError("waiting for the receipt")
+
+    intent = IntentId("01a21f85-7676-7505-957a-962e3c1ac61c")
+    assert _chain(Client()).cancel_authorization(intent).status == "UNKNOWN"
