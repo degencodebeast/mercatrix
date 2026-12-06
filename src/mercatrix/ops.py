@@ -74,6 +74,40 @@ def ops_approve(
     return r
 
 
+def _cancel_with_evidence(
+    orders: PrismOrders, intent: IntentId, market: MarketId, out: Callable[[str], None],
+    sleep: Callable[[float], None], wait_cap_s: float, wait_step_s: float,
+) -> SubmitResult:
+    """The one fixed cancel path of the canary and `ops cancel`: step 1, then step 2 once the mirror shows the
+    on-chain cancel (blocking here, up to the cap, printing each wait), with the same evidence lines."""
+    cancelled = orders.cancel(intent, market)
+    out(f"cancel {cancelled.status} intent {intent}")
+    finish = getattr(orders, "finish_cancel", None)
+    waited = 0.0
+    while is_pending_reason(cancelled.reason) and finish is not None:  # ticket 30: the canary may block, up to the cap
+        if waited >= wait_cap_s:
+            out(f"cancel gave up waiting {wait_cap_s:g} s: the on-chain cancel is not on the mirror; step 2 not sent")
+            break
+        out(f"cancel waiting {waited:g} s for the on-chain cancel on the mirror (cap {wait_cap_s:g} s)")
+        sleep(wait_step_s)
+        waited += wait_step_s
+        done = finish(intent)
+        if done is not None:
+            cancelled = done
+            out(f"cancel {cancelled.status} intent {intent} (step 2 after {waited:g} s)")
+            if cancelled.reason:
+                out(f"cancel reason: {cancelled.reason}")
+        for _, detail in (getattr(orders, "take_halts", None) or (list))():
+            out(f"cancel stopped: {detail}")
+            cancelled = SubmitResult(intent=intent, tx=None, status="UNKNOWN", reason=detail)
+    if cancelled.reason:
+        out(f"cancel reason: {cancelled.reason}")
+    step1 = getattr(orders, "last_chain_result", None)  # the step-1 receipt; a tx id is public, never a key
+    if step1 is not None and step1.tx:
+        out(f"cancel step 1 tx: {step1.tx}")
+    return cancelled
+
+
 def ops_canary(
     rt: RuntimeConfig, p: Policy, secrets: Secrets, market: MarketId, yes: bool,
     read: PrismRead | None = None, orders: PrismOrders | None = None, out: Callable[[str], None] = print,
@@ -108,38 +142,42 @@ def ops_canary(
         out(prism_market_link(market))
         return intent, TxResult(tx=TxId(""), status="FAILED")
     # ACCEPTED, or UNKNOWN (the order may rest, gate L4): cancel by id either way.
-    cancelled = orders.cancel(intent, market)
-    out(f"cancel {cancelled.status} intent {intent}")
-    finish = getattr(orders, "finish_cancel", None)
-    waited = 0.0
-    while is_pending_reason(cancelled.reason) and finish is not None:  # ticket 30: the canary may block, up to the cap
-        if waited >= wait_cap_s:
-            out(f"cancel gave up waiting {wait_cap_s:g} s: the on-chain cancel is not on the mirror; step 2 not sent")
-            break
-        out(f"cancel waiting {waited:g} s for the on-chain cancel on the mirror (cap {wait_cap_s:g} s)")
-        sleep(wait_step_s)
-        waited += wait_step_s
-        done = finish(intent)
-        if done is not None:
-            cancelled = done
-            out(f"cancel {cancelled.status} intent {intent} (step 2 after {waited:g} s)")
-            if cancelled.reason:
-                out(f"cancel reason: {cancelled.reason}")
-        for _, detail in (getattr(orders, "take_halts", None) or (list))():
-            out(f"cancel stopped: {detail}")
-            cancelled = SubmitResult(intent=intent, tx=None, status="UNKNOWN", reason=detail)
-    if cancelled.reason:
-        out(f"cancel reason: {cancelled.reason}")
-    step1 = getattr(orders, "last_chain_result", None)  # the step-1 receipt; a tx id is public, never a key
-    if step1 is not None and step1.tx:
-        out(f"cancel step 1 tx: {step1.tx}")
+    cancelled = _cancel_with_evidence(orders, intent, market, out, sleep, wait_cap_s, wait_step_s)
     out(prism_market_link(market))
     ok = placed.status == "ACCEPTED" and cancelled.status == "ACCEPTED"
     return intent, TxResult(tx=TxId(""), status="SUCCESS" if ok else "UNKNOWN")  # unconfirmed is never success
 
 
+def ops_cancel(
+    rt: RuntimeConfig, p: Policy, secrets: Secrets, market: MarketId, intent: IntentId, yes: bool,
+    read: PrismRead | None = None, orders: PrismOrders | None = None, out: Callable[[str], None] = print,
+    sleep: Callable[[float], None] = time.sleep, wait_cap_s: float = CANARY_WAIT_CAP_S,
+    wait_step_s: float = CANARY_WAIT_STEP_S,
+) -> TxResult:
+    """Cancel one resting order of ours by id, through the same fixed path as the canary. Refuses without --yes,
+    when the order is not on the market's book (nothing to do), and when the book shows it under another
+    account (never cancels a foreign order)."""
+    if not yes:
+        raise OpsRefused("ops cancel needs --yes")
+    if read is None or orders is None:
+        from mercatrix.venue import make_venue
+
+        read, orders, _, _, _ = make_venue(p, rt, secrets)
+    orders.login()  # before any request that signs (R123)
+    book = read.get_book(market)
+    row = next((o for o in book.orders if o.intent == intent), None)
+    if row is None:
+        raise OpsRefused(f"ops cancel: intent {intent} is not on the book of market {market}; nothing to cancel")
+    if row.owner != (rt.account_id or ""):
+        raise OpsRefused(f"ops cancel: intent {intent} belongs to another account; refused")
+    out(f"cancel start intent {intent}")
+    cancelled = _cancel_with_evidence(orders, intent, market, out, sleep, wait_cap_s, wait_step_s)
+    out(prism_market_link(market))
+    return TxResult(tx=TxId(""), status="SUCCESS" if cancelled.status == "ACCEPTED" else "UNKNOWN")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """`python -m mercatrix.ops approve --usd 4 --yes` | `canary --market <id> --yes`."""
+    """`python -m mercatrix.ops approve --usd 4 --yes` | `canary --market <id> --yes` | `cancel --market <id> --intent <id> --yes`."""
     from mercatrix.policy import load_policy
     from mercatrix.runtime import ConfigMissing, load_runtime
     from mercatrix.secrets import SecretsMissing, load_secrets
@@ -153,6 +191,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     c = sub.add_parser("canary", help="one USD 1 maker bid below the best bid, then cancel (B6)")
     c.add_argument("--market", required=True)
     c.add_argument("--yes", action="store_true")
+    k = sub.add_parser("cancel", help="cancel one resting order of ours by id (same fixed path as the canary)")
+    k.add_argument("--market", required=True)
+    k.add_argument("--intent", required=True)
+    k.add_argument("--yes", action="store_true")
     args = ap.parse_args(argv)
     try:
         rt = load_runtime("kit")
@@ -161,6 +203,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.cmd == "approve":
             r = ops_approve(rt, p, secrets, Usd(args.usd), args.yes)
             return 0 if r.status == "SUCCESS" else 1
+        if args.cmd == "cancel":
+            cr = ops_cancel(rt, p, secrets, MarketId(args.market), IntentId(args.intent), args.yes)
+            return 0 if cr.status == "SUCCESS" else 1
         _, tr = ops_canary(rt, p, secrets, MarketId(args.market), args.yes)
         return 0 if tr.status == "SUCCESS" else 1
     except (OpsRefused, ConfigMissing, SecretsMissing, OrderNotSent, ValueError) as e:
