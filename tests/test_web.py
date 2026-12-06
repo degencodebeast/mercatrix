@@ -310,6 +310,25 @@ def test_rules_rows_missing_read_is_null(rig: Rig) -> None:
         assert r["venue_read"] is None and r["ref_read"] is None
 
 
+def test_rules_rows_expose_the_hash_prefixes(rig: Rig) -> None:
+    """Ticket 25: each /rules row carries the 8-hex prefixes of the venue and reference text hashes, the form of the record's `rh`,
+    so a receipt can tell whether the rules it shows are the ones the record was made from."""
+    _identity_in_store(rig)
+    rows = rig.client.get(f"/rules/{WALKING_MARKET}").json()
+    ids = {str(e.data["ref"]): e.data for e in rig.store.events("identity_result") if e.data["market"] == str(WALKING_MARKET)}
+    for r in rows:
+        d = ids[r["ref"]]
+        assert r["venue_hash8"] == d["venue_hash"][:8] and len(r["venue_hash8"]) == 8
+        assert r["ref_hash8"] == d["ref_hash"][:8]
+
+
+def test_rules_rows_hash_prefix_null_without_a_hash(rig: Rig) -> None:
+    rig.store.append(StoreEvent("identity_result", datetime.now(UTC), {
+        "market": "m6", "ref": "kalshi|k|", "rr": None, "match": "DIFFERENT", "clause": "c", "reasons": ["c"], "venue_hash": None, "ref_hash": None}))
+    (row,) = rig.client.get("/rules/m6").json()
+    assert row["venue_hash8"] is None and row["ref_hash8"] is None
+
+
 # --- /try (R74, R75) ----------------------------------------------------------------------------------
 
 
