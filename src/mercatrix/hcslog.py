@@ -138,7 +138,7 @@ class _HoldGate:
     """R50 (ticket 29): a Hold is logged when its (market, reason code) has no logged Hold yet, or once the Policy
     interval has passed since the last logged Hold of that pair (a heartbeat). Prices, F, gap, USD, the free-text
     reason and the Trading state are not in the key: they drift every tick. Several codes on one market keep
-    separate times. A Quote, Reprice, Pull or Take of a market ends that market's runs of Holds, and a `state`
+    separate times. A Hold that carries cancels (`rph` cancel) always logs. It, a Quote, Reprice, Pull or Take of a market ends that market's runs of Holds, and a `state`
     record ends every run (F3). A Refuse or any other record does not. Off when `every` is None."""
 
     def __init__(self, every: timedelta | None) -> None:
@@ -147,8 +147,8 @@ class _HoldGate:
 
     def skip(self, f: dict[str, object]) -> bool:
         m = f.get("m")
-        if self._every is None or f.get("k") != "hold" or not isinstance(m, str):
-            return False
+        if self._every is None or f.get("k") != "hold" or not isinstance(m, str) or f.get("rph") == "cancel":
+            return False  # R134 F1: a Hold that carries cancels names the cancelled orders; it always logs
         prev = self._last.get(self._key(m, f))
         return prev is not None and self._time(f) - prev < self._every
 
@@ -161,9 +161,9 @@ class _HoldGate:
             return
         if self._every is None or not isinstance(m, str):
             return
-        if k == "hold":
+        if k == "hold" and f.get("rph") != "cancel":
             self._last[self._key(m, f)] = self._time(f)
-        elif k in _ACTION_KINDS:
+        elif k in _ACTION_KINDS or k == "hold":  # a cancel-carrying Hold acts like an action
             for key in [key for key in self._last if key[0] == m]:
                 del self._last[key]
 

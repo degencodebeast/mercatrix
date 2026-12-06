@@ -186,7 +186,9 @@ def _decision(kind: DecisionKind, code: str, at: datetime, market: str = "m1", f
 @pytest.mark.parametrize("make", ["hcs", "jsonl"])
 def test_hold_change_by_code(make: str, tmp_path: Path) -> None:
     """R50 (ticket 29): a Hold logs on a change of (market, code), or once the Policy interval passed since the last
-    logged Hold of that (market, code). Prices drift without effect. A Refuse does not end the run; a Quote does."""
+    logged Hold of that (market, code). Prices drift without effect. A Refuse does not end the run; a Quote does.
+    Deliberate rule change (ticket 29, controller ruling): a Refuse no longer ends a Hold run, so a per-tick Refuse
+    cannot defeat the throttle."""
     log = _make_log(make, tmp_path)
 
     def n() -> int:
@@ -254,6 +256,21 @@ def test_action_decision_ends_that_markets_runs_only(kind: DecisionKind, tmp_pat
     log.submit(_hold("a", at=T0 + timedelta(seconds=2)), 1.0)  # m1: logs again
     log.submit(_hold("a", at=T0 + timedelta(seconds=2), market="m2"), 1.0)  # m2: still throttled
     assert log.last_sequence() == 4
+
+
+@pytest.mark.parametrize("make", ["hcs", "jsonl"])
+def test_cancel_carrying_hold_is_written_and_restarts_the_run(make: str, tmp_path: Path) -> None:
+    """R134 F1: a Hold with reprice_phase "cancel" names the cancelled orders, so it is never dropped. It ends the
+    market's runs like an action, so the next plain Hold of that code logs once."""
+    log = _make_log(make, tmp_path)
+    log.submit(_hold("would_cross", at=T0), 1.0)
+    cancel = Decision(MarketId("m1"), DecisionKind.HOLD, "would_cross", "cancelled bid 28c", None,
+                      MatchClass.ADJUSTABLE, Prob(0.41), Prob(0.03), None, None, None, reprice_phase="cancel")
+    log.submit(encode(cancel, HASH, UAID, {"t": T0 + timedelta(seconds=10)}), 1.0)
+    assert log.last_sequence() == 2
+    log.submit(_hold("would_cross", at=T0 + timedelta(seconds=20)), 1.0)
+    log.submit(_hold("would_cross", at=T0 + timedelta(seconds=30)), 1.0)
+    assert log.last_sequence() == 3
 
 
 def test_refuse_each_tick_does_not_reset_hold_gate(tmp_path: Path) -> None:
