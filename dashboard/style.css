@@ -405,3 +405,4 @@ svg .ld-zone { fill: var(--zone); }
 .tl .tl-mark { stroke: var(--ink2); stroke-width: 1; stroke-dasharray: 2 2; }
 .tl .tl-markword { font-size: 11px; fill: var(--ink2); }
 .tl .tl-markword.opened { font-weight: 600; fill: var(--ink); }
+.tl .depth-seed { fill: none; stroke: var(--book); stroke-width: 2; }

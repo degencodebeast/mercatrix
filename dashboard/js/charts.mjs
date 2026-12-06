@@ -463,15 +463,21 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   if (shownLv && shownLv.bid.length + shownLv.ask.length > 0) {
     const maxUsd = Math.max(...shownLv.bid.concat(shownLv.ask).map((lv) => lv[1]));
     const grp = s("g", { "data-depth-group": "1" });
+    let seedShown = false;
     for (const side of ["bid", "ask"]) {
       for (const [c, usd] of shownLv[side]) {
         const w = Math.max(2, (usd / maxUsd) * 64);
         grp.append(s("rect", { "data-depth": side, x: R + 6, y: y(c) - 2.5, width: w, height: 5, class: side === "bid" ? "depth-bid" : "depth-ask" }, s("title", {}, `venue ${side === "bid" ? "bid" : "ask"} ${cents(c)}: USD ${usd}`)));
+        // the Seed level: a ring at the end of the bar, ONLY where the newest venue_seed record's price equals this level's price exactly
+        if (typeof opts.seedPrice === "number" && Math.abs(c - opts.seedPrice) < 0.005) {
+          seedShown = true;
+          grp.append(s("circle", { class: "depth-seed", cx: R + 6 + w + 7, cy: y(c), r: 4.5 }, s("title", {}, `${side === "bid" ? "bid" : "ask"} ${cents(c)}: includes the seed order`)));
+        }
       }
     }
     g.push(grp);
     const off = (book.bids ?? []).length + (book.asks ?? []).length - shownLv.bid.length - shownLv.ask.length;
-    g.push(s("text", { x: R + 6, y: AX + 10, class: "depth-cap" }, `other buyers filled, other sellers outlined${off ? ` · ${off} level${off === 1 ? "" : "s"} off the scale` : ""}`));
+    g.push(s("text", { x: R + 6, y: AX + 10, class: "depth-cap" }, `other buyers filled, other sellers outlined${seedShown ? " \u00b7 ring: includes the seed order" : ""}${off ? ` · ${off} level${off === 1 ? "" : "s"} off the scale` : ""}`));
   }
 
   // the NOW edge
