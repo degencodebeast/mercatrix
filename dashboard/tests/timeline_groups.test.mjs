@@ -111,7 +111,7 @@ test("tiles: at most 3 lanes, no two tiles overlap, and merged tiles keep the re
   const boxes = [];
   walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) walk(n, (r) => { if (r.tag === "foreignObject") boxes.push({ x: Number(r.attrs.x), y: Number(r.attrs.y), w: Number(r.attrs.width), h: Number(r.attrs.height) }); }); });
   assert.ok(boxes.length < 30 && boxes.length >= 3);
-  assert.ok(new Set(boxes.map((b) => b.y)).size <= 3, "at most 3 lanes");
+  assert.ok(new Set(boxes.map((b) => b.y)).size <= 6, "three lanes, plus a lane for a Quote or Reprice with no neighbour of its own kind to join");
   for (const a of boxes) for (const b of boxes) if (a !== b) assert.ok(!C.boxesHit(a, b, 0), "two tiles overlap");
   let total = 0;
   walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) total += Number(n.attrs["data-count"] ?? 1); });

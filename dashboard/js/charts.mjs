@@ -348,7 +348,10 @@ export function layoutTiles(tiles, cxOf, { L, R, maxLanes = 3, charW = 7, pad = 
     if (lane < 0 && laneEnd.length < maxLanes) lane = laneEnd.length;
     if (lane >= 0) { placed.push({ tile: t, cx, w, left, lane, extra: 0, merged: [], prevEnd: laneEnd[lane] ?? L, textless: false }); laneEnd[lane] = left + w + 4; continue; }
     // the nearest tile that is the last of its lane (growing it cannot run into a later tile of that lane)
-    const closers = placed.filter((p) => placed.every((q) => q === p || q.lane !== p.lane || q.cx < p.cx));
+    // A tile merges only into a tile of its OWN kind: a Pull, Refuse or Halted marker is a safety event and never hides inside a Hold group's "+N more", and a
+    // Hold group counts Holds only. A tile with no such neighbour opens a lane of its own (beyond the usual three: showing it matters more than the height).
+    const closers = placed.filter((p) => p.tile.kind === t.kind && placed.every((q) => q === p || q.lane !== p.lane || q.cx < p.cx));
+    if (!closers.length) { placed.push({ tile: t, cx, w, left, lane: laneEnd.length, extra: 0, merged: [], prevEnd: L, textless: false }); laneEnd.push(left + w + 4); continue; }
     // A tile grows to the right to say "+N". It may be pushed left only as far as the end of the tile before it in its lane; one that cannot grow
     // that way is not chosen. If none can, the nearest tile takes the records without growing: its "+N" stays in its title and click, not in its word.
     const grows = (p) => Math.min(p.left, R - widthOf(p.tile, p.extra + t.n)) >= p.prevEnd;
@@ -388,9 +391,9 @@ export function dayBuckets(points, nowMs, n = 96) {
     const t = Date.parse(p.t);
     if (!Number.isFinite(t) || t > nowMs || nowMs - t >= DAY_MS) continue;
     const i = Math.min(n - 1, Math.floor(((t - (nowMs - DAY_MS)) / DAY_MS) * n)), r = dayRole(p);
-    const b = out.get(i) ?? { i, n: 0, role: "grey", newest: p, first: p };
+    const b = out.get(i) ?? { i, n: 0, role: "grey", newest: p, first: p, open: p };
     b.n += 1;
-    if (DAY_RANK[r] > DAY_RANK[b.role]) b.role = r;
+    if (DAY_RANK[r] > DAY_RANK[b.role]) { b.role = r; b.open = p; } else if (r === b.role && p.seq >= b.open.seq) b.open = p; // the dot opens the newest record of the worst kind, never a newer Hold
     if (p.seq >= b.newest.seq) b.newest = p;
     if (p.seq <= b.first.seq) b.first = p;
     out.set(i, b);
@@ -411,11 +414,11 @@ export function dayStripSvg(points, { nowMs = Date.now(), onPick = null, selSeq 
   for (const b of dayBuckets(points, nowMs, N)) {
     const cx = L + ((b.i + 0.5) / N) * (R - L), sel = selSeq !== null && selSeq >= b.first.seq && selSeq <= b.newest.seq;
     const clock = (q) => utc(q.t).slice(0, 5);
-    const a = s("a", { href: `#receipt=${b.newest.seq}`, "data-dot": String(b.newest.seq), "data-role": b.role, "data-count": String(b.n), "aria-label": `${b.n} record${b.n === 1 ? "" : "s"}, newest #${b.newest.seq}`, ...(sel ? { "aria-current": "true" } : {}), style: "cursor:pointer" },
+    const a = s("a", { href: `#receipt=${b.open.seq}`, "data-dot": String(b.open.seq), "data-role": b.role, "data-count": String(b.n), "aria-label": `${b.n} record${b.n === 1 ? "" : "s"}, newest #${b.newest.seq}`, ...(sel ? { "aria-current": "true" } : {}), style: "cursor:pointer" },
       s("title", {}, `${b.n} record${b.n === 1 ? "" : "s"}, ${clock(b.first)} to ${clock(b.newest)} UTC, newest #${b.newest.seq}`),
       sel ? s("circle", { class: "day-sel", cx, cy: y, r: 8 }) : null,
       s("circle", { class: `day-dot ${b.role}`, cx, cy: y, r: narrow ? 3 : 5 }));
-    if (onPick) a.addEventListener("click", () => onPick(b.newest.seq));
+    if (onPick) a.addEventListener("click", () => onPick(b.open.seq));
     g.push(a);
   }
   return s("svg", { viewBox: `0 0 ${W} ${y + 32}`, role: "group", "aria-label": "The last 24 hours of this market: one dot per stretch, coloured by the kind of its records. Each opens the receipt of its newest record." }, ...g);

@@ -22,15 +22,15 @@ test("real: the fixture is real size", () => {
 });
 
 for (const narrow of [false, true]) {
-  test(`real (${narrow ? "390 px drawing" : "wide drawing"}): every market has at most 3 lanes, about 30 tiles at most, a bounded height, no overlap, and every record is in a tile`, () => {
+  test(`real (${narrow ? "390 px drawing" : "wide drawing"}): every market has a bounded number of lanes (3, plus one for each tile that has no neighbour of its kind to join), about 30 tiles at most, a bounded height, no overlap, and every record is in a tile`, () => {
     for (const m of markets) {
       const pts = M.timelinePoints(run.decisions, run.states, m);
       const svg = draw(pts, { narrow });
       const tiles = tilesOf(svg), boxes = tiles.map(boxOf);
       assert.ok(tiles.length <= 30, `${m}: ${tiles.length} tiles`);
-      assert.ok(new Set(boxes.map((b) => b.y)).size <= 3, `${m}: lanes`);
+      assert.ok(new Set(boxes.map((b) => b.y)).size <= 6, `${m}: lanes`);
       const h = Number(svg.attrs.viewBox.split(" ")[3]);
-      assert.ok(h <= 340, `${m}: viewBox height ${h}`);
+      assert.ok(h <= 420, `${m}: viewBox height ${h}`); // a lane more than three is a tile with no neighbour of its kind to join
       for (const a of boxes) for (const b of boxes) if (a !== b) assert.ok(!C.boxesHit(a, b, 0), `${m}: two tiles overlap`);
       const total = tiles.reduce((s, a) => s + Number(a.attrs["data-count"] ?? 1), 0);
       assert.equal(total, pts.length, `${m}: tile records add up to the records`);
@@ -61,7 +61,7 @@ test("real: drawing every market is fast enough to redraw each poll", () => {
 test("merge: tiles that fit no lane merge into the nearest tile as +N (pure layout)", () => {
   const tiles = Array.from({ length: 12 }, (_, i) => ({ first: { seq: i }, last: { seq: i }, n: 1, kind: "reprice", code: "r", codeCount: new Map([["r", 1]]) }));
   const { placed, lanes } = C.layoutTiles(tiles, (t) => 100 + t.last.seq * 5, { L: 44, R: 800 });
-  assert.ok(lanes <= 3);
+  assert.ok(lanes <= 4, "three lanes plus at most one for a tile with no neighbour of its kind");
   assert.equal(placed.reduce((s, p) => s + p.tile.n + p.extra, 0), 12);
   assert.ok(placed.some((p) => p.extra > 0), "some tiles merged");
   const boxes = placed.map((p) => ({ x: p.left, y: p.lane * 22, w: p.w, h: 18 }));
@@ -69,7 +69,7 @@ test("merge: tiles that fit no lane merge into the nearest tile as +N (pure layo
 });
 
 // A property test (deterministic generator): random tile sets, wide and narrow, with big Hold counts. No two tiles of a lane overlap, every tile stays
-// inside the plot, at most 3 lanes, and every record is counted once.
+// inside the plot, a tile merges only into its own kind (all Holds: at most 3 lanes), and every record is counted once.
 test("property: +N merging never overlaps or leaves the plot (400 random sets per width, up to 600 tiles, Hold counts up to 3000)", () => {
   let seed = 12345;
   const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
@@ -86,7 +86,8 @@ test("property: +N merging never overlaps or leaves the plot (400 random sets pe
       const xs = tiles.map(() => (clustered ? L + rnd() * 120 : L + rnd() * (R - L))).sort((a, b) => a - b);
       const idx = new Map(tiles.map((tt, i) => [tt, xs[i]]));
       const { placed, lanes } = C.layoutTiles(tiles, (tt) => idx.get(tt), { L, R });
-      assert.ok(lanes <= 3, `lanes ${lanes}`);
+      for (const p of placed) for (const mg of p.merged) assert.equal(mg.kind, p.tile.kind, "a tile merges only into its own kind");
+      if (tiles.every((x) => x.kind === "hold")) assert.ok(lanes <= 3, `lanes ${lanes}`);
       assert.equal(placed.reduce((s, p) => s + p.tile.n + p.extra, 0), tiles.reduce((s, x) => s + x.n, 0), "every record is counted once");
       for (const p of placed) assert.ok(p.left >= L - 0.01 && p.left + p.w <= R + 0.01, `inside the plot (L=${L}, left=${p.left}, w=${p.w})`);
       for (let i = 0; i < placed.length; i++) for (let j = i + 1; j < placed.length; j++) if (placed[i].lane === placed[j].lane) assert.ok(!hit(placed[i], placed[j]), `overlap in a lane (L=${L}, n=${n}, clustered=${clustered})`);
