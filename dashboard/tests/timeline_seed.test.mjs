@@ -29,7 +29,9 @@ test("the ring shows on the level with exactly the Seed's price and says it incl
   assert.equal(r.length, 1);
   assert.equal(textOf(r[0].children[0]), "bid 52c: includes the seed order");
   const caps = []; walk(svg, (n) => { if (n.attrs?.class === "depth-cap") caps.push(textOf(n)); });
-  assert.match(caps[0], /ring: includes the seed order/);
+  const seedCap = []; walk(svg, (n) => { if (/depth-seedcap/.test(n.attrs?.class ?? "")) seedCap.push(textOf(n)); });
+  assert.deepEqual(seedCap, ["ring: includes the seed order"], "its own line, so it is not cut at the drawing's edge");
+  assert.ok(!/ring:/.test(caps[0]));
 });
 
 test("no ring on a near price (52.4c vs a 52c level), with no seed price, or with no depth", () => {

@@ -458,12 +458,12 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
 
   // venue depth on the side (ticket 26): bids filled, asks outlined, one bar per public level on the price scale
   const book = depth?.book;
+  let seedShown = false;
   const inScale = (lv) => lv[0] >= lo && lv[0] <= lo + range;
   const shownLv = book ? { bid: (book.bids ?? []).filter(inScale), ask: (book.asks ?? []).filter(inScale) } : null;
   if (shownLv && shownLv.bid.length + shownLv.ask.length > 0) {
     const maxUsd = Math.max(...shownLv.bid.concat(shownLv.ask).map((lv) => lv[1]));
     const grp = s("g", { "data-depth-group": "1" });
-    let seedShown = false;
     for (const side of ["bid", "ask"]) {
       for (const [c, usd] of shownLv[side]) {
         const w = Math.max(2, (usd / maxUsd) * 64);
@@ -477,8 +477,10 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     }
     g.push(grp);
     const off = (book.bids ?? []).length + (book.asks ?? []).length - shownLv.bid.length - shownLv.ask.length;
-    g.push(s("text", { x: R + 6, y: AX + 10, class: "depth-cap" }, `other buyers filled, other sellers outlined${seedShown ? " \u00b7 ring: includes the seed order" : ""}${off ? ` · ${off} level${off === 1 ? "" : "s"} off the scale` : ""}`));
+    g.push(s("text", { x: R + 6, y: AX + 10, class: "depth-cap" }, `other buyers filled, other sellers outlined${off ? ` · ${off} level${off === 1 ? "" : "s"} off the scale` : ""}`));
   }
+
+  if (seedShown) g.push(s("text", { x: R + 6, y: AX + 22, class: "depth-cap depth-seedcap" }, "ring: includes the seed order"));
 
   // the NOW edge
   g.push(s("line", { "data-now": "1", x1: R, x2: R, y1: TOP - 6, y2: B + 8, "stroke-width": 2, style: `stroke:${INK}` }));
@@ -523,7 +525,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   g.push(s("line", { x1: L, x2: R, y1: B + 8, y2: B + 8, style: `stroke:${INK}` }));
 
   // the crosshair (item 2b): lines for the pointer, snapping to our standing orders and the fair price
-  const viewH = (narrow ? AX + markH + 18 + Math.max(0, edgeRows - 1) * 15 + 10 : AX + 10 + markH); // trimmed to content: the reading moved to the title row
+  const viewH = (narrow ? AX + markH + 18 + Math.max(0, edgeRows - 1) * 15 + 10 : AX + 10 + markH + (seedShown ? 14 : 0)); // trimmed to content: the reading moved to the title row
   const lines = [["bid", "our bid", orders.bid.standing?.price], ["ask", "our ask", orders.ask.standing?.price], ["fair", "fair", lastF?.f]]
     .filter(([, , price]) => typeof price === "number" && Number.isFinite(price)).map(([id, name, price]) => ({ id, name, price }));
   const geom = { L, R, plotL: L + 8, TOP, B, H, AX, lo, range, t0, span, lines, viewW: W, viewH, xOfMs: x };
