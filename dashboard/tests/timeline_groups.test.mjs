@@ -188,3 +188,17 @@ test("390: the NOW label and every axis label stay inside the narrow drawing", (
     if (/tl-now/.test(n.attrs.class ?? "") || /^\d\d:\d\d:\d\d$/.test(text)) assert.ok(left >= 0 && right <= w, `${text} inside 0..${w}`);
   });
 });
+
+test("ghost words: a word dropped for want of room keeps its line's hover title", () => {
+  // eight reprices within 8 seconds: the ghost lines stack in one corner and cannot all carry a word
+  const pts = Array.from({ length: 9 }, (_, i) => ({ seq: i + 1, t: new Date(T0 + i * 1000).toISOString(), kind: i === 0 ? "quote" : "reprice", code: "reprice", f: 40, u: 2, b: 30 + i * 2, a: 50 - i * 2 }));
+  const svg = C.timelineSvg(pts, {}, null, null, { nowMs: T0 + 12_000, mode: "PAPER", live: { bid: 46, ask: 34 } });
+  const lines = [], words = [];
+  walk(svg, (n) => {
+    if (n.tag === "line" && n.attrs["stroke-dasharray"] === "3 3") lines.push(textOf(n.children.find((c) => c.tag === "title") ?? { children: [] }));
+    if (n.tag === "text" && /tl-ghost/.test(n.attrs.class ?? "")) words.push(textOf(n));
+  });
+  assert.ok(lines.length >= 8, `ghost lines ${lines.length}`);
+  assert.ok(words.length < lines.length, `some words were dropped (${words.length} of ${lines.length})`);
+  for (const title of lines) assert.match(title, /^(MOVED [↑↓] [\d.]+c|WITHDRAWN [\d.]+c)$/, "every ghost line keeps its word as a hover title, dropped or not");
+});
