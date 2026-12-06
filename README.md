@@ -28,7 +28,7 @@ New prediction venues launch with thin order books. When a market maker's offers
 
 A plain bot tries to stay fresh by copying prices from a deeper venue like Polymarket. That breaks when two markets look similar but settle on different rules: Prism asks if Bitcoin will be at or above $60,000 at 18:00 UTC on December 16, while Polymarket's December market pays if Bitcoin dips to $60,000 at any minute in December. One can pay YES while the other pays NO.
 
-Regular code cannot parse free-form English settlement rules across venues. Mercatrix uses an AI agent to read both rule texts first, lets deterministic code verify every quoted span and reject mismatched references, prices from verified sources (like Deribit options), moves quotes as fair value shifts, and logs every decision to Hedera.
+Regular code struggles to read settlement rules written in plain English across venues. Mercatrix uses an AI agent to read both rule texts first, lets deterministic code verify every quoted span and reject mismatched references, prices from verified sources (like Deribit options), moves quotes as fair value shifts, and logs every decision to Hedera.
 
 ## Sponsor tracks
 
