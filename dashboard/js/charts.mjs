@@ -68,6 +68,17 @@ const usdText = (x) => `${+Number(x).toFixed(2)}`;
 // Other traders' orders as marks: one per side and price, USD summed (the same R129 exposure /status books carry). The Seed is its own
 // mark and never joins a sum. At most `cap` marks, the nearest to the fair price; the rest count as "+N more".
 export const OTHER_CAP = 8;
+// The live Seed orders of this market: [{ side, price }] from the newest /status foreign entries flagged seed (side from the books, as for the dots).
+// The depth bars ring a level only when its price AND side match one of these.
+export function seedLevelsOf(row) {
+  const seen = new Set(), out = [];
+  for (const o of row?.foreign ?? []) {
+    if (!o.seed || typeof o.price !== "number") continue;
+    const side = sideOf(o.price, row), key = `${side}|${o.price}`;
+    if ((side === "bid" || side === "ask") && !seen.has(key)) { seen.add(key); out.push({ side, price: o.price }); }
+  }
+  return out;
+}
 export function otherMarks(row, cap = OTHER_CAP) {
   const groups = new Map();
   for (const o of row.foreign ?? []) {
@@ -469,7 +480,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
         const w = Math.max(2, (usd / maxUsd) * 64);
         grp.append(s("rect", { "data-depth": side, x: R + 6, y: y(c) - 2.5, width: w, height: 5, class: side === "bid" ? "depth-bid" : "depth-ask" }, s("title", {}, `venue ${side === "bid" ? "bid" : "ask"} ${cents(c)}: USD ${usd}`)));
         // the Seed level: a ring at the end of the bar, ONLY where the newest venue_seed record's price equals this level's price exactly
-        if (typeof opts.seedPrice === "number" && Math.abs(c - opts.seedPrice) < 0.005) {
+        if ((opts.seedLevels ?? []).some((sl) => sl.side === side && Math.abs(c - sl.price) < 0.005)) {
           seedShown = true;
           grp.append(s("circle", { class: "depth-seed", cx: R + 6 + w + 7, cy: y(c), r: 4.5 }, s("title", {}, `${side === "bid" ? "bid" : "ask"} ${cents(c)}: includes the seed order`)));
         }

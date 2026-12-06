@@ -1,10 +1,10 @@
 // The /board main view: board rows, ladder grid, selected strip with the why sentence, receipt, timeline.
 import { h, flap, link, utc } from "./dom.mjs";
 import {
-  shortLine, seedPriceOf, holdingLine, heldCheck, safetyRows, ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
+  shortLine, holdingLine, heldCheck, safetyRows, ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
   shortMarket, timelinePoints, orderLines, hashscanBase, rowAtRecord, proofSteps, orderCaption,
 } from "./model.mjs";
-import { ladderView, timelineSvg, groupMarkers } from "./charts.mjs";
+import { ladderView, timelineSvg, groupMarkers, seedLevelsOf } from "./charts.mjs";
 const withClassName = (el, c) => { el.setAttribute("class", c); return el; };
 import { liveNotes } from "./live.mjs";
 
@@ -321,7 +321,7 @@ export function renderTimeline(ctx) {
   // the hover reading sits in the title row (it covers no label); with no pointer on the chart the row keeps its plain description
   const sub = "fair price and band, our orders with their age, one marker per decision of this market";
   const reading = h("span", { class: "small tl-read", role: "status", "aria-live": "polite" }, sub);
-  const base = { seedPrice: seedPriceOf(ctx.run.decisions, rec.m), openedMs: ctx.openedMs ?? null, startMs: Date.parse(ctx.run.config?.rec.t ?? ""), mode: ctx.cfg.MODE, nowMs: ctx.nowMs ?? Date.now(), txUrl: (tx) => hashscanTx(ctx, tx), live: row?.hasStatus ? { bid: row.ourBid, ask: row.ourAsk } : {},
+  const base = { seedLevels: seedLevelsOf(row), openedMs: ctx.openedMs ?? null, startMs: Date.parse(ctx.run.config?.rec.t ?? ""), mode: ctx.cfg.MODE, nowMs: ctx.nowMs ?? Date.now(), txUrl: (tx) => hashscanTx(ctx, tx), live: row?.hasStatus ? { bid: row.ourBid, ask: row.ourAsk } : {},
     crosshairMemo: xhMemo, onReading: (text) => { reading.replaceChildren(document.createTextNode(text || sub)); } };
   const tiles = groupMarkers(pts).length;
   const holding = holdingLine(ctx.data?.status ?? null, ctx.run.config?.rec.cfg ?? null, rec.m);

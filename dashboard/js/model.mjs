@@ -587,18 +587,6 @@ export function safetyRows(rec, cfg, status) {
   return rows;
 }
 
-// The Seed order's price in cents, from the newest venue_seed record of a market ("Seed order 52c vs F 7.5c: never taken"). null when there is none.
-// The ladder's depth bars mark it only where a level has exactly this price.
-export function seedPriceOf(decisions, market) {
-  for (let i = decisions.length - 1; i >= 0; i--) {
-    const { rec } = decisions[i];
-    if (rec.m !== market || rec.code !== "venue_seed") continue;
-    const m = /Seed order (\d+(?:\.\d+)?)c vs F/.exec(String(rec.why ?? ""));
-    return m ? Number(m[1]) : null;
-  }
-  return null;
-}
-
 // The holding line under a timeline: "holding: USD 0.00 · most it may hold: USD 1.00". x from /status holding_usd[market]; y from the config record's per-market
 // limit (inv). null when /status has no holding for the market; the limit is left out when the config record lacks it.
 export function holdingLine(status, cfgSummary, market) {
