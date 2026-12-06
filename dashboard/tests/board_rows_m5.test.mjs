@@ -110,3 +110,13 @@ test("M5: the caption is plain text and marks only: no object text leaks, and it
   const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
   assert.match(css, /\.board-row \.sub\.ocap\s*\{[^}]*white-space:\s*normal/);
 });
+
+test("M5 nit: with both sides live and no move, the ask's price shows in its caption; the bid's price is the flap", () => {
+  const rs = [rows[0], { seq: 2, rec: { k: "quote", m: "mA", ri: "r1", t: iso(0), f: 40, u: 2, b: 38, a: 9.5, code: "quote" } }];
+  const t = textOf(rowCell(ctxFor(status({ our_bid: 380000, our_ask: 95000 }), "PAPER", rs)));
+  assert.ok(t.startsWith("38c"), t);
+  assert.match(t, /bid, 20 min/);
+  assert.match(t, /ask 9\.5c, 20 min/);
+  const askOnly = textOf(rowCell(ctxFor(status({ our_bid: null, our_ask: 95000 }), "PAPER", [rows[0], { seq: 2, rec: { ...rs[1].rec, b: undefined } }])));
+  assert.match(askOnly, /^9\.5c/); assert.match(askOnly, /ask, 20 min/, "ask alone: the flap already shows its price");
+});

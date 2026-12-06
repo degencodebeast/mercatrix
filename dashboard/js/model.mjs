@@ -533,7 +533,9 @@ export function orderCaption(row, points, nowMs) {
     const w = since === null ? null : ageWords(nowMs - since);
     const age = w === "just now" ? "new" : w;
     const moved = since !== null ? [...lines[side].ghosts].reverse().find((gh) => gh.kind === "moved" && gh.atMs === since) : null; // the move that put the price here
-    out.push({ text: moved ? `${side} ${cents(moved.price)} \u2192 ${cents(price)}, ${age}` : age === null ? side : `${side}, ${age}`, held: false, title: null });
+    // the flap shows the bid's price; with both sides live the ask's price rides in its caption ("ask 9.5c, 3 min")
+    const label = side === "ask" && row.ourBid !== null && row.ourBid !== undefined ? `${side} ${cents(price)}` : side;
+    out.push({ text: moved ? `${side} ${cents(moved.price)} \u2192 ${cents(price)}, ${age}` : age === null ? label : `${label}, ${age}`, held: false, title: null });
   }
   for (const hd of row.held ?? []) out.push({ text: `${hd.side ? `${hd.side} ` : ""}held`, held: true, title: plainReason({ code: hd.code }) });
   return out;
