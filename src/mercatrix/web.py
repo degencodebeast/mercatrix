@@ -25,6 +25,7 @@ from mercatrix.ask import QUESTION_MAX, AskPanel, AskRateLimited
 from mercatrix.domain import MarketId, MatchClass, PlantedId, RuleDiff, TryAnswer
 from mercatrix.hcslog import read_paper_log
 from mercatrix.livemarket import LiveMarket, UnknownLiveMarket
+from mercatrix.pricer import RH_HEX
 from mercatrix.store import EventKind, Store, StoreEvent
 from mercatrix.trypanel import (
     TryPanel,
@@ -136,7 +137,9 @@ def rule_rows(store: Store, market: MarketId) -> list[tuple[str, RuleDiff]]:
         rows.append((ref, RuleDiff(venue_text=venue_text, ref_text=ref_text, clause=clause,
                                    match=MatchClass(str(d["match"])),
                                    venue_read=reads.get(str(d.get("venue_hash"))),
-                                   ref_read=reads.get(str(ref_hash)) if ref_hash else None)))
+                                   ref_read=reads.get(str(ref_hash)) if ref_hash else None,
+                                   venue_hash8=str(d["venue_hash"])[:RH_HEX] if d.get("venue_hash") else None,
+                                   ref_hash8=str(ref_hash)[:RH_HEX] if ref_hash else None)))
     return rows
 
 

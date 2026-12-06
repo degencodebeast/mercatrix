@@ -567,6 +567,8 @@ class RuleDiff:
     ref_title: str | None = None
     venue_read: dict[str, Any] | None = None  # the stored RuleRead of each text (`rule_read` events); None when none was stored
     ref_read: dict[str, Any] | None = None
+    venue_hash8: str | None = None  # first 8 hex of each text hash: the form of the record's `rh`
+    ref_hash8: str | None = None
 
 
 @dataclass(frozen=True)
