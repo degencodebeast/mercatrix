@@ -233,3 +233,27 @@ test("fair band: nothing is drawn outside the plot (a band wider than the plot i
   const g = svg.xhGeom;
   walk(svg, (n) => { if (n.tag === "polygon" && /tl-band/.test(n.attrs.class ?? "")) for (const pr of n.attrs.points.split(" ")) { const y = Number(pr.split(",")[1]); assert.ok(y >= g.TOP - 0.01 && y <= g.B + 0.01, `band point y ${y} inside ${g.TOP}..${g.B}`); } });
 });
+
+test("S1: the wide and the narrow drawing show the same live FAIR text", () => {
+  const ctx = ctxOf();
+  const el = V.renderTimeline(ctx);
+  const fairTexts = (svg) => { const out = []; walk(svg, (n) => { if (n.tag === "text" && /^FAIR /.test(textOf(n))) out.push(textOf(n)); }); return out; };
+  const svgs = []; walk(el, (n) => { if (n.tag === "svg") svgs.push(n); });
+  const w = fairTexts(svgs.find((n) => n.attrs.class === "tl-wide")), nar = fairTexts(svgs.find((n) => n.attrs.class === "tl-narrow"));
+  assert.ok(w.length === 1 && nar.length === 1);
+  assert.equal(nar[0], w[0]);
+  // with a live fair from /live both drawings use it, not the newest record's
+  const depth = { fair: { fair: 0.123, u: 0.117 }, book: { bids: [], asks: [] } };
+  const mk = (extra) => C.timelineSvg(run(3), {}, null, null, { nowMs: T0 + 60_000, mode: "PAPER", depth, ...extra });
+  assert.deepEqual(fairTexts(mk({ narrow: true })), fairTexts(mk({})));
+  assert.deepEqual(fairTexts(mk({})), ["FAIR 12.3c ± 11.7c"]);
+});
+
+test("fair band: two band pieces split by a gap longer than a tick are not joined", () => {
+  const p = (seq, sec) => ({ ...pt(seq, "hold", "x"), t: new Date(T0 + sec * 1000).toISOString(), f: 40, u: 3 });
+  const svg = C.timelineSvg([p(1, 0), p(2, 8), p(3, 120), p(4, 128)], {}, null, null, { nowMs: T0 + 200_000, mode: "PAPER" });
+  const polys = []; walk(svg, (n) => { if (n.tag === "polygon" && /tl-band/.test(n.attrs.class ?? "")) polys.push(n); });
+  assert.equal(polys.length, 2, "one band piece per run of records, none across the gap");
+  const xs = (n) => n.attrs.points.split(" ").map((q) => Number(q.split(",")[0]));
+  assert.ok(Math.max(...xs(polys[0])) < Math.min(...xs(polys[1])), "the first piece ends before the second begins");
+});

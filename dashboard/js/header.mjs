@@ -48,7 +48,8 @@ export function renderHeader(ctx, view, startedAtMs, nowMs) {
     h("a", { class: "btn ghost proves", href: "#proves" }, "What this proves"));
 
   const facts = status && !d.starting
-    ? [["money in use", `USD ${usd2(status.capital_used_usd)} of ${usd2(status.capital_cap_usd)}`], ["safety stops", status.breaker_trips], ["open orders", status.open_orders]]
+    ? [["money in use", Number.isFinite(status.capital_used_usd) && Number.isFinite(status.capital_cap_usd) ? `USD ${usd2(status.capital_used_usd)} of ${usd2(status.capital_cap_usd)}` : null],
+      ["safety stops", Number.isFinite(status.breaker_trips) ? status.breaker_trips : null], ["open orders", Number.isFinite(status.open_orders) ? status.open_orders : null]].filter(([, v]) => v !== null) // a field the status lacks shows nothing, never "NaN"
     : [];
   const ageS = status && Number.isFinite(Date.parse(status.at)) ? Math.max(0, Math.round((nowMs - Date.parse(status.at)) / 1000)) : null;
   const lastAt = (d.rows ?? []).map((r) => Date.parse(r.rec?.t)).filter(Number.isFinite).reduce((a, b) => Math.max(a, b), -Infinity);

@@ -128,3 +128,15 @@ test("N1: a negative amount in the status shows no live line", () => {
   assert.deepEqual([rows.cap, rows.dls, rows.llm], [null, null, null]);
   assert.equal(Object.fromEntries(policyRows(CFG, statusOf({ capital_used_usd: 0 })).map((r) => [r.key, r.live])).cap, "In use now: USD 0.00", "zero is a real value");
 });
+
+test("header: a status without capital fields shows no money-in-use fact, never NaN", async () => {
+  const { renderHeader } = await import("../js/header.mjs");
+  const { splitRun, staleness } = await import("../js/model.mjs");
+  const st = { trading_state: "ACTIVE", at: "2026-12-05T14:00:00Z", markets: [] };
+  const NOW = Date.parse("2026-12-05T14:00:05Z");
+  const head = textOf(renderHeader({ cfg: { MODE: "PAPER", API_BASE_URL: "" }, data: { status: st, rows: [], errors: [], starting: false, count: 1 }, run: splitRun([]), rows: [], stale: staleness(st, NOW) }, "board", NOW, NOW));
+  assert.ok(!/NaN|undefined/.test(head), head);
+  assert.ok(!/money in use|safety stops|open orders/.test(head));
+  const full = textOf(renderHeader({ cfg: { MODE: "PAPER", API_BASE_URL: "" }, data: { status: { ...st, capital_used_usd: 1, capital_cap_usd: 4, breaker_trips: 0, open_orders: 2 }, rows: [], errors: [], starting: false, count: 1 }, run: splitRun([]), rows: [], stale: staleness(st, NOW) }, "board", NOW, NOW));
+  assert.match(full, /money in use USD 1\.00 of 4\.00/); assert.match(full, /safety stops 0/); assert.match(full, /open orders 2/);
+});

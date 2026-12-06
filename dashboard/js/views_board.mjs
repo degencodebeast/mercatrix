@@ -272,7 +272,7 @@ export function renderTimeline(ctx) {
     h("div", { class: "sec-head" }, h("h2", {}, `${row?.title ? ticker(row.title, rec.m) : shortMarket(rec.m)} timeline`), reading),
     h("div", { class: "scroll" },
       withClassName(timelineSvg(pts, row, null, ctx.selRec.seq, { ...base, depth: st.data ?? null }), "tl-wide"),
-      withClassName(timelineSvg(pts, row, null, ctx.selRec.seq, { ...base, narrow: true, crosshairMemo: null }), "tl-narrow")),
+      withClassName(timelineSvg(pts, row, null, ctx.selRec.seq, { ...base, narrow: true, crosshairMemo: null, depth: st.data ?? null }), "tl-narrow")),
     liveNote(st),
     h("p", { class: "note" }, `Tap the chart to read any moment. ${pts.length} record${pts.length === 1 ? "" : "s"} of this market, drawn as ${tiles} marker${tiles === 1 ? "" : "s"}. The time axis is to scale; the right edge is now.`));
 }
