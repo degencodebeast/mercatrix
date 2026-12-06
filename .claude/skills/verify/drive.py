@@ -298,7 +298,7 @@ def main() -> int:
             check(proof, "proof", ["Proof and identity", f">{ri}<", "Copy", "Short id (computed)"], failures)
             check(go("/board#policy", "policy", wide), "policy", ["Full policy hash"], failures)
             check(go("/board#receipts", "receipts", wide), "receipts", ["Receipts"], failures)
-            check(go("/board#markets", "markets", tall), "markets", ['class="mkt-card"', "Rule read", "Venue bid", "Fair price"], failures)
+            check(go("/board#markets", "markets", tall), "markets", ['class="mkt-card"', "Rule read", "Prism best buy offer", "Fair price"], failures)
             check(go("/board#proves", "proves", wide), "proves", ["What this proves", "No edge is proven"], failures)
             check(board, "board", ["Ask the agent", "Answers come from an AI reading this agent's public records. It cannot trade."], failures)
             asked = json.load(urllib.request.urlopen(urllib.request.Request(
