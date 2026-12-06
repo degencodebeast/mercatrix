@@ -256,3 +256,26 @@ def test_a_hard_ceiling_of_twelve_step2_sends_for_any_status_then_one_halt(no_ne
         orders.cancel(x)
         assert orders.finish_cancel(x) is None
     assert fake.requests.count(w.CANCEL_INTENT) == 12 and orders.take_halts() == []  # one HALT in all
+
+
+def test_the_ceiling_never_loosens_the_earlier_rules(no_network: None) -> None:
+    """The 12-send ceiling is a backstop: NOT-YET still stops at 6 sends, another 4xx still gets 0 re-sends."""
+    from mercatrix.venue.prism_orders import STEP2_SEND_MAX
+
+    assert STEP2_NOTYET_MAX < STEP2_SEND_MAX
+    fake, orders, x = _placed(FakeChain())
+    fake.cancel_error = (2, NOT_YET)
+    orders.cancel(x)
+    while orders.awaiting_step2():
+        orders.finish_cancel(x)
+    assert len(fake.cancels) == STEP2_NOTYET_MAX  # stopped at 6, not 12
+    assert orders.take_halts()[0][0] == x
+
+    fake2, orders2, y = _placed(FakeChain())
+    fake2.fail_next[w.CANCEL_INTENT] = [400]
+    assert orders2.cancel(y).status == "REJECTED"
+    for _ in range(STEP2_SEND_MAX + 3):
+        orders2.cancel(y)
+        orders2.finish_cancel(y)
+    assert fake2.requests.count(w.CANCEL_INTENT) == 1  # 0 re-sends
+    assert len(orders2.take_halts()) == 1
