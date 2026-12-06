@@ -204,3 +204,12 @@ def test_dropped_hold_after_a_non_decision_write_prints_no_phantom_line(tmp_path
         ag._submit(IdentityRecord(ag.uaid), {"ri": ag.ri})  # a non-decision record takes the next sequence
         ag.tick(NOW)  # the identical Hold is dropped by R50: SUCCESS with the sequence of that record
     assert [k for k, _ in got] == ["hold"]
+
+
+def test_stored_text_is_sanitised_before_it_prints() -> None:
+    line = format_line({"k": "pull", "m": M, "why": "a\x1b[2J\nFAKE", "mc": "x"}, None, True)
+    assert "\x1b" not in line and "\n" not in line
+    assert "a [2J FAKE" in line
+    refuse = format_line({"k": "refuse", "m": M, "mc": "e\x1b[0m\r\nX"}, 3, False)
+    assert "\x1b" not in refuse and "\n" not in refuse and "\r" not in refuse
+    assert len(format_line({"k": "hold", "why": "z" * 1000}, None, True)) < 250

@@ -27,11 +27,16 @@ def color_enabled(stream: TextIO, environ: Mapping[str, str] | None = None) -> b
         return False
 
 
+def clean(text: object, limit: int = 160) -> str:
+    """Stored text is data: printable characters only (ESC and newlines become spaces), cut short."""
+    return "".join(c if c.isprintable() else " " for c in str(text))[:limit]
+
+
 def _why(rec: Mapping[str, Any]) -> str | None:
     k = rec.get("k")
     if k == "refuse":
         mc = rec.get("mc")
-        return f"rules do not settle on the same event ({mc})" if mc is not None else "rules do not settle on the same event"
+        return f"rules do not settle on the same event ({clean(mc, 40)})" if mc is not None else "rules do not settle on the same event"
     if k == "reprice" and (rec.get("rph") == "cancel" or str(rec.get("why") or "").startswith("cancelled ")):
         return "cancelled our quote to move it"
     if k == "take":
@@ -41,7 +46,7 @@ def _why(rec: Mapping[str, Any]) -> str | None:
         return "took a stale order"
     if k in ("hold", "pull"):
         text = plain_reason(rec) or rec.get("why")
-        return str(text) if text else None
+        return clean(text) if text else None
     return None
 
 
@@ -54,7 +59,7 @@ def format_line(rec: Mapping[str, Any], seq: int | None, paper: bool, color: boo
     word = kind_word(rec.get("k"))
     parts.append(f"\x1b[{_KIND_COLOR[rec['k']]}m{word}\x1b[0m" if color and rec.get("k") in _KIND_COLOR else word)
     if rec.get("m") is not None:
-        parts.append(short_market(rec["m"]))
+        parts.append(clean(short_market(rec["m"]), 8))
     for key, label in (("b", "bid"), ("a", "ask")):
         if is_num(rec.get(key)):
             parts.append(f"{label} {cents(rec[key])}")
