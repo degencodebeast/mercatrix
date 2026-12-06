@@ -1,7 +1,7 @@
 // Ticket 31 (UI audit rows 21 and 11): app paths serve the board page; the Receipts click is bound to the record's seq.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { installFakeDom, walk } from "./helpers.mjs";
 
 installFakeDom();
@@ -21,8 +21,13 @@ test("31: vercel.json rewrites cover every view id the app knows", () => {
   assert.ok(vercel.rewrites.some((w) => matches(w.source, "/rules/mkt-1")), "a rule diff path with a market");
 });
 
-test("31: rewrites never name a real file or folder", () => {
-  for (const w of vercel.rewrites) assert.ok(!/^\/(js|tests|style\.css|config\.js|build-config\.mjs|board\.html|index\.html)/.test(w.source), w.source);
+test("31: rewrites never name a real file or folder (read from the dashboard directory)", () => {
+  const real = new Set(readdirSync(new URL("..", import.meta.url)).map((n) => n.replace(/\.[^.]+$/, "")).concat(readdirSync(new URL("..", import.meta.url))));
+  for (const w of vercel.rewrites) {
+    const first = w.source.split("/")[1];
+    assert.ok(!real.has(first) || first === "board", `${w.source} names a real file or folder: ${first}`);
+    assert.ok(!real.has(`${first}.html`) && !real.has(`${first}.mjs`), w.source);
+  }
 });
 
 test("31: the app maps a path to its view, and the hash still wins", () => {
@@ -69,4 +74,15 @@ test("31: a redraw keeps the row the reader was looking at at the same height", 
   globalThis.window = { scrollY: 500, scrollTo: (x, y) => scrolled.push(y), scrollBy: (x, y) => scrolled.push(["by", y]) };
   await redrawKeeping(root, async () => { tops[698] = 460; }, true); // the row moved down 160 px under the reader
   assert.deepEqual(scrolled, [["by", 160]]);
+});
+
+test("31: at scrollY 0 the redraw does not anchor: the newest rows stay in view", async () => {
+  const { redrawKeeping } = await import("../js/dom.mjs");
+  const tops = { 698: 40 };
+  const rowEl = (seq) => ({ getAttribute: () => String(seq), attrs: { "data-seq": String(seq) }, getBoundingClientRect: () => ({ top: tops[seq] }) });
+  const root = { querySelectorAll: (sel) => (sel === "[data-seq]" ? [rowEl(698)] : []) };
+  const scrolled = [];
+  globalThis.window = { scrollY: 0, scrollTo: (x, y) => scrolled.push(["to", y]), scrollBy: (x, y) => scrolled.push(["by", y]) };
+  await redrawKeeping(root, async () => { tops[698] = 148; }, true); // new rows added 108 px above it
+  assert.deepEqual(scrolled, []);
 });

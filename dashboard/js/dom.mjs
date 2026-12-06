@@ -100,7 +100,8 @@ export async function redrawKeeping(root, redraw, sameView) {
   const y = globalThis.window?.scrollY ?? 0; // emptying the page resets the scroll to the top: put it back
   // Anchor: the first record row in view (data-seq). New records on top push it down; scroll by the shift so the reader keeps the same row.
   const rowKey = (el) => el.getAttribute?.("data-seq") ?? el.attrs?.["data-seq"] ?? null;
-  const seen = [...(root.querySelectorAll?.("[data-seq]") ?? [])].find((el) => (el.getBoundingClientRect?.().top ?? -1) >= 0);
+  // At the very top (scrollY 0) there is no anchor: the reader wants the newest rows, so new records on top stay in view.
+  const seen = y === 0 ? null : [...(root.querySelectorAll?.("[data-seq]") ?? [])].find((el) => (el.getBoundingClientRect?.().top ?? -1) >= 0);
   const anchor = seen ? { key: rowKey(seen), top: seen.getBoundingClientRect().top } : null;
   await keepOpen(root, redraw);
   const now = anchor ? [...root.querySelectorAll("[data-seq]")].find((el) => rowKey(el) === anchor.key) : null;
