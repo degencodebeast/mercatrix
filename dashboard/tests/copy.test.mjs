@@ -17,10 +17,10 @@ test("home example line: the real Prism and Polymarket 60k pair, with the Dec 16
   assert.ok(home.includes("Prism and Polymarket both list a Bitcoin 60k market for December. Prism's settles on the price at 18:00 UTC on Dec 16. Polymarket's pays if Bitcoin dips to 60k at any minute in December. Mercatrix reads both rules and refuses to copy the price."));
 });
 
-test("home has no token pills, its footer keeps the tokens, and it keeps the one-line subline", () => {
+test("home has no tag pills or tag text anywhere, and it keeps the one-line subline", () => {
   const dom = readFileSync(new URL("../js/dom.mjs", import.meta.url), "utf8");
   assert.ok(!/tokenPills/.test(dom + home), "no token pills on the home");
-  assert.ok(dom.includes('TOKENS = "EXPERIMENTAL \\u00b7 NOT_PROVEN_EDGE"') && readFileSync(new URL("../js/footer.mjs", import.meta.url), "utf8").includes("TOKENS"), "the footer line keeps the exact tokens");
+  assert.ok(!/TOKENS|EXPERIMENTAL|NOT_PROVEN_EDGE/.test(dom + home + readFileSync(new URL("../js/footer.mjs", import.meta.url), "utf8")), "no tag text in the dom helpers, the home or the footer");
   assert.ok(home.includes("renderFooter"), "the home still has its footer");
   assert.ok(home.includes("It prices Prism markets from bigger markets, places or refuses orders on its own, and records every decision"));
   assert.ok(home.includes("record count unavailable"));

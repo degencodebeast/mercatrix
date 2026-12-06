@@ -16,9 +16,6 @@ export function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
-// The plain footer line (quiet text, not boxed): the exact tokens.
-export const TOKENS = "EXPERIMENTAL \u00b7 NOT_PROVEN_EDGE";
-
 const SVGNS = "http://www.w3.org/2000/svg";
 export function s(tag, attrs = {}, ...kids) {
   const el = document.createElementNS(SVGNS, tag);

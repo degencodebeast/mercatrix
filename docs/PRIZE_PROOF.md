@@ -2,7 +2,7 @@
 
 One row per requirement: the requirement, its status, the proof link and the video timestamp. A row whose proof needs the live run says "pending the live run" and carries a `TODO(13)` marker. `scripts/check_docs.py` fails while any row has no proof link or video timestamp, so the list cannot go in half done.
 
-**Run status:** <!-- TODO(13): LIVE on Hedera mainnet, or PAPER; the HCS topic id and its HashScan link --> pending the live run. Labels: EXPERIMENTAL, NOT_PROVEN_EDGE.
+**Run status:** <!-- TODO(13): LIVE on Hedera mainnet, or PAPER; the HCS topic id and its HashScan link --> pending the live run. The README states the limits: "This is experimental. It has no proven trading edge."
 
 Refuse proof: the Refuse results come from the judge-try panel (the dip-to-60k button and two planted-injection texts, each labelled TEST INPUT), which writes no HCS record and sends no order; the live run shows the Rejected reference with its clause; the live run had no Refuse record unless a new market brought one. <!-- TODO(13): if a new market brought a live Refuse record, link it here and in README.md. -->
 

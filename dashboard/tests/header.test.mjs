@@ -31,7 +31,7 @@ test("three rows, whatever the view", () => {
   }
 });
 
-test("no EXPERIMENTAL or NOT_PROVEN_EDGE tag pill on any header (the footer line stays); the mode pill and the run id stay (D1)", () => {
+test("no EXPERIMENTAL or NOT_PROVEN_EDGE tag on any header; the mode pill and the run id stay (D1)", () => {
   for (const view of ["board", "audit", "try", "rules", "proof", "policy"]) {
     const el = renderHeader(mkCtx(), view, NOW, NOW);
     const t = textOf(el);

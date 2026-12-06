@@ -39,9 +39,9 @@ test("31 copy: the pulled state reads Withdrawn, never Pulled or Canceled", () =
   assert.ok(src("views_board.mjs").includes("WITHDRAWN") && src("charts.mjs").includes("WITHDRAWN"));
 });
 
-test("31 copy: home line by mode, footer tokens, no pills, judge try line, no spec id on Proof", () => {
+test("31 copy: home line by mode, no tags anywhere, judge try line, no spec id on Proof", () => {
   assert.ok(src("home.mjs").includes('`It prices Prism markets from bigger markets, places or refuses orders on its own, and records every decision ${live ? "on Hedera" : "in a PAPER log"}.`'));
-  assert.ok(!/tokenPills/.test(src("home.mjs") + src("dom.mjs") + src("header.mjs")) && src("footer.mjs").includes("TOKENS"), "no pills; the footer keeps the tokens");
+  assert.ok(!/tokenPills|TOKENS|EXPERIMENTAL|NOT_PROVEN_EDGE/.test(src("home.mjs") + src("dom.mjs") + src("header.mjs") + src("footer.mjs")), "no tag text in the header, the home or the footer");
   assert.ok(src("views_panels.mjs").includes("This test cannot place orders."));
   assert.ok(!/R48\)/.test(src("views_panels.mjs").replace(/^\/\/.*$/gm, "")), "no (R48) on the page");
   assert.ok(!/\bLLM\b/.test(src("views_ask.mjs").split("\n").filter((l) => l.includes("ASK_LABEL =")).join("")));
