@@ -55,6 +55,9 @@ export function renderHeader(ctx, view, startedAtMs, nowMs) {
   const lastRecordS = Number.isFinite(lastAt) ? Math.max(0, Math.round((nowMs - lastAt) / 1000)) : null; // the newest record's own time, never made up
   const sources = status && !d.starting ? sourceAges(status, nowMs) : [];
   const loss = status && !d.starting && typeof status.loss_today_usd === "number" && Number.isFinite(status.loss_today_usd) ? status.loss_today_usd : null;
+  const spent = status && !d.starting && typeof status.llm_spent_usd === "number" && Number.isFinite(status.llm_spent_usd) ? status.llm_spent_usd : null;
+  const llmCap = run.config?.rec.cfg?.llm; // the cap the run started with (config record); no call count is stored, so none is shown
+  const llm = spent === null ? null : `LLM spend USD ${spent.toFixed(2)}${typeof llmCap === "number" && Number.isFinite(llmCap) ? ` of ${llmCap.toFixed(2)}` : ""}`;
   const row3 = h("div", { class: "hdr-row r3", role: "status", "aria-label": "Trading state" },
     h("div", { class: "state" }, h("span", { class: "label" }, "Trading state"),
       ro.flap ? flap(ro.word, { size: "m", accent: ro.accent, key: "state" }) : h("span", { class: ro.accent ? "accent big" : "big" }, ro.word),
@@ -62,8 +65,8 @@ export function renderHeader(ctx, view, startedAtMs, nowMs) {
       h("span", { class: `pulse${p.kind === "warn" ? " warn" : ""}`, id: "pulse" }, p.text)),
     h("div", { class: `facts${stale ? " stale" : ""}` }, facts.map(([k, v]) => h("span", {}, `${k} `, h("b", {}, String(v)), asOf))),
     h("div", { class: "small ages" }, [ageS === null ? "no status time" : `status ${ageS} s old`, lastRecordS === null ? null : ` · last record ${lastRecordS} s ago`]),
-    sources.length || loss !== null ? h("div", { class: "small srcline", "data-srcline": "1" },
-      sources.map((s) => h("span", {}, `read ${s.name} ${s.ageS} s ago`)), loss !== null ? h("span", {}, `loss today USD ${loss}`) : null) : null);
+    sources.length || loss !== null || llm !== null ? h("div", { class: "small srcline", "data-srcline": "1" },
+      sources.map((s) => h("span", {}, `read ${s.name} ${s.ageS} s ago`)), loss !== null ? h("span", {}, `loss today USD ${loss}`) : null, llm !== null ? h("span", {}, llm) : null) : null);
 
   return h("header", { class: "hdr" }, banner, row1, row2, row3,
     d.errors.length ? h("div", { class: "banner" }, d.errors.map((e) => h("div", {}, `Read problem: ${e}`))) : null,
