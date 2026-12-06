@@ -167,7 +167,7 @@ class Agent:
         self.reviewer = reviewer
         self.ex = ex
         self.log = log
-        self.line_printer: Callable[[bytes, int], None] | None = None  # ticket 27: one terminal line per written record
+        self.line_printer: Callable[[bytes, int | None], None] | None = None  # ticket 27: one terminal line per written record
         self._print_warned = False
         self._last_printed_seq: int | None = None
         self.store = store
@@ -566,11 +566,12 @@ class Agent:
         if printer is None:
             return
         try:
-            seq = receipt.sequence
-            if receipt.status != "SUCCESS" or not seq or seq == self._last_printed_seq:
+            seq = receipt.sequence or None
+            if receipt.status != "SUCCESS" or (seq is not None and seq == self._last_printed_seq):
                 return
-            printer(raw, seq)
-            self._last_printed_seq = seq
+            printer(raw, seq)  # a SUCCESS write with no sequence prints "HCS seq ?" (LIVE); never a guessed number
+            if seq is not None:
+                self._last_printed_seq = seq
         except Exception as e:  # noqa: BLE001 - a print must never change a tick (a closed stdout included)
             if not self._print_warned:
                 self._print_warned = True

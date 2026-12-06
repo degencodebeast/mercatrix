@@ -67,8 +67,8 @@ def format_line(rec: Mapping[str, Any], seq: int | None, paper: bool, color: boo
         parts.append(why)
     if paper:
         parts.append("PAPER")
-    elif seq:
-        parts.append(f"HCS #{seq}")
+    else:
+        parts.append(f"HCS #{seq}" if seq else "HCS seq ?")  # a real write whose sequence is unknown: say so
     return "  ".join(parts)
 
 
@@ -80,7 +80,7 @@ class TermPrinter:
         self.paper = paper
         self.color = color
 
-    def __call__(self, raw: bytes, sequence: int) -> None:
+    def __call__(self, raw: bytes, sequence: int | None) -> None:
         rec = json.loads(raw)
         self.stream.write(format_line(rec, sequence, self.paper, self.color) + "\n")
         self.stream.flush()

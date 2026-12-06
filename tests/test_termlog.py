@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +39,7 @@ def test_one_line_per_record_kind(rec: dict[str, Any], seq: int | None, paper: b
 
 def test_missing_fields_are_left_out_never_invented() -> None:
     assert format_line({"k": "hold"}, None, True) == "HOLD  PAPER"
-    assert format_line({"k": "quote", "m": M, "b": 28}, None, False) == "QUOTE  12345678  bid 28c"
+    assert format_line({"k": "quote", "m": M, "b": 28}, 5, False) == "QUOTE  12345678  bid 28c  HCS #5"
 
 
 class _Tty(io.StringIO):
@@ -165,3 +166,22 @@ def test_filtered_hold_returns_success_with_the_last_written_sequence(make: str,
     skipped = log.submit(_hold("a", 0.411, t0 + timedelta(seconds=10)), 1.0)
     assert (first.status, first.sequence) == ("SUCCESS", 1)
     assert (skipped.status, skipped.sequence) == ("SUCCESS", 1)
+
+
+def test_success_without_a_sequence_prints_hcs_seq_unknown(tmp_path: Path, no_network: None) -> None:
+    """A SUCCESS receipt with sequence None or 0 is a real write: the line says `HCS seq ?`, never a guessed number,
+    and the last printed sequence is left alone."""
+    from mercatrix.hcslog import HcsReceipt
+
+    assert format_line({"k": "quote", "m": M}, None, False) == "QUOTE  12345678  HCS seq ?"
+    assert format_line({"k": "quote", "m": M}, None, True) == "QUOTE  12345678  PAPER"
+    lines: list[str] = []
+    with pytest.MonkeyPatch.context() as mp:
+        ag = _agent(tmp_path, mp, [_hold("would_cross")], _SpyEx())
+    ag._last_printed_seq = 4
+    ag.line_printer = lambda raw, seq: lines.append(format_line(json.loads(raw), seq, False))
+    for seq in (0, None):
+        ag._emit_line(b'{"k":"quote","m":"m1"}', HcsReceipt(sequence=seq, status="SUCCESS"))  # type: ignore[arg-type]
+    ag._emit_line(b'{"k":"quote","m":"m1"}', HcsReceipt(sequence=0, status="UNKNOWN"))
+    assert lines == ["QUOTE  m1  HCS seq ?", "QUOTE  m1  HCS seq ?"]
+    assert ag._last_printed_seq == 4
