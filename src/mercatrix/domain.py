@@ -565,6 +565,8 @@ class RuleDiff:
     match: MatchClass
     ref_venue: str | None = None
     ref_title: str | None = None
+    venue_read: dict[str, Any] | None = None  # the stored RuleRead of each text (`rule_read` events); None when none was stored
+    ref_read: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)

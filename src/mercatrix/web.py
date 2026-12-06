@@ -118,10 +118,12 @@ def rule_rows(store: Store, market: MarketId) -> list[tuple[str, RuleDiff]]:
     for e in store.events("rule_text"):
         texts.setdefault(str(e.data["h"]), str(e.data["text"]))
     quotes: dict[str, list[str]] = {}
+    reads: dict[str, dict[str, Any]] = {}
     for e in store.events("rule_read"):
         read = e.data.get("read")
         if isinstance(read, dict):
             quotes[str(e.data["h"])] = [str(q) for q in read.get("evidence_quotes", [])]
+            reads[str(e.data["h"])] = read
     rows: list[tuple[str, RuleDiff]] = []
     for ref, d in latest.items():
         ref_hash = d.get("ref_hash")
@@ -132,7 +134,9 @@ def rule_rows(store: Store, market: MarketId) -> list[tuple[str, RuleDiff]]:
         if ref_hash and ref_text is not None:
             clause = verbatim_clause(clause, quotes.get(str(ref_hash), ()), ref_text) or clause
         rows.append((ref, RuleDiff(venue_text=venue_text, ref_text=ref_text, clause=clause,
-                                   match=MatchClass(str(d["match"])))))
+                                   match=MatchClass(str(d["match"])),
+                                   venue_read=reads.get(str(d.get("venue_hash"))),
+                                   ref_read=reads.get(str(ref_hash)) if ref_hash else None)))
     return rows
 
 
