@@ -27,6 +27,15 @@ export function liveNotes({ data, error }) {
   return rows.map((r) => ({ name: named(r), state: r.state, label: error ? `${r.label} - could not reach the server` : r.label }));
 }
 
+// The freshness of every price the timeline draws: { ok, text } or null when there is nothing to read. Fresh: every source is `ok` and the agent's status
+// is current. Otherwise each source that is not, by name with its own label, and the status when it is stale. A page that lost the server says so.
+export function freshness(notes, { statusStale = false, lostServer = false } = {}) {
+  if (!notes.length && !statusStale) return null;
+  if (lostServer) return { ok: false, text: "Not up to date: this page could not reach the server, so the prices below are the last ones it read" };
+  const bad = [...notes.filter((n) => n.state !== "ok").map((n) => `${n.name} (${n.label})`), ...(statusStale ? ["the agent's status"] : [])];
+  return bad.length ? { ok: false, text: `Not up to date: ${bad.join("; ")}` } : { ok: true, text: "All prices up to date" };
+}
+
 export function createLive({ cfg, fetchFn, reduced, onChange, setIntervalFn = setInterval, clearIntervalFn = clearInterval }) {
   let market = null;
   let timer = null;

@@ -415,3 +415,4 @@ svg .tl-fairchip { fill: var(--paper); stroke: var(--fair); stroke-width: 1.5; }
 .tl-hold-track { position: relative; height: 0; border-top: 2px solid var(--ink); } .tl-hold-fill { position: absolute; left: 0; top: -5px; height: 8px; background: var(--ours); }
 .tl-hold-now { color: var(--ink); } .tl-hold-max { color: var(--ink2); }
 @media (max-width: 639px) { .tl-hold { grid-template-columns: auto 1fr; } .tl-hold-max { grid-column: 1 / -1; } }
+.tl-fresh { margin: 2px 0 0; } .tl-fresh.fresh-ok { color: var(--ink2); } .tl-fresh.fresh-warn { color: var(--accent); font-weight: 600; }

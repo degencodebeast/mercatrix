@@ -6,7 +6,7 @@ import {
 } from "./model.mjs";
 import { ladderView, timelineSvg, groupMarkers, seedLevelsOf } from "./charts.mjs";
 const withClassName = (el, c) => { el.setAttribute("class", c); return el; };
-import { liveNotes } from "./live.mjs";
+import { liveNotes, freshness } from "./live.mjs";
 
 const TICKERS = ["BTC", "ETH", "HBAR", "SAUCE", "SOL", "FED"];
 export function ticker(title, id) {
@@ -340,6 +340,7 @@ export function renderTimeline(ctx) {
   const base = { venueSeries: series.length ? series : undefined, seedLevels: seedLevelsOf(row), openedMs: ctx.openedMs ?? null, startMs: Date.parse(ctx.run.config?.rec.t ?? ""), mode: ctx.cfg.MODE, nowMs: ctx.nowMs ?? Date.now(), txUrl: (tx) => hashscanTx(ctx, tx), live: row?.hasStatus ? { bid: row.ourBid, ask: row.ourAsk } : {},
     crosshairMemo: xhMemo, onReading: (text) => { reading.replaceChildren(document.createTextNode(text || sub)); } };
   const tiles = groupMarkers(pts).length;
+  const fresh = freshness(live && st.data ? liveNotes(st).map((n) => ({ ...n, label: n.label.replace(/ - could not reach the server$/, "") })) : [], { statusStale: Boolean(ctx.stale?.stale), lostServer: Boolean(st.error) });
   const holding = holdingLine(ctx.data?.status ?? null, ctx.run.config?.rec.cfg ?? null, rec.m);
   return h("section", { class: "sec tl", "aria-label": "Market timeline" },
     h("div", { class: "sec-head" }, h("h2", {}, `${row?.title ? ticker(row.title, rec.m) : shortMarket(rec.m)} timeline`), reading),
@@ -347,6 +348,7 @@ export function renderTimeline(ctx) {
       withClassName(timelineSvg(pts, row, null, ctx.selRec.seq, { ...base, depth: st.data ?? null }), "tl-wide"),
       withClassName(timelineSvg(pts, row, null, ctx.selRec.seq, { ...base, narrow: true, crosshairMemo: null, depth: st.data ?? null }), "tl-narrow")),
     holding ? holdingRow(holding) : null,
+    fresh ? h("p", { class: `small tl-fresh ${fresh.ok ? "fresh-ok" : "fresh-warn"}`, "data-fresh": "1" }, fresh.text) : null,
     liveNote(st),
     h("p", { class: "note" }, `Tap the chart to read any moment. ${pts.length} record${pts.length === 1 ? "" : "s"} of this market, drawn as ${tiles} marker${tiles === 1 ? "" : "s"}. The time axis is to scale; the right edge is now.`),
     series.length ? h("p", { class: "note tl-rings-note tl-wide" }, `The purple rings are the best buy offers this page has read since ${utc(new Date(series[0].ms).toISOString()).slice(0, 5)} UTC. The records do not keep the venue's book, so there is nothing earlier to draw.`) : null);
