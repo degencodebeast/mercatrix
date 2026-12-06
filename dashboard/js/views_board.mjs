@@ -1,7 +1,7 @@
 // The /board main view: board rows, ladder grid, selected strip with the why sentence, receipt, timeline.
 import { h, flap, link, utc } from "./dom.mjs";
 import {
-  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, eventLine, refHeading, pipelineFor, clausePreview,
+  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
   shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps,
 } from "./model.mjs";
 import { ladderSvg, timelineSvg } from "./charts.mjs";
@@ -145,7 +145,7 @@ export function renderDecision(ctx) {
     h("p", { class: "why" }, whySentence(rec, row?.title ?? null, prevRec(ctx, ctx.selRec))),
     rec.why ? h("p", { class: "small" }, `Record text: ${rec.why}`, reason && !whySentence(rec, null, prevRec(ctx, ctx.selRec)).includes(reason) ? ` ${reason}` : "") : null,
     line,
-    h("div", { class: "strip" }, pipelineBlock(rec, d.seq)));
+    h("div", { class: "strip" }, pipelineBlock(rec, d.seq, ctx)));
 }
 
 // D1: the board shows ONE ladder, the selected market, with an auto price range. The grid stays on #markets.
@@ -207,7 +207,7 @@ export function renderReceipt(ctx, { detailOnly = false } = {}) {
       h("div", { class: "right" }, h("div", { class: "seq" }, `#${d.seq}`), h("div", { class: "sub" }, `${rec.t ?? ""}`), copyLink(ctx, d.seq))),
     detailOnly ? null : h("p", { class: "rc-why" }, whySentence(rec, title, prevRec(ctx, d))),
     h("p", { class: "rc-code" }, `Log code: ${rec.code ?? "none"}. ${rec.why ?? ""}`),
-    detailOnly ? null : h("div", { class: "rc-sec" }, pipelineBlock(rec, d.seq)),
+    detailOnly ? null : h("div", { class: "rc-sec" }, pipelineBlock(rec, d.seq, ctx)),
     h("div", { class: "rc-cols" }, h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Rule and price"), left),
       h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Order and review"), right)),
     h("div", { class: "rc-sec" }, h("div", { class: "label" }, h("span", {}, "On Hedera and Prism")),
@@ -361,11 +361,49 @@ export function renderReceiptsList(ctx) {
 const PMARK = { passed: "\u2713", skipped: "\u25cb", held: "\u258c", tripped: "\u2715", stopped: "\u2715", notreached: "\u00b7" };
 const PWORD = { passed: "passed", skipped: "skipped", held: "held here", tripped: "tripped", stopped: "stopped here", notreached: "not reached" };
 
+// GET /rules/<market> rows, held per market so a redraw shows the last answer at once; one fetch per market at a time, refreshed
+// when the held answer is older than RULES_TTL_MS. A failed read is held as null (the lines fall back to the record's clause).
+const RULES_TTL_MS = 15_000;
+const rulesCache = new Map();
+export function resetRulesCache() { rulesCache.clear(); }
+function rulesFor(ctx, market, onRows) {
+  const hit = rulesCache.get(market);
+  if (hit) onRows(hit.rows);
+  if (hit && (hit.pending || Date.now() - hit.at < RULES_TTL_MS)) return;
+  const entry = hit ?? { rows: null, at: 0, pending: false };
+  entry.pending = true;
+  rulesCache.set(market, entry);
+  const fetchFn = ctx.fetchFn ?? ((u) => globalThis.fetch(u));
+  const base = (ctx.cfg?.API_BASE_URL ?? "").replace(/\/+$/, "");
+  void (async () => {
+    try {
+      const res = await fetchFn(`${base}/rules/${encodeURIComponent(market)}`);
+      entry.rows = res.ok ? await res.json() : null;
+    } catch { entry.rows = null; }
+    entry.at = Date.now();
+    entry.pending = false;
+    onRows(entry.rows);
+  })();
+}
+
+// Step 1 of the pipeline says how the AI read the rules, in plain lines from the stored read (R98 data; see aiReadLines).
+function aiReadBlock(ctx, rec) {
+  const box = h("div", { class: "ai-read", "data-ai-read": "1", "aria-label": "Step 1, how the rules were read" });
+  if (!rec.m) return box;
+  const draw = (rows) => {
+    const lines = aiReadLines(rec, rows);
+    box.replaceChildren(...lines.map((l) => h("p", {}, h("span", { class: "ai-lbl" }, l.label), l.text)));
+  };
+  rulesFor(ctx, rec.m, draw);
+  return box;
+}
+
 // The decision pipeline: seven steps, each with its result, status and LLM or code tag (1.4 #3).
-export function pipelineBlock(rec, seq) {
+export function pipelineBlock(rec, seq, ctx = null) {
   const pipe = pipelineFor(rec, seq);
   return h("div", {}, h("div", { class: "label" }, h("span", {}, "Pipeline"), h("span", {}, "steps tagged LLM ran on the model; code steps did not")),
     h("div", { class: "pipe" }, pipe.map((c, i) => h("div", { class: c.status },
       h("span", { class: "st" }, `${i + 1} ${c.step}`), h("span", { class: "res" }, c.result),
-      h("span", { class: "stat" }, `${PMARK[c.status]} ${PWORD[c.status]}`), h("span", { class: "tg" }, c.tag)))));
+      h("span", { class: "stat" }, `${PMARK[c.status]} ${PWORD[c.status]}`), h("span", { class: "tg" }, c.tag)))),
+    ctx ? aiReadBlock(ctx, rec) : null);
 }

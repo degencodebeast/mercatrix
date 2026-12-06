@@ -29,6 +29,9 @@ test("25-2c: every word comes from a field: change a field and its words change;
   assert.equal(M.readLine({ ...PRISM, threshold: null }), "one Chainlink price at 18:00 UTC, Dec 16.");
   assert.equal(M.readLine({ ...PRISM, data_source: "other" }), "one price at 18:00 UTC, Dec 16, at or above 60,000 USD.");
   assert.equal(M.readLine({ ...DIP, observation: "average_window" }), "an average of Binance prices, at or below 60,000 USD.");
+  // for a period or a window the stored time is its END: it is not worded as a reading time
+  assert.equal(M.readLine({ ...DIP, observation_time_utc: "2027-01-01T04:59:00Z", quote_currency: "USDT" }), "any Binance price in the period until 04:59 UTC, Jan 1, at or below 60,000 USDT.");
+  assert.equal(M.readLine({ ...PRISM, observation: "average_window", observation_time_utc: "2026-12-18T08:00:00Z" }), "an average of Chainlink prices ending at 08:00 UTC, Dec 18, at or above 60,000 USD.");
   assert.equal(M.readLine({ ...PRISM, quote_currency: "USDT" }), "one Chainlink price at 18:00 UTC, Dec 16, at or above 60,000 USDT.");
 });
 

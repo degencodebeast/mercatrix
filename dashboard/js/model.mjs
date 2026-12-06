@@ -506,3 +506,76 @@ export function orderLines(points, nowMs, live = {}) {
 }
 
 export const hashscanBase = (mirrorBase) => `https://hashscan.io/${/testnet/.test(mirrorBase ?? "") ? "testnet" : "mainnet"}`;
+
+// --- the AI's reading of the rules (receipt step 1, ticket 25 item 2c) ----------------------------------------
+// One plain line from the STORED read fields (GET /rules: venue_read, ref_read). The wording is a fixed map per field value; a field
+// that is absent or "other" leaves its words out. Nothing is added that the read does not hold.
+const READ_SOURCES = { chainlink: "Chainlink", cf_benchmarks_brti: "CF Benchmarks BRTI", binance: "Binance", deribit_index: "Deribit index",
+  saucerswap: "SaucerSwap", fomc_statement: "FOMC statement", bls: "BLS" };
+const OBSERVATION = {
+  single_reading: (src) => (src ? `one ${src} price` : "one price"),
+  average_window: (src) => (src ? `an average of ${src} prices` : "an average of prices"),
+  any_time_in_period: (src) => (src ? `any ${src} price in the period` : "any price in the period"),
+  decision_outcome: (src) => (src ? `the ${src} decision` : "the decision"),
+  official_release: (src) => (src ? `the ${src} release` : "the release"),
+};
+const TIME_JOIN = { any_time_in_period: "until", average_window: "ending at" }; // the stored time of these two is the END of the period or window
+const COMPARISON = { ge: "at or above", gt: "above", le: "at or below", lt: "below", change_any: "any change", no_change: "no change" };
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MATCH_WORD = { SAME: "same event", ADJUSTABLE: "adjustable difference", DIFFERENT: "different event", NO_REFERENCE: "no reference" };
+
+function readPhrase(read) {
+  if (!read || typeof read !== "object") return null;
+  const make = OBSERVATION[read.observation];
+  const src = READ_SOURCES[read.data_source] ?? null;
+  const parts = [];
+  if (make) {
+    const t = typeof read.observation_time_utc === "string" ? new Date(read.observation_time_utc) : null;
+    const when = t && Number.isFinite(t.getTime()) ? ` ${TIME_JOIN[read.observation] ?? "at"} ${String(t.getUTCHours()).padStart(2, "0")}:${String(t.getUTCMinutes()).padStart(2, "0")} UTC, ${MONTHS[t.getUTCMonth()]} ${t.getUTCDate()}` : "";
+    parts.push(make(src) + when);
+  }
+  const cmp = COMPARISON[read.comparison];
+  const needsNumber = ["ge", "gt", "le", "lt"].includes(read.comparison);
+  const hasNumber = typeof read.threshold === "number" && Number.isFinite(read.threshold);
+  if (cmp && (!needsNumber || hasNumber)) { // "at or above" without its number says nothing: both go
+    const num = typeof read.threshold === "number" && Number.isFinite(read.threshold) ? ` ${read.threshold.toLocaleString("en-US", { maximumFractionDigits: 10 })}` : "";
+    const cur = num && (read.quote_currency === "USD" || read.quote_currency === "USDT") ? ` ${read.quote_currency}` : "";
+    parts.push(`${cmp}${num}${cur}`);
+  }
+  if (typeof read.reference_period === "string" && read.reference_period) parts.push(`for ${read.reference_period}`);
+  return parts.length ? parts.join(", ") : null;
+}
+export function readLine(read) {
+  const p = readPhrase(read);
+  return p === null ? null : `${p}.`;
+}
+
+// The lines of step 1: the venue read, then (for a Refuse or a rejected reference) each rejected reference's read with its match
+// class and name. `rows` is GET /rules/<market> (null when not served). No stored read: the stored clause, labelled by what it is.
+export function aiReadLines(rec, rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const out = [];
+  const venue = list.map((r) => readLine(r.venue_read)).find((l) => l !== null);
+  const clause = (text, kind) => {
+    const pre = clausePreview(text);
+    if (!pre) return null;
+    return { label: kind === "best-match quote" ? "AI read (quote):" : "Rule check:", text: pre.cut ? `${pre.text} (cut preview)` : pre.text };
+  };
+  if (venue) out.push({ label: "AI read:", text: venue });
+  const wantsRejected = rec.k === "refuse" || (Array.isArray(rec.rj) && rec.rj.length > 0);
+  if (wantsRejected && list.length) {
+    for (const r of list.filter((x) => x.match === "DIFFERENT")) {
+      const phrase = readPhrase(r.ref_read);
+      const tail = `: ${MATCH_WORD[r.match]} (${refHeading(r.ref)}).`;
+      if (phrase) out.push({ label: "AI read:", text: `${phrase}${tail}` });
+      else {
+        const c = clause(r.clause, r.clause_kind);
+        if (c) out.push({ label: c.label, text: `${c.text}${tail}` });
+      }
+    }
+  } else if (!list.length && rec.cl) {
+    const c = clause(rec.cl, null); // the record alone cannot say if its clause is a quote
+    if (c) out.push(c);
+  }
+  return out;
+}

@@ -40,6 +40,7 @@ export function installFakeDom() {
     setAttribute(k, v) { this.attrs[k] = v; }
     addEventListener(k, f) { this.listeners[k] = f; }
     append(...kids) { for (const k of kids) this.children.push(k); }
+    replaceChildren(...kids) { this.children = kids; }
     insertAdjacentHTML() { throw new Error("HTML write: insertAdjacentHTML"); }
     set innerHTML(_v) { throw new Error("HTML write: innerHTML"); }
     set outerHTML(_v) { throw new Error("HTML write: outerHTML"); }
