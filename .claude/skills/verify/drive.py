@@ -309,7 +309,7 @@ def main() -> int:
             check(go("/board#try", "try", wide), "try", ["Judge try", "TEST INPUT", "Planted text 1"], failures)
             check(go(f"/board#rules={market}", "rules", wide), "rules", ["Rule diff", "Venue rule text"], failures)
             audit = go("/board#audit", "audit", wide)
-            check(audit, "audit", ["HCS audit", ">MATCH<", "No edge is proven", "Verify a record's short id"], failures)
+            check(audit, "audit", ["HCS audit", ">MATCH<", "No edge is proven", "Check a record's short id yourself"], failures)
             if ">MISMATCH<" in audit or ">CHANGED<" in audit:
                 failures.append("audit: the policy-hash badge is not an exact MATCH")
             stop(server, thread)
