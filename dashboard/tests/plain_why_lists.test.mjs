@@ -99,3 +99,19 @@ test("item 7 N1: a Pull or Hold with a code outside the reason table does not sh
   }
   assert.ok(M.whySentence(rec, "T", null).includes("stale reference: deribit"), "the default sentence (selected panel, parity fixture) is unchanged");
 });
+
+test("feed and Receipts Why cells name the market once, by its short line, never the full question", () => {
+  const FULL = "Will Bitcoin (BTC) be at or above $60,000 on December 16, 2026 at 18:00 UTC?";
+  const st = { ...status, markets: [{ ...status.markets[0], title: FULL }] };
+  const run = M.splitRun(rows);
+  const c = { ...ctxFor(), data: { starting: false, status: st, rows }, rows: M.boardRows(st, run.decisions) };
+  for (const el of [V.renderFeed(c, "all"), V.renderReceiptsList(c)]) {
+    const cell = textOf(cells(trOf(el, 3)));
+    assert.ok(cell.includes("“Bitcoin (BTC) at or above USD 60,000 on December 16”"), cell);
+    assert.ok(!cell.includes("Will Bitcoin") && !cell.includes("18:00 UTC?"), "no full question in the cell");
+    assert.equal(cell.split("Bitcoin (BTC)").length - 1, 1, "once");
+  }
+  // a market with no title in the status keeps the short market id, as before
+  const noTitle = V.renderFeed({ ...ctxFor(), rows: M.boardRows({ ...status, markets: [] }, run.decisions) }, "all");
+  assert.ok(textOf(cells(trOf(noTitle, 3))).includes("We held on market"), textOf(cells(trOf(noTitle, 3))));
+});

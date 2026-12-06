@@ -437,7 +437,8 @@ function openReceipt(seq, e) {
 // and the record's own text behind a closed disclosure. Every number comes from the record (or the previous record of the market).
 function whyCell(ctx, x) {
   const rec = x.rec;
-  const title = ctx.rows.find((r) => r.market === rec.m)?.title ?? null;
+  const full = ctx.rows.find((r) => r.market === rec.m)?.title ?? null;
+  const title = full ? shortLine(full) : null; // the market column names the market in full; the sentence says it once, short
   const act = orderAction(rec);
   const hedge = hedgeLine(rec);
   return h("td", { class: "whycell" },
