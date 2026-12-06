@@ -231,5 +231,216 @@
   "title": "HBAR",
   "prev": null,
   "sentence": "We held on “HBAR”."
+ },
+ {
+  "name": "hold code venue_seed",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "venue_seed"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. A resting order from the venue's own seed account sits far from our fair price. We never take a seed order."
+ },
+ {
+  "name": "hold code would_cross",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "would_cross"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. Our price would cross an order that already rests on the venue. We hold it back and send no order."
+ },
+ {
+  "name": "hold code outside_tick_band",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "outside_tick_band"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. Fair price is outside the 5c to 95c band the venue allows, so that side gets no order."
+ },
+ {
+  "name": "hold code no_fair_price",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "no_fair_price"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. No usable reference gives a fair price right now, so we send no quote."
+ },
+ {
+  "name": "hold code no_usable_reference",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "no_usable_reference"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. No reference market settles on the same event, so we cannot price this market."
+ },
+ {
+  "name": "hold code take_path_off",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "take_path_off"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. A stale order exists, but the Take path is switched off in this build."
+ },
+ {
+  "name": "hold code check_mapping",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "check_mapping"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. The rules of the venue market and its reference may have changed. We re-check them before we act."
+ },
+ {
+  "name": "hold code bad_tick",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "bad_tick"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. The price is not on the venue's price grid, so we do not send it."
+ },
+ {
+  "name": "hold code resume_wait",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "resume_wait"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. A side was cancelled lately. We wait three clean ticks before we quote it again."
+ },
+ {
+  "name": "hold code fed_side_unproven",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "fed_side_unproven"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. The side of the Fed market is not proven yet, so we do not trade it."
+ },
+ {
+  "name": "hold code resting",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "resting"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. Our quote still rests at the right price. Nothing to change."
+ },
+ {
+  "name": "hold code repricing",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "repricing"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. A reprice is in progress. We wait for it to end."
+ },
+ {
+  "name": "hold code cancel_pending",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "cancel_pending"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. A cancel is in progress. We wait for it to end."
+ },
+ {
+  "name": "hold code live_order_cancel",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "live_order_cancel"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. A live order had no legal price any more, so we cancelled it."
+ },
+ {
+  "name": "hold code veto_hold",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "veto_hold"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. The AI review stopped this order. The review can stop an order; it never starts one."
+ },
+ {
+  "name": "hold code first_seen",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "first_seen"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. We saw this order for the first time. We cannot prove it is stale yet."
+ },
+ {
+  "name": "hold code not_proven",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "not_proven"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. We could not prove the order is stale, so we do not take it."
+ },
+ {
+  "name": "hold code take_path_off with gap",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "take_path_off",
+   "sxg": 7.5
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. A stale order exists, but the Take path is switched off in this build. Size times gap: USD 7.5."
+ },
+ {
+  "name": "hold code check_mapping with gap",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "check_mapping",
+   "sxg": 7.5
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. The rules of the venue market and its reference may have changed. We re-check them before we act. Size times gap: USD 7.5."
  }
 ]

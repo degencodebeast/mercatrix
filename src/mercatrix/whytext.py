@@ -44,10 +44,9 @@ def kind_word(k: object) -> str:
     return KIND_WORD.get(str(k), str(k).upper())
 
 
-def plain_reason(rec: Rec) -> str | None:
-    code = rec.get("code") or ""
-    gap = f" Size times gap: USD {_num_text(rec['sxg']) if is_num(rec['sxg']) else rec['sxg']}." if "sxg" in rec else ""
-    table = {
+def reason_table(gap: str = "") -> dict[str, str]:
+    """Plain words per Hold or Refuse code (the JS `plainReason` table). `gap` is the optional size-times-gap suffix."""
+    return {
         "venue_seed": f"A resting order from the venue's own seed account sits far from our fair price. We never take a seed order.{gap}",
         "would_cross": "Our price would cross an order that already rests on the venue. We hold it back and send no order.",
         "outside_tick_band": "Fair price is outside the 5c to 95c band the venue allows, so that side gets no order.",
@@ -66,7 +65,12 @@ def plain_reason(rec: Rec) -> str | None:
         "first_seen": "We saw this order for the first time. We cannot prove it is stale yet.",
         "not_proven": "We could not prove the order is stale, so we do not take it.",
     }
-    return table.get(code)
+
+
+def plain_reason(rec: Rec) -> str | None:
+    code = rec.get("code") or ""
+    gap = f" Size times gap: USD {_num_text(rec['sxg']) if is_num(rec['sxg']) else rec['sxg']}." if "sxg" in rec else ""
+    return reason_table(gap).get(code)
 
 
 def _is_cancel(rec: Rec) -> bool:

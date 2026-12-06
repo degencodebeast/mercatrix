@@ -21,3 +21,13 @@ def test_cents_rounds_like_js_to_fixed() -> None:
     assert cents(0.25) == "0.3c"  # JS toFixed(1) takes the larger on an exact tie
     assert cents(30.0) == "30c"
     assert cents(None) == "none"
+
+
+def test_every_reason_code_is_pinned_by_the_fixture() -> None:
+    """Each code in the Python table has a fixture case (so the JS table pins it) and the gap suffix is pinned."""
+    from mercatrix.whytext import reason_table
+
+    pinned = {c["rec"].get("code") for c in CASES}
+    assert set(reason_table()) <= pinned
+    gapped = {c["rec"]["code"] for c in CASES if "sxg" in c["rec"] and "Size times gap: USD" in c["sentence"]}
+    assert {"venue_seed", "take_path_off", "check_mapping"} <= gapped
