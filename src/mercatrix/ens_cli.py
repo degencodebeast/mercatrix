@@ -49,7 +49,7 @@ def _consent(a: argparse.Namespace) -> int:
         recs = ens.owned_account_records(a.account_evm, ens_sig.HEDERA_CHAIN_ID, a.expires_at, sig)
         out["signed"] = True
         out["signature"] = "0x" + sig.hex()
-        out["transactions"] = [{"key": k, "calldata": "0x" + ens.set_data_calldata(node, k, v).hex()}
+        out["transactions"] = [{"key": k, "calldata": "0x" + ens.set_data_calldata(a.name, k, v).hex()}
                                for k, v in recs.items()]
     print(json.dumps(out, indent=2))
     return 0

@@ -19,7 +19,7 @@ from hiero_sdk_python.utils.crypto_utils import keccak256  # type: ignore[import
 
 from mercatrix.venue import ens_sig
 
-__all__ = ["AgentFacts", "Check", "EnsReader", "owned_account_records", "set_data_calldata", "set_text_calldata",
+__all__ = ["AgentFacts", "Check", "EnsReader", "dns_encode", "owned_account_records", "set_data_calldata", "set_text_calldata",
            "text_records", "verify_agent"]
 
 ACCOUNT_CHAIN_ID = ens_sig.HEDERA_CHAIN_ID
@@ -77,11 +77,20 @@ def set_text_calldata(node: bytes, key: str, value: str) -> bytes:
     return keccak256(b"setText(bytes32,string,string)")[:4] + abi_encode(["bytes32", "string", "string"], [node, key, value])
 
 
-def set_data_calldata(node: bytes, key: str, value: bytes) -> bytes:
-    """`setData(bytes,string,bytes)` calldata, selector 0xeb4b73bb [E research 05]. The first argument is the node as
-    32 raw bytes [I: the research note does not say whether the resolver reads it as a node or a DNS name; the
-    builder checks this against the resolver ABI before sending]."""
-    return keccak256(b"setData(bytes,string,bytes)")[:4] + abi_encode(["bytes", "string", "bytes"], [node, key, value])
+def dns_encode(name: str) -> bytes:
+    """The DNS wire form of an ENS name: each label as a length byte and its bytes, then a zero byte. `mercatrix.eth` is
+    0x096d65726361747269780365746800. The ENSv2 resolver's `setData` reads its first argument in this form [E builder's
+    Sepolia send: the 32-byte namehash reverts with DNSDecodingFailed]."""
+    labels = name.split(".")
+    if any(len(x.encode()) > 63 or len(x.encode()) == 0 for x in labels):
+        raise ValueError("an ENS name needs 1 or more labels of 1 to 63 bytes")
+    return b"".join(bytes([len(x.encode())]) + x.encode() for x in labels) + b"\x00"
+
+
+def set_data_calldata(name: str, key: str, value: bytes) -> bytes:
+    """`setData(bytes,string,bytes)` calldata, selector 0xeb4b73bb [E research 05]. The first argument is the name in DNS
+    wire form (`dns_encode`), not the namehash."""
+    return keccak256(b"setData(bytes,string,bytes)")[:4] + abi_encode(["bytes", "string", "bytes"], [dns_encode(name), key, value])
 
 
 # --- the three checks --------------------------------------------------------------------------------------

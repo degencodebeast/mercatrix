@@ -64,9 +64,20 @@ def test_set_text_calldata() -> None:
     assert (n, k, v) == (node, "agent-context", "v")
 
 
-def test_set_data_calldata_uses_the_documented_selector() -> None:
-    node = ens_sig.namehash(NAME)
-    data = ens.set_data_calldata(node, "accounts[295]", b"\x01\x02")
+def test_dns_encode_is_the_wire_form() -> None:
+    assert ens.dns_encode("mercatrix.eth").hex() == "096d65726361747269780365746800"
+    assert ens.dns_encode("a.b.eth") == b"\x01a\x01b\x03eth\x00"
+    for bad in ("", ".", "a..eth", "x" * 64 + ".eth"):
+        try:
+            ens.dns_encode(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad!r}")
+
+
+def test_set_data_calldata_uses_the_documented_selector_and_the_dns_name() -> None:
+    data = ens.set_data_calldata(NAME, "accounts[295]", b"\x01\x02")
     assert data[:4].hex() == "eb4b73bb"  # setData(bytes,string,bytes) [E research 05]
     n, k, v = abi_decode(["bytes", "string", "bytes"], data[4:])
-    assert (n, k, v) == (node, "accounts[295]", b"\x01\x02")
+    assert (n, k, v) == (ens.dns_encode(NAME), "accounts[295]", b"\x01\x02")
+    assert n != ens_sig.namehash(NAME)  # the namehash reverts with DNSDecodingFailed on the ENSv2 resolver
