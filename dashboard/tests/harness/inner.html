@@ -1,0 +1,28 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../../style.css"></head>
+<body><div id="app"><main class="wrap" id="m"></main></div>
+<script type="module">
+// Test page for the 390 px overflow check (.claude/skills/verify/overflow.py): the real-size PAPER fixture through the real views.
+import * as M from "../../js/model.mjs";
+import { renderBoard, renderReceiptsList, renderLadders } from "../../js/views_board.mjs";
+import { renderAsk } from "../../js/views_ask.mjs";
+import { renderHeader } from "../../js/header.mjs";
+const q = new URLSearchParams(location.search);
+const view = q.get("v") ?? "board", stress = q.get("stress") === "1";
+const rows = await (await fetch("../fixtures/paper_records_real.json")).json();
+// stress: unbroken long words where real data has them (a code, a class name, free text, a market title)
+if (stress) { const r = rows[rows.length - 1].rec; r.code = "venue_seed_outside_the_five_to_ninety_five_band"; r.why = "x".repeat(120); r.mc = "ADJUSTABLE_WITH_A_VERY_LONG_CLASS_NAME_THAT_DOES_NOT_BREAK"; }
+const run = M.splitRun(rows);
+const sel = run.decisions[run.decisions.length - 1];
+const last = Date.parse(sel.rec.t);
+const LONG = "Will-the-price-of-Bitcoin-be-at-or-above-sixty-thousand-dollars-on-December-16-2026";
+const status = { trading_state: "ACTIVE", at: new Date(last).toISOString(), capital_used_usd: 0.1 + 0.2, capital_cap_usd: 4, breaker_trips: 0, open_orders: 1, loss_today_usd: 0, llm_spent_usd: 0.04, source_ages_s: { deribit: 4 },
+  markets: stress ? [{ market: sel.rec.m, title: LONG, best_bid: 400000, best_ask: null, fair: 0.4, u: 0.02, our_bid: 390000, our_ask: null, foreign: [] }] : [] };
+const ctx = { cfg: { MODE: "PAPER", API_BASE_URL: "", MIRROR_BASE_URL: "x", REPO_URL: "" }, data: { starting: false, status, rows, errors: [] }, run, rows: M.boardRows(status, run.decisions), selRec: sel, recMissing: false, stale: M.staleness(status, last + 2000), baseUrl: "x", nowMs: last + 5000 };
+const m = document.getElementById("m");
+const hd = Object.assign(document.createElement("div"), { className: "wrap" });
+hd.append(renderHeader(ctx, "board", last - 3600000, last + 2000));
+document.getElementById("app").prepend(hd);
+if (view === "board") m.append(renderBoard(ctx), renderAsk(ctx.cfg)); else if (view === "receipts") m.append(renderReceiptsList(ctx)); else m.append(renderLadders(ctx));
+document.documentElement.setAttribute("data-ready", "1");
+</script></body></html>

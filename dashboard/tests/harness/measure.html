@@ -1,0 +1,14 @@
+<!doctype html>
+<html><body style="margin:0"><iframe id="f" style="width:390px;height:900px;border:0"></iframe><pre id="out">waiting</pre>
+<script>
+// Loads inner.html in a 390 px frame and reports how wide the page really is. A deliberate scroll box (overflow auto or scroll) may be wider inside; the page may not.
+const q = new URLSearchParams(location.search);
+const f = document.getElementById("f");
+f.src = "inner.html?v=" + (q.get("v") ?? "board") + "&stress=" + (q.get("stress") ?? "0");
+f.onload = () => setTimeout(() => {
+  const d = f.contentDocument, w = f.contentWindow, e = d.documentElement;
+  const leaks = [...d.querySelectorAll("body *")].filter((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1 && w.getComputedStyle(el).overflowX === "visible" && !/^(svg|path|g|text)$/i.test(el.tagName))
+    .map((el) => `${el.tagName}.${String(el.className.baseVal ?? el.className).split(" ")[0]} sw=${el.scrollWidth} cw=${el.clientWidth} :: ${el.textContent.trim().slice(0, 40).replace(/\s+/g, " ")}`);
+  document.getElementById("out").textContent = JSON.stringify({ scrollWidth: e.scrollWidth, clientWidth: e.clientWidth, elements: d.querySelectorAll("body *").length, leaks });
+}, 800);
+</script></body></html>

@@ -339,6 +339,10 @@ def main() -> int:
             stop(server, thread)
     if not port_free(a.port) and os.environ.get("VERIFY_STRICT_PORT", "1") == "1":
         failures.append(f"port {a.port} still bound after stop")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import overflow  # the 390 px overflow check on the real-size fixture
+
+    failures += overflow.check(8097)
     for f in failures:
         print("FAIL", f)
     print("VERIFY", "GREEN" if not failures else "RED")

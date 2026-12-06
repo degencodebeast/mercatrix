@@ -157,7 +157,7 @@ svg .ink { stroke: var(--ink); } svg .acc { stroke: var(--accent); fill: var(--a
 .pipe .stopped, .pipe .tripped { background: var(--diff); } .pipe .stopped .stat, .pipe .tripped .stat { color: var(--accent); font-weight: 700; }
 .pipe .held { background: var(--band); } .pipe .held .stat { color: var(--ink); font-weight: 700; }
 .pipe .notreached .res, .pipe .notreached .stat { color: var(--ink2); }
-@media (max-width: 639px) { .pipe { grid-template-columns: 1fr; } .pipe > div { border-right: 0; border-bottom: 1px solid var(--rule); } }
+@media (max-width: 639px) { .pipe { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pipe > div { border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule); } .pipe > div:nth-child(2n) { border-right: 0; } .pipe > div:last-child { grid-column: 1 / -1; border-right: 0; } }
 .rc-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 32px; padding: 0 18px 14px; }
 @media (max-width: 800px) { .rc-cols { grid-template-columns: 1fr; } }
 dl.kv { margin: 0; display: grid; grid-template-columns: 118px minmax(0, 1fr); column-gap: 12px; }
@@ -349,3 +349,14 @@ table.t .flap { vertical-align: middle; }
 .policy .pollive { color: var(--ink2); font-weight: 600; }
 .board-row .sub.ocap { white-space: normal; overflow: visible; text-overflow: clip; } /* the order caption may wrap: it carries a plain reason */
 .tl .tl-span { fill: var(--ink2); paint-order: stroke; stroke: var(--page); stroke-width: 3px; stroke-linejoin: round; } /* a halo: dotted leader lines pass behind the span, never through it */
+
+/* 390 px: nothing runs off the right edge. Long unbroken text (a code, an id, a title word) breaks inside its box; boxes may shrink; rows and keys wrap. */
+@media (max-width: 639px) {
+  .wrap, .sec, .strip, .receipt, .rc-head, .rc-why, .rc-code, .rc-sec, .rc-cols, .ai-read, .why, .hdr, .box { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .rc-head .right { text-align: left; }
+  .rc-head .copy { align-items: flex-start; }
+  .key, .try-row, .filters, .hdr-row, .hdr-row .line { flex-wrap: wrap; }
+  .ask-input { min-width: 0; flex: 1 1 200px; }
+  .pipe .st { white-space: normal; }
+}
+.why, .rc-why, .rc-code, .ai-read p, .sec p, .receipt p { overflow-wrap: anywhere; } /* a long unbroken word breaks inside its box at every width */

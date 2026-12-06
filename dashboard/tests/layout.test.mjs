@@ -66,3 +66,12 @@ test("390: Receipts hides the code column, keeps the time on one line, and the t
   assert.match(src, /h\("th", \{ class: c === "Code" \? "codecol" : null \}, c\)/);
   assert.match(src, /whyCell\(ctx, x\)/);
 });
+
+test("390: nothing runs off the right edge: steps in 2 columns, long words break inside their box, keys and rows wrap", () => {
+  const pipe = /(?:^|\n)@media \(max-width: 639px\) \{ \.pipe \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/.test(css);
+  assert.ok(pipe, "the steps grid is 2 columns at narrow width");
+  assert.match(rule(".wrap, .sec, .strip, .receipt, .rc-head, .rc-why, .rc-code, .rc-sec, .rc-cols, .ai-read, .why, .hdr, .box"), /overflow-wrap:\s*anywhere/);
+  assert.match(rule(".wrap, .sec, .strip, .receipt, .rc-head, .rc-why, .rc-code, .rc-sec, .rc-cols, .ai-read, .why, .hdr, .box"), /min-width:\s*0/);
+  assert.match(rule(".key, .try-row, .filters, .hdr-row, .hdr-row .line"), /flex-wrap:\s*wrap/);
+  assert.match(rule(".ask-input"), /min-width:\s*0/);
+});
