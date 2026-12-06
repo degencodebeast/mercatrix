@@ -50,7 +50,7 @@ from mercatrix.domain import (
 from mercatrix.ledger import PlaceRefused
 from mercatrix.records import EV_FIELD_OVERHEAD, WHY_MAX_BYTES, cut_encoded, encoded_len
 from mercatrix.risk import stop_pending
-from mercatrix.venue.prism_orders import OrderNotSent, PrismOrders
+from mercatrix.venue.prism_orders import STEP2_WAIT, OrderNotSent, PrismOrders
 
 if TYPE_CHECKING:
     from mercatrix.ledger import OrderLedger
@@ -306,12 +306,36 @@ class Executor:
                 self.ledger.before_cancel(i, self.clock(), None)
                 r = self._cancel_send(i, o.market)
                 self.ledger.on_cancel_result(i, r, self.clock())
-                known = r.status != "UNKNOWN"  # ACCEPTED: pending cancel; REJECTED: back to OPEN (R15)
+                known = r.status != "UNKNOWN" or r.reason == STEP2_WAIT  # a wait for the mirror is no unknown outcome
+                # ACCEPTED: pending cancel; REJECTED: back to OPEN (R15)
             except Exception:  # noqa: BLE001 - the cancel's outcome is not known
                 known = False
             if not known:
                 self._halts.append(("reconcile_mismatch",
                                     f"leg error ({why}): cancel of placed leg {i} raised or is unknown"))
+
+    def poll_step2_waits(self) -> None:
+        """Ticket 30: one non-blocking mirror check per order whose step 1 is done and whose step 2 waits. Step 2
+        goes once the mirror shows the on-chain cancel; the order stays PENDING_CANCEL (exposure counted) until
+        then. No ledger write for a check that finds nothing; never a sleep; never a second cancel (R134)."""
+        waiting = getattr(self.orders, "awaiting_step2", None)
+        if waiting is None:
+            return
+        for i in list(waiting()):
+            try:
+                o = self.ledger.order(i)
+            except KeyError:
+                self.orders.drop_wait(i)  # type: ignore[attr-defined]
+                continue
+            if o.state != OrderState.PENDING_CANCEL:
+                self.orders.drop_wait(i)  # type: ignore[attr-defined]
+                continue
+            try:
+                r = self.orders.finish_cancel(i)  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001 - unknown result: the ledger keeps PENDING_CANCEL
+                r = SubmitResult(intent=i, tx=None, status="UNKNOWN")
+            if r is not None:
+                self.ledger.on_cancel_result(i, r, self.clock())
 
     def take_halts(self) -> list[tuple[CauseTag, str]]:
         """HALTs the executor asks for (drained once). The agent turns each into risk.halt and a `state` record."""

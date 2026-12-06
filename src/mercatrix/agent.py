@@ -429,6 +429,9 @@ class Agent:
             self.ledger.on_read_failed()
         changes += self.cash_check.step(now, lambda: self.read.get_portfolio(self.rt.evm_address or ""))  # R131
         self.fee_watch.step(now)  # R46
+        poll = getattr(self.ex, "poll_step2_waits", None)  # test doubles of the executor have none
+        if poll is not None:
+            poll()  # ticket 30: step 2 for orders whose on-chain cancel the mirror now shows
         due = self.ledger.due_resends(now)
         if due:
             self.ex.resend_cancels(due)

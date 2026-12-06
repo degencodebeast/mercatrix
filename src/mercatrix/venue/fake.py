@@ -289,6 +289,8 @@ class FakeChain:
     topics: dict[str, list[bytes]] = field(default_factory=dict)
     fail_writes: bool = False
     message_fee_hbar: float = 0.0  # R46: what the fake mirror node reports per HCS message
+    mirror_lag_checks: int = 0  # ticket 30: the fake mirror shows a cancel only from this many checks on
+    mirror_checks: dict[str, int] = field(default_factory=dict)
     _n: int = 0
 
     def _tx(self) -> TxId:
@@ -320,6 +322,10 @@ class FakeChain:
             return TxResult(tx=TxId(""), status="FAILED")
         self.cancelled.append(intent)
         return TxResult(tx=self._tx(), status="SUCCESS")
+
+    def authorization_canceled(self, intent: IntentId, step1_tx: TxId) -> bool:
+        n = self.mirror_checks[intent] = self.mirror_checks.get(intent, 0) + 1
+        return intent in self.cancelled and n > self.mirror_lag_checks
 
     def settle_take(self, take_payload: bytes) -> TxResult:
         return TxResult(tx=TxId(""), status="FAILED")

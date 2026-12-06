@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -30,6 +31,7 @@ from mercatrix.domain import (
 )
 from mercatrix.executor import would_cross
 from mercatrix.venue.endpoints import hashscan_tx_link, prism_market_link
+from mercatrix.venue.prism_orders import STEP2_WAIT
 
 if TYPE_CHECKING:
     from mercatrix.policy import Policy
@@ -41,6 +43,8 @@ if TYPE_CHECKING:
 
 CANARY_USD = Usd(1.0)
 CANARY_TICKS_BELOW = 2
+CANARY_WAIT_CAP_S = 60.0  # ticket 30: the canary waits this long for the mirror, then reports and stops
+CANARY_WAIT_STEP_S = 3.0
 
 
 class OpsRefused(Exception):
@@ -72,7 +76,8 @@ def ops_approve(
 def ops_canary(
     rt: RuntimeConfig, p: Policy, secrets: Secrets, market: MarketId, yes: bool,
     read: PrismRead | None = None, orders: PrismOrders | None = None, out: Callable[[str], None] = print,
-    now: datetime | None = None,
+    now: datetime | None = None, sleep: Callable[[float], None] = time.sleep, wait_cap_s: float = CANARY_WAIT_CAP_S,
+    wait_step_s: float = CANARY_WAIT_STEP_S,
 ) -> tuple[IntentId, TxResult]:
     """B6: login, one USD 1 maker bid >= 2 ticks below the best bid (would_cross checked), then cancel it."""
     if not yes:
@@ -104,6 +109,19 @@ def ops_canary(
     # ACCEPTED, or UNKNOWN (the order may rest, gate L4): cancel by id either way.
     cancelled = orders.cancel(intent, market)
     out(f"cancel {cancelled.status} intent {intent}")
+    finish = getattr(orders, "finish_cancel", None)
+    waited = 0.0
+    while cancelled.reason == STEP2_WAIT and finish is not None:  # ticket 30: the canary may block, up to the cap
+        if waited >= wait_cap_s:
+            out(f"cancel gave up waiting {wait_cap_s:g} s: the on-chain cancel is not on the mirror; step 2 not sent")
+            break
+        out(f"cancel waiting {waited:g} s for the on-chain cancel on the mirror (cap {wait_cap_s:g} s)")
+        sleep(wait_step_s)
+        waited += wait_step_s
+        done = finish(intent)
+        if done is not None:
+            cancelled = done
+            out(f"cancel {cancelled.status} intent {intent} (step 2 after {waited:g} s)")
     if cancelled.reason:
         out(f"cancel reason: {cancelled.reason}")
     step1 = getattr(orders, "last_chain_result", None)  # the step-1 receipt; a tx id is public, never a key

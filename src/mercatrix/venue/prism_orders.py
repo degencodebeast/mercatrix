@@ -27,6 +27,7 @@ from mercatrix.domain import (
     Side,
     SubmitResult,
     TakeOrder,
+    TxId,
     TxResult,
     yes_price_of,
 )
@@ -59,6 +60,9 @@ class PrismOrders(Protocol):
 
 
 OrderNotSent = w.OrderNotSent
+
+
+STEP2_WAIT = "waiting: the on-chain cancel is not yet on the mirror; step 2 not sent"
 
 
 class VenueRefused(OrderNotSent):
@@ -200,6 +204,9 @@ class PrismOrdersClient:
         self._chain = chain  # LIVE: the on-chain first step of a cancel; None (PAPER, tests): off-chain only
         self._chain_cancelled: set[IntentId] = set()  # step 1 done: a retry goes straight to step 2
         self._chain_attempted: set[IntentId] = set()  # step 1 was sent at least once (any result): no retry after a 403
+        self._step1_tx: dict[IntentId, TxId] = {}  # the step-1 receipt tx of each intent (the mirror lookup key)
+        self._mirror_seen: set[IntentId] = set()  # the mirror showed our AuthorizationCanceled: step 2 may go
+        self._awaiting: dict[IntentId, MarketId] = {}  # step 1 done, mirror not yet showing it: step 2 waits
         self.last_chain_result: TxResult | None = None  # the newest step-1 receipt (ops canary prints its tx id)
 
     def __repr__(self) -> str:
@@ -278,9 +285,49 @@ class PrismOrdersClient:
                                     status="UNKNOWN" if on_chain.status == "UNKNOWN" else "REJECTED",
                                     reason=f"chain step 1 {on_chain.status}")
             self._chain_cancelled.add(intent)
+            self._step1_tx[intent] = on_chain.tx
+        if not self._mirror_shows_cancel(intent):  # step 2 only after the on-chain stop is visible (ticket 30)
+            self._awaiting[intent] = m
+            return SubmitResult(intent=intent, tx=None, status="UNKNOWN", reason=STEP2_WAIT)
+        self._awaiting.pop(intent, None)
+        return self._step2(intent, m)
+
+    def _step2(self, intent: IntentId, m: MarketId) -> SubmitResult:
         body = self.wire.cancel_request(CancelFields(market_id=m, tx_id=intent, net=self.net,
                                                      account_id=self.account_id))
         return self._send(w.CANCEL_INTENT, body, intent, auth=False)
+
+    def _mirror_shows_cancel(self, intent: IntentId) -> bool:
+        """One bounded read-only mirror GET (never a sleep). A chain without the check (PAPER, test doubles) needs
+        no wait. A failed read is "not seen yet", never a send."""
+        if self._chain is None or intent in self._mirror_seen:
+            return True
+        check = getattr(self._chain, "authorization_canceled", None)
+        if check is None:
+            return True
+        try:
+            seen = bool(check(intent, self._step1_tx.get(intent, TxId(""))))
+        except Exception:  # noqa: BLE001 - a mirror error is not seen yet
+            return False
+        if seen:
+            self._mirror_seen.add(intent)
+        return seen
+
+    def awaiting_step2(self) -> list[IntentId]:
+        """Orders whose step 1 is done and whose step 2 waits for the mirror (sorted)."""
+        return sorted(self._awaiting)
+
+    def drop_wait(self, intent: IntentId) -> None:
+        self._awaiting.pop(intent, None)
+
+    def finish_cancel(self, intent: IntentId) -> SubmitResult | None:
+        """One non-blocking check for a waiting order: step 2 goes if the mirror shows the on-chain cancel, else
+        None (nothing sent). Never sends step 1, never sleeps; after a refusal it sends nothing."""
+        m = self._awaiting.get(intent)
+        if m is None or self.refusal.refused or not self._mirror_shows_cancel(intent):
+            return None
+        del self._awaiting[intent]
+        return self._step2(intent, m)
 
     def chain_cancel_after_refusal(self, intent: IntentId) -> TxResult | None:
         """After a 403 or 429 only: the on-chain step 1 (Hedera, not Prism) for one open order, at most ONCE per

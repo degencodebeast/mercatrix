@@ -276,6 +276,28 @@ class HieroChain:
             raise MirrorError("no submit-message transaction for the topic: the fee is unknown")
         return sum(fees) / len(fees) / TINYBARS_PER_HBAR
 
+    def authorization_canceled(self, intent: IntentId, step1_tx: TxId) -> bool:
+        """Ticket 30: does the mirror show our step-1 contract call with the intent in its logs (the
+        AuthorizationCanceled event)? One read-only GET by transaction id. 404 (not indexed yet), any other status
+        or any error: False ("not seen yet"). The event's topic hash is not pinned [I]: the check is the intent's
+        16 bytes in a log topic or data of a SUCCESS result."""
+        if "@" not in step1_tx:
+            return False
+        payer, ts = str(step1_tx).split("@", 1)
+        sec, _, nanos = ts.partition(".")
+        try:
+            data = self._get(f"/api/v1/contracts/results/{payer}-{sec}-{nanos}")
+        except Exception:  # noqa: BLE001 - mirror down, 404, bad JSON: not seen yet
+            return False
+        if str(data.get("result")) != "SUCCESS":
+            return False
+        want = intent.replace("-", "").lower()
+        for log in data.get("logs") or []:
+            blobs = [str(log.get("data") or ""), *[str(t) for t in log.get("topics") or []]]
+            if any(want in b.lower().removeprefix("0x") for b in blobs):
+                return True
+        return False
+
     # --- writes (sign only through the signer) ------------------------------------------------
 
     def _hedera(self) -> HederaClient:

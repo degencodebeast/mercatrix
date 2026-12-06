@@ -1,0 +1,212 @@
+"""Ticket 30 item 2: step 2 of a cancel goes only after the mirror shows the on-chain cancel (step 1). The agent
+never waits inside a tick: the order stays PENDING_CANCEL (exposure counted) and later ticks check once each."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from test_chain_writes import ACCT, PRISM, USDC, _signer
+from test_live_startup import _agent_on
+from test_tick import ApproveAll, HoldAll, Proceed, QuoteStrategy
+from venue_fakes import NOW, M, clients, fake_with_market
+
+from mercatrix import ops
+from mercatrix import review as review_mod
+from mercatrix.domain import IntentId, Micros, OrderState, Shares, TxId, Usd
+from mercatrix.policy import load_policy
+from mercatrix.secrets import Secrets
+from mercatrix.venue import prism_wire as w
+from mercatrix.venue.chain import HieroChain
+from mercatrix.venue.fake import FakeChain, FakePrism
+from mercatrix.venue.prism_orders import STEP2_WAIT
+from mercatrix.venue.prism_read import StubPrismRead
+
+TICK_NOW = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
+INTENT = IntentId("01a21f85-7676-7505-957a-962e3c1ac61c")
+
+
+def _placed(chain: FakeChain):  # type: ignore[no-untyped-def]
+    fake = fake_with_market()
+    _, orders = clients(fake, chain=chain)
+    x = orders.new_intent_id(NOW)
+    orders.place(x, M, "BUY_YES", Micros(400_000), Shares(2_500_000))
+    return fake, orders, x
+
+
+def test_step2_is_not_sent_before_the_mirror_shows_the_cancel(no_network: None) -> None:
+    chain = FakeChain(mirror_lag_checks=2)
+    fake, orders, x = _placed(chain)
+    r = orders.cancel(x)
+    assert (r.status, r.reason) == ("UNKNOWN", STEP2_WAIT)
+    assert chain.cancelled == [x] and fake.cancels == [] and w.CANCEL_INTENT not in fake.requests
+    assert orders.awaiting_step2() == [x]
+    assert orders.finish_cancel(x) is None and fake.cancels == []  # second check: still not shown
+    done = orders.finish_cancel(x)  # third check: shown
+    assert done is not None and done.status == "ACCEPTED" and fake.cancels == [x]
+    assert orders.awaiting_step2() == [] and chain.cancelled == [x]  # step 1 once
+
+
+def test_a_failing_mirror_read_is_not_seen_yet_never_a_send(no_network: None) -> None:
+    class Broken(FakeChain):
+        def authorization_canceled(self, intent: IntentId, step1_tx: TxId) -> bool:
+            raise httpx.ReadTimeout("mirror slow")
+
+    fake, orders, x = _placed(Broken())
+    assert orders.cancel(x).reason == STEP2_WAIT
+    assert orders.finish_cancel(x) is None and fake.cancels == []
+
+
+def test_finish_cancel_sends_nothing_after_a_refusal(no_network: None) -> None:
+    fake, orders, x = _placed(FakeChain(mirror_lag_checks=1))
+    assert orders.cancel(x).reason == STEP2_WAIT
+    orders.refusal.observe("/x", 403)
+    assert orders.finish_cancel(x) is None and fake.cancels == []
+
+
+# --- the mirror reader ---------------------------------------------------------------------------------
+
+
+def _hiero(handler: Any) -> HieroChain:
+    signer, _ = _signer()
+    return HieroChain("mainnet", ACCT, "https://mirror.invalid", USDC, PRISM, Usd(4.0), signer, 5.0,
+                      transport=httpx.MockTransport(handler), client_factory=lambda: None)  # type: ignore[arg-type,return-value]
+
+
+TX = TxId(f"{ACCT}@1796400000.123456789")
+HEX = INTENT.replace("-", "")
+
+
+def _result(result: str = "SUCCESS", logs: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    return {"result": result, "status": "0x1", "logs": logs if logs is not None else [
+        {"address": "0x00000000000000000000000000000000" + "00a6b8c7", "data": "0x",
+         "topics": ["0x" + "ab" * 32, "0x" + "0" * 32 + HEX[:0] + HEX.rjust(64, "0")]}]}
+
+
+def test_mirror_reader_asks_for_the_step1_tx_and_finds_the_intent() -> None:
+    seen: list[tuple[str, str]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append((req.method, req.url.path))
+        return httpx.Response(200, json=_result())
+
+    assert _hiero(handler).authorization_canceled(INTENT, TX) is True
+    assert seen == [("GET", f"/api/v1/contracts/results/{ACCT}-1796400000-123456789")]
+
+
+@pytest.mark.parametrize("resp", [
+    httpx.Response(404, json={"_status": {"messages": [{"message": "Not found"}]}}),  # not indexed yet
+    httpx.Response(500), httpx.Response(429), httpx.Response(403),
+    httpx.Response(200, json=_result(result="CONTRACT_REVERT_EXECUTED")),
+    httpx.Response(200, json=_result(logs=[])),  # a result without the event
+    httpx.Response(200, json=_result(logs=[{"data": "0x" + "00" * 32, "topics": ["0x" + "11" * 32]}])),  # another id
+    httpx.Response(200, content=b"not json"),
+    httpx.Response(200, json=["not", "an", "object"]),
+])
+def test_mirror_reader_says_not_seen_for_everything_else(resp: httpx.Response) -> None:
+    assert _hiero(lambda r: resp).authorization_canceled(INTENT, TX) is False
+
+
+def test_mirror_reader_error_and_missing_tx_are_not_seen(no_network: None) -> None:
+    def boom(req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down", request=req)
+
+    assert _hiero(boom).authorization_canceled(INTENT, TX) is False
+    calls: list[str] = []
+    assert _hiero(lambda r: calls.append("x") or httpx.Response(200, json=_result())).authorization_canceled(
+        INTENT, TxId("")) is False and calls == []  # no step-1 tx known: no read
+
+
+# --- the agent never waits in a tick ---------------------------------------------------------------------
+
+
+def _agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chain: FakeChain):  # type: ignore[no-untyped-def]
+    fake = FakePrism(upstream=StubPrismRead())
+    ag, orders = _agent_on(fake, tmp_path, monkeypatch, live=False)
+    ag.startup()
+    ag.strategy = QuoteStrategy()
+    ag.risk = ApproveAll(ag.policy, ag.store)
+    ag.reviewer = Proceed(ag.policy, ag.reviewer.llm, ag.store)
+    monkeypatch.setattr(review_mod, "recheck", lambda d, *a, **k: d)
+    orders._chain = chain  # type: ignore[assignment]
+    ag.tick(TICK_NOW)
+    ag.strategy = HoldAll()  # later ticks only observe: any cancel below is the one under test
+    return ag, fake, orders
+
+
+def test_agent_sends_step2_on_a_later_tick_once_the_mirror_shows_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                     no_network: None) -> None:
+    chain = FakeChain(mirror_lag_checks=2)
+    ag, fake, _ = _agent(tmp_path, monkeypatch, chain)
+    first = IntentId(fake.places[0].tx_id)
+    slept: list[float] = []
+    ag.ex.sleep = lambda s: slept.append(s)  # type: ignore[method-assign]
+    ag.ex.cancel_intents([first])  # step 1 goes; the mirror does not show it yet
+    assert chain.cancelled == [first] and fake.cancels == []
+    assert ag.ledger.order(first).state == OrderState.PENDING_CANCEL
+    exposure = ag.ledger.view().exposure(M)
+    ag.tick(TICK_NOW)  # check 2 of the mirror: still not shown
+    assert fake.cancels == [] and ag.ledger.view().exposure(M) == exposure
+    ag.tick(TICK_NOW)  # check 3: shown: step 2 goes in this tick
+    assert fake.cancels == [first] and chain.cancelled == [first]
+    assert ag.ledger.order(first).state == OrderState.PENDING_CANCEL  # not final: the book must still drop it
+    assert ag.ledger.view().exposure(M) == exposure  # exposure stays counted
+    ag.tick(TICK_NOW)
+    ag.tick(TICK_NOW)
+    assert fake.cancels == [first]  # exactly one step 2, one step 1 (R134: no second cancel)
+    assert chain.mirror_checks[first] == 3  # one check per tick, then none once seen
+    assert slept == []  # no wait inside any tick
+
+
+def test_a_tick_makes_one_mirror_check_per_waiting_order_and_no_sleep(tmp_path: Path,
+                                                                      monkeypatch: pytest.MonkeyPatch,
+                                                                      no_network: None) -> None:
+    chain = FakeChain(mirror_lag_checks=10**6)  # never shows
+    ag, fake, _ = _agent(tmp_path, monkeypatch, chain)
+    ids = [IntentId(p.tx_id) for p in fake.places]
+    ag.ex.sleep = lambda s: pytest.fail("a tick must not sleep")  # type: ignore[method-assign]
+    ag.ex.cancel_intents(ids)
+    before = dict(chain.mirror_checks)
+    ag.tick(TICK_NOW)
+    ag.tick(TICK_NOW)
+    for i in ids:
+        assert chain.mirror_checks[i] == before[i] + 2  # one GET per order per tick, no loop
+    assert fake.cancels == [] and sorted(chain.cancelled) == sorted(ids)
+
+
+# --- ops canary: may block, capped -----------------------------------------------------------------------
+
+
+def _canary(lag: int, tmp_path: Path, cap: float = 60.0) -> tuple[list[str], list[float], FakePrism, Any]:
+    from conftest import PAPER_POLICY
+    from test_live_startup import _rt
+    from venue_fakes import order, throwaway_signer
+
+    p, _ = load_policy(str(PAPER_POLICY))
+    fake = fake_with_market()
+    fake.seed(M, [order("01a21f85-7676-7505-957a-962e3c1ac61c", "BUY_YES", 520_000)])
+    signer = throwaway_signer()
+    chain = FakeChain(signer=signer, account_id="0.0.1001", mirror_lag_checks=lag)
+    read, orders = clients(fake, signer, chain=chain)
+    lines: list[str] = []
+    slept: list[float] = []
+    ops.ops_canary(_rt(tmp_path, "PAPER"), p, Secrets(role="kit"), M, True, read=read, orders=orders, out=lines.append,
+                   now=NOW, sleep=slept.append, wait_cap_s=cap)
+    return lines, slept, fake, chain
+
+
+def test_canary_waits_for_the_mirror_then_sends_step2(tmp_path: Path, no_network: None) -> None:
+    lines, slept, fake, chain = _canary(3, tmp_path)
+    text = "\n".join(lines)
+    assert text.count("cancel waiting") == 3 and "step 2 after" in text and "cancel ACCEPTED" in text
+    assert len(fake.cancels) == 1 and len(chain.cancelled) == 1 and sum(slept) <= 60
+
+
+def test_canary_gives_up_at_the_cap_and_prints_why(tmp_path: Path, no_network: None) -> None:
+    lines, slept, fake, _ = _canary(10**6, tmp_path, cap=9.0)
+    text = "\n".join(lines)
+    assert "cancel gave up waiting 9 s: the on-chain cancel is not on the mirror; step 2 not sent" in text
+    assert sum(slept) == 9.0 and fake.cancels == []
