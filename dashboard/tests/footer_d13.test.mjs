@@ -12,13 +12,13 @@ const run = (config) => ({ config: config ? { seq: 1, rec: config } : null });
 const cfgRec = { k: "config", ri: "r1", ph: PH, v: 1, cfg: {} };
 const links = (el) => { const out = []; walk(el, (n) => { if (n.tag === "a") out.push([n.attrs.href, textOf(n)]); }); return out; };
 
-test("D13: PAPER footer: rules hash (short, linking to Proof), version, a how-to-read link, no topic", () => {
+test("D13: PAPER footer: rules hash (short, linking to Proof), version, the tokens, a how-to-read link, no topic", () => {
   const el = renderFooter({ cfg: { MODE: "PAPER", REPO_URL: "" }, run: run(cfgRec) });
   const t = textOf(el);
   assert.ok(t.includes("rules hash 6b3cb3e4") && !t.includes(PH.slice(0, 9)), "the short form only");
   assert.ok(links(el).some(([h, x]) => h === "#proof" && x === "6b3cb3e4"));
   assert.ok(t.includes("version 1"));
-  assert.ok(!/EXPERIMENTAL|NOT_PROVEN/.test(t), "no experimental tokens"); assert.ok(t.includes("PAPER data") && t.includes("Built on Hedera") && t.includes("Repo link not set"));
+  assert.ok(t.includes("EXPERIMENTAL · NOT_PROVEN_EDGE") && t.includes("PAPER data") && t.includes("Built on Hedera") && t.includes("Repo link not set"));
   assert.ok(links(el).some(([h, x]) => h === "#proves" && x === "how to read the board"));
   assert.ok(!/topic/.test(t), "no topic in PAPER");
   assert.ok(!/AI model|trading account/i.test(t), "no field holds the model name or the account, so none is shown");

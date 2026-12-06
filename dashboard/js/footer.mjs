@@ -1,8 +1,8 @@
-// The page footer as the design: built on Hedera, repo, the data label, the rules hash (short, linking to the Proof view), the
+// The page footer as the design: built on Hedera, repo, the data label, the exact tokens, the rules hash (short, linking to the Proof view), the
 // config version, the topic and the trading account on HashScan (LIVE), a link that explains the board. Every value comes from the config record,
 // the build config or the records; one that is missing is left out. The trading account is the nativeId of a LIVE agent id; a PAPER id has none.
 // No field holds the AI model name ("no data in the records"), so it is not shown.
-import { h, link } from "./dom.mjs";
+import { h, link, TOKENS } from "./dom.mjs";
 import { accountOfUaid, networkOfMirror } from "./model.mjs";
 
 export function renderFooter({ cfg, run, status = null }) {
@@ -17,6 +17,7 @@ export function renderFooter({ cfg, run, status = null }) {
     h("span", {}, "Built on Hedera"),
     cfg.REPO_URL ? link(cfg.REPO_URL, "Repo") : h("span", {}, "Repo link not set"),
     h("span", {}, `${live ? "Live" : "PAPER"} data`),
+    h("span", {}, TOKENS),
     ph ? h("span", { "data-foot": "rules-hash" }, "rules hash ", link("#proof", ph, { class: "mono" })) : null,
     version !== null ? h("span", { "data-foot": "version" }, `version ${version}`) : null,
     live && cfg.HCS_TOPIC_ID ? h("span", { "data-foot": "topic" }, `${net ? `${net} ` : ""}topic `, net ? link(`${scan(net)}/topic/${cfg.HCS_TOPIC_ID}`, cfg.HCS_TOPIC_ID, { class: "mono" }) : h("span", { class: "mono" }, cfg.HCS_TOPIC_ID)) : null,
