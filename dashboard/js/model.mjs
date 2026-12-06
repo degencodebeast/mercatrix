@@ -436,7 +436,7 @@ export function cancelledIn(decisions) {
     const named = /(?:^|\s)cancelled ([^;]*)/.exec(why);
     if (!named || !(rec.rph === "cancel" || why.startsWith("cancelled "))) continue;
     const hits = [...named[1].matchAll(/\b(bid|ask)\s+(\d+(?:\.\d+)?)c/g)];
-    if (hits.length) { const m = hits[hits.length - 1]; return { side: m[1], price: Number(m[2]), seq }; }
+    if (hits.length) { const m = hits[hits.length - 1]; return { side: m[1], price: Number(m[2]), seq, t: rec.t ?? null }; }
   }
   return null;
 }

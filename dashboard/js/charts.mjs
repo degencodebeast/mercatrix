@@ -27,11 +27,24 @@ export function layoutLabels(items, { width = LW, charW = CHAR_W, gap = LD_GAP }
 }
 
 // The axis range: today's auto logic (fair with its band, our orders, other orders, never narrower than 10c); 0 to 100 otherwise.
-function ladderRange(row, auto) {
+// Our last cancelled order: shown with its age from the cancel record's own time, hidden after 30 minutes. A past record has no "now", so no age and no hiding.
+const CANCEL_MAX_MS = 30 * 60_000;
+function cancelledMark(row, nowMs) {
+  const c = row.cancelled;
+  if (!c || typeof c.price !== "number" || [row.ourBid, row.ourAsk].includes(c.price)) return null;
+  if (!row.hasBook) return { ...c, age: null };
+  const t = Date.parse(c.t ?? "");
+  if (!Number.isFinite(t)) return { ...c, age: null };
+  const ms = nowMs - t;
+  if (ms > CANCEL_MAX_MS) return null;
+  return { ...c, age: ms < 60_000 ? "just now" : `${Math.floor(ms / 60_000)} min ago` };
+}
+
+function ladderRange(row, auto, nowMs = Date.now()) {
   if (!auto) return [0, 100];
   const vals = [];
   if (typeof row.fair === "number") vals.push(row.fair + (row.u ?? 0), row.fair - (row.u ?? 0));
-  for (const v of [row.ourBid, row.ourAsk, row.cancelled?.price, ...(row.held ?? []).map((x) => x.price), ...otherMarks(row).shown.map((o) => o.price)]) if (typeof v === "number") vals.push(v);
+  for (const v of [row.ourBid, row.ourAsk, cancelledMark(row, nowMs)?.price, ...(row.held ?? []).map((x) => x.price), ...otherMarks(row).shown.map((o) => o.price)]) if (typeof v === "number") vals.push(v);
   if (!vals.length) return [0, 100];
   let lo = Math.max(0, Math.floor(Math.min(...vals) - 3));
   let hi = Math.min(100, Math.ceil(Math.max(...vals) + 3));
@@ -67,7 +80,10 @@ export function otherMarks(row, cap = OTHER_CAP) {
   }
   const ref = typeof row.fair === "number" ? row.fair : typeof row.venueBid === "number" && typeof row.venueAsk === "number" ? (row.venueBid + row.venueAsk) / 2 : 50;
   const all = [...groups.values()].map((g) => ({ ...g, usd: r2(g.usd), dist: Math.abs(g.price - ref) })).sort((a, b) => a.dist - b.dist || a.price - b.price);
-  const shown = all.slice(0, cap), hidden = all.slice(cap);
+  // The Seed is never hidden and never in a sum: its marks come first, the others fill the rest of the cap, nearest the fair price.
+  const seeds = all.filter((g) => g.seed), others = all.filter((g) => !g.seed);
+  const shown = [...seeds, ...others.slice(0, Math.max(0, cap - seeds.length))].sort((a, b) => a.dist - b.dist || a.price - b.price);
+  const hidden = others.slice(Math.max(0, cap - seeds.length));
   return { shown, hiddenN: hidden.reduce((a, g) => a + g.n, 0), hiddenUsd: r2(hidden.reduce((a, g) => a + g.usd, 0)), hiddenDist: hidden.map((g) => g.dist) };
 }
 const sideWord = (side, n) => (side === "order" ? (n === 1 ? "order" : "orders") : n === 1 ? side : `${side}s`);
@@ -76,7 +92,7 @@ const groupText = (g) => (g.seed
   : `${g.n} ${sideWord(g.side, g.n)} ${cents(g.price)} · USD ${usdText(g.usd)}`);
 
 // What the ladder draws, from the row alone: { lo, hi, marks, labels }. Mark kinds: band, fair, ours, held, cancelled, ring.
-function ladderMarks(row, [lo, hi], W = LW) {
+function ladderMarks(row, [lo, hi], W = LW, nowMs = Date.now()) {
   const x = (c) => PAD + ((Math.max(lo, Math.min(hi, c)) - lo) / (hi - lo)) * (W - 2 * PAD);
   const marks = [], labels = [];
   const add = (kind, price, text, extra = {}) => { marks.push({ kind, x: x(price), ...extra }); if (text) labels.push({ id: labels.length, x: x(price), text, cls: kind }); };
@@ -89,9 +105,8 @@ function ladderMarks(row, [lo, hi], W = LW) {
   if (typeof row.ourBid === "number") add("ours", row.ourBid, `our bid ${cents(row.ourBid)}`);
   if (typeof row.ourAsk === "number") add("ours", row.ourAsk, `our ask ${cents(row.ourAsk)}`);
   for (const hd of row.held ?? []) if (typeof hd.price === "number") add("held", hd.price, `${hd.side ?? "order"} ${cents(hd.price)} held`);
-  if (row.cancelled && typeof row.cancelled.price === "number" && ![row.ourBid, row.ourAsk].includes(row.cancelled.price)) {
-    add("cancelled", row.cancelled.price, `${row.cancelled.side} ${cents(row.cancelled.price)} cancelled`);
-  }
+  const cm = cancelledMark(row, nowMs);
+  if (cm) add("cancelled", cm.price, `${cm.side} ${cents(cm.price)} cancelled${cm.age ? ` ${cm.age}` : ""}`);
   for (const g of otherMarks(row).shown) add("ring", g.price, groupText(g), { seed: g.seed, usd: g.usd, side: g.side, n: g.n });
   return { marks, labels, x };
 }
@@ -109,10 +124,10 @@ const tickStep = (range) => [1, 2, 5, 10, 20, 25].find((st) => range / st <= 7) 
 
 // `wide` draws on a 1100-unit axis for a card that spans the page; the text keeps its size, so the marks spread out.
 export const LADDER_W = 480, LADDER_W_WIDE = 1100;
-export function ladderSvg(row, { auto = false, wide = false } = {}) {
+export function ladderSvg(row, { auto = false, wide = false, nowMs = Date.now() } = {}) {
   const LW = wide ? LADDER_W_WIDE : LADDER_W;
-  const [lo, hi] = ladderRange(row, auto);
-  const { marks, labels, x } = ladderMarks(row, [lo, hi], LW);
+  const [lo, hi] = ladderRange(row, auto, nowMs);
+  const { marks, labels, x } = ladderMarks(row, [lo, hi], LW, nowMs);
   const { placed, lanes } = layoutLabels(labels, { width: LW });
   const top = 6 + Math.max(1, lanes) * LANE_H, axisY = top + 40, H = axisY + 26;
   const g = [];
@@ -141,8 +156,8 @@ export function ladderSvg(row, { auto = false, wide = false } = {}) {
 }
 
 // The header line from the live book: the axis range, the best buy offer, the sell side. A past record has no book, so it says none of it.
-export function ladderLine(row, auto) {
-  const [lo, hi] = ladderRange(row, auto);
+export function ladderLine(row, auto, nowMs = Date.now()) {
+  const [lo, hi] = ladderRange(row, auto, nowMs);
   const parts = [`YES price ${lo}c to ${hi}c`];
   if (row.hasBook) {
     parts.push(typeof row.venueBid === "number" ? `best buy offer ${cents(row.venueBid)}${row.seed ? " (Seed)" : ""}` : "no buy offers");
@@ -153,18 +168,18 @@ export function ladderLine(row, auto) {
 
 const withClass = (el, c) => { el.setAttribute("class", c); return el; };
 const LEGEND = [["fair", "fair price"], ["band", "give or take"], ["ours", "our order"], ["held", "held back"], ["cancelled", "cancelled"], ["ring seed", "Seed order (Prism\u2019s own)"]];
-export function ladderView(row, { auto = false, wide = false } = {}) {
+export function ladderView(row, { auto = false, wide = false, nowMs = Date.now() } = {}) {
   const notes = (row.held ?? []).map((hd) => {
     const why = plainReason({ code: hd.code });
     return why ? h("p", { class: "ld-note" }, `${hd.side ? `${hd.side} ` : ""}held: ${why}`) : null;
   });
   const others = otherMarks(row);
   const has = (side, seed) => others.shown.some((g) => g.side === side && g.seed === seed);
-  const legend = [...LEGEND, ...(has("bid", false) ? [["ring", "other bids (ring)"]] : []), ...(has("ask", false) ? [["diamond", "other asks (diamond)"]] : []), ...(others.shown.some((g) => g.side === "order" && !g.seed) ? [["square", "other orders, side unknown (square)"]] : [])];
-  const more = others.hiddenN ? h("p", { class: "ld-note" }, `+${others.hiddenN} more other orders, farther from the fair price (USD ${usdText(others.hiddenUsd)})`) : null;
+  const legend = [...LEGEND, ...(has("bid", false) ? [["ring", "other traders\u2019 bids (ring)"]] : []), ...(has("ask", false) ? [["diamond", "other traders\u2019 asks (diamond)"]] : []), ...(others.shown.some((g) => g.side === "order" && !g.seed) ? [["square", "other traders\u2019 orders, side unknown (square)"]] : [])];
+  const more = others.hiddenN ? h("p", { class: "ld-note" }, `+${others.hiddenN} more orders of other traders (not ours), farther from the fair price (USD ${usdText(others.hiddenUsd)})`) : null;
   return h("div", { class: "ld" },
-    h("p", { class: "ld-line small" }, ladderLine(row, auto)),
-    ...(wide ? [withClass(ladderSvg(row, { auto, wide: true }), "ld-wide"), withClass(ladderSvg(row, { auto }), "ld-narrow")] : [ladderSvg(row, { auto })]),
+    h("p", { class: "ld-line small" }, ladderLine(row, auto, nowMs)),
+    ...(wide ? [withClass(ladderSvg(row, { auto, wide: true, nowMs }), "ld-wide"), withClass(ladderSvg(row, { auto, nowMs }), "ld-narrow")] : [ladderSvg(row, { auto, nowMs })]),
     notes, more,
     h("ul", { class: "ld-legend" }, legend.map(([k, t]) => h("li", {}, h("span", { class: `sw ${k}` }), t))));
 }

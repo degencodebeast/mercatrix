@@ -69,7 +69,7 @@ test("1c: bids and asks differ by shape, not colour alone; the legend names both
   walk(C.ladderView(row(), { auto: true }), (n) => { if (n.tag === "circle") circles++; if (n.tag === "polygon") diamonds++; });
   assert.ok(circles > 0 && diamonds > 0, `circles ${circles}, diamonds ${diamonds}`);
   const text = textOf(C.ladderView(row(), { auto: true }));
-  assert.match(text, /other bids/); assert.match(text, /other asks/);
+  assert.match(text, /other traders’ bids/); assert.match(text, /other traders’ asks/);
 });
 
 test("1c: a side the books cannot name is drawn as a square, labelled 'orders'", () => {
@@ -87,4 +87,38 @@ test("1c: a Seed dot and another trader's ring at one price are both visible (ri
   const seed = at64.find((n) => /seed/.test(n.attrs.class)), ring = at64.find((n) => !/seed/.test(n.attrs.class));
   assert.equal(seed.attrs.cy, ring.attrs.cy);
   assert.ok(Number(ring.attrs.r) - Number(seed.attrs.r) >= 3, "the ring clears the dot by at least 3 units");
+});
+
+test("1c review S1: a far Seed is never hidden and never in the hidden count or USD", () => {
+  const others = [[400000, 1, false], [410000, 2, false], [420000, 3, false], [430000, 4, false]];
+  const far = [[950000, 100, true]];
+  const r = { ...row(), foreign: [...others, ...far].map(([p, usd, seed]) => ({ price: p / 10000, usd, seed })), fair: 41, u: 2 };
+  const m = C.otherMarks(r, 3);
+  assert.ok(m.shown.some((g) => g.seed && g.price === 95), "the Seed stays shown");
+  assert.equal(m.hiddenN, 2);
+  assert.equal(m.hiddenUsd, 7, "only other traders orders are summed: the two farthest, USD 3 and 4");
+  const many = { ...r, foreign: [...[40, 41, 42, 43, 44, 45, 46, 47, 48].map((c) => ({ price: c, usd: 1, seed: false })), { price: 95, usd: 100, seed: true }] };
+  const text = textOf(C.ladderView(many, { auto: true }));
+  assert.match(text, /\+2 more orders of other traders \(not ours\), farther from the fair price \(USD 2\)/);
+  assert.ok(labels(C.ladderView(many, { auto: true })).includes("Seed ask 95c") || labels(C.ladderView(many, { auto: true })).includes("Seed bid 95c") || labels(C.ladderView(many, { auto: true })).includes("Seed order 95c"));
+});
+
+test("1c review N1: our own order at a shared price is not in the sum, and the hidden line says not ours", () => {
+  const st = { ...status, markets: [{ ...status.markets[0], our_bid: 410000 }], books: { mA: { bids: [[41, 17]], asks: [] } } }; // the book level counts our USD 5 too
+  const r = M.boardRows(st, [])[0];
+  const g = C.otherMarks({ ...r, foreign: r.foreign }).shown.find((x) => x.side === "bid" && x.price === 41);
+  assert.equal(g.usd, 12, "the ladder sum holds other traders only (the books level says 17 with ours)");
+  const text = textOf(C.ladderView(row(), { auto: true }));
+  assert.match(text, /not ours/);
+});
+
+test("1c review N2: the cancelled mark shows its age from the cancel record's own time and hides after 30 minutes", () => {
+  const base = { ...row(), cancelled: { side: "bid", price: 25, seq: 3, t: "2026-12-05T14:00:00Z" }, hasBook: true };
+  const at = (min) => labels(C.ladderView(base, { auto: true, nowMs: Date.parse("2026-12-05T14:00:00Z") + min * 60_000 }));
+  assert.ok(at(12).includes("bid 25c cancelled 12 min ago"));
+  assert.ok(at(0.2).includes("bid 25c cancelled just now"));
+  assert.ok(at(29).includes("bid 25c cancelled 29 min ago"));
+  assert.ok(!at(31).some((l) => /cancelled/.test(l)), "hidden after 30 minutes");
+  const past = M.rowAtRecord(base, { k: "hold", rph: "cancel", why: "cancelled bid 25c", t: "2026-12-05T14:00:00Z" });
+  assert.ok(labels(C.ladderView(past, { auto: true, nowMs: Date.parse("2026-12-06T14:00:00Z") })).includes("bid 25c cancelled"), "a past record shows no age and is never hidden");
 });

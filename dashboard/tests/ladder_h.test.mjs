@@ -15,13 +15,14 @@ const decisions = [
 const status = { trading_state: "ACTIVE", markets: [{ market: "mA", title: "T", best_bid: 640000, best_ask: null, fair: 0.4, u: 0.03, our_bid: 280000, our_ask: null,
   foreign: [[640000, 2.1, true], [410000, 3, false]] }] };
 const rowOf = () => M.boardRows(status, decisions)[0];
-const view = (row, o) => C.ladderView(row, o);
+const NOW = Date.parse("2026-12-05T14:05:00Z"); // 4 min after the cancel record in the fixture
+const view = (row, o) => C.ladderView(row, { nowMs: NOW, ...o });
 const labels = (el) => { const out = []; walk(el, (n) => { if (n.tag === "text") out.push(textOf(n)); }); return out; };
 
 test("4d-1: labels read from the record and the live book", () => {
   const el = view(rowOf(), { auto: true });
   const all = labels(el);
-  for (const want of ["our bid 28c", "ask 9.5c held", "bid 25c cancelled", "Seed bid 64c", "fair 40c", "give or take 3c"]) assert.ok(all.includes(want), `${want} in ${JSON.stringify(all)}`);
+  for (const want of ["our bid 28c", "ask 9.5c held", "bid 25c cancelled 4 min ago", "Seed bid 64c", "fair 40c", "give or take 3c"]) assert.ok(all.includes(want), `${want} in ${JSON.stringify(all)}`);
   const text = textOf(el);
   assert.match(text, /YES price \d+c to \d+c · best buy offer 64c \(Seed\) · no sell offers/);
   assert.ok(text.includes(M.plainReason({ code: "would_cross" })), "hold reason from the existing why template");
