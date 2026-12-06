@@ -218,19 +218,6 @@ The first design put the full UAID in every Decision record. The full UAID is 12
 
 <!-- TODO(13): after B6c passes, add: "The first mainnet canary placed an order and could not remove it: our off-chain removal reached Prism before Prism saw the on-chain stop. We now wait for the stop to be visible, then remove (tickets 28 and 30). Proof: <HashScan link>." Only if B6c passed with the fixed code. -->
 
-## Prior work
-
-| | PolyAgents (ETHGlobal Cannes 2026) | Mercatrix |
-|---|---|---|
-| Where it quotes | Polymarket; Hedera is the log and payment layer | Prism, on Hedera |
-| Fills | Simulated | PAPER: no fills; LIVE: real Prism orders <!-- TODO(13): link a live order --> |
-| Fair price | Fixed spread with an LLM bias | From SAME or ADJUSTABLE references, or a Price model |
-| Rule reading | None | LLM rule read and a code Match per reference |
-| LLM authority | Decides direction and size | Stop only, never trade |
-| HCS writes | Fire and forget | Receipt checked; a failed `config` write halts (`hcs_config_failed`) |
-
-Source: our research notes on their public repository (github.com/Fbiondo00/PolyAgents), 2026-12-04, not re-checked. No code was copied.
-
 ## Who pays
 
 Venues pay makers to quote today (research notes, 2026-12-04, not re-checked). Examples: Polymarket liquidity rewards (https://docs.polymarket.com/programs/liquidity-rewards), Kalshi incentive programs (https://kalshi.com/incentives/coverage) and Prism limit-order mining (https://docs.prism.market/protocol/liquidity-mining-limit-order-mining). Mercatrix is for the Venue team that wants committed quotes it can audit. No one pays for it yet.
