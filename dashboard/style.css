@@ -4,7 +4,7 @@
   --page: #ECECE8; --paper: #FAFAF7; --ink: #15171A; --ink2: #4A4F55; --rule: #C4C6C1;
   --board: #17191C; --board-edge: #17191C; --board-rule: #2E3135; --board-sel: #2F3337; --tile: #2A2D31; --tile-edge: #2A2D31;
   --hinge: #0B0C0D; --flap-ch: #F3F2EC; --flap-accent: #FF9248; --flap-sub: #B9BDC2; --flap-dim: #959BA1;
-  --fair: #1D5FCC; --fair-band: rgba(29,95,204,0.13); --ours: #B26B00; --book: #7445C4;
+  --flap-blue: #8CB8FF; --fair: #1D5FCC; --fair-band: rgba(29,95,204,0.13); --ours: #B26B00; --book: #7445C4;
   --accent: #A33F0A; --band: rgba(21,23,26,0.09); --zone: rgba(21,23,26,0.16); --diff: rgba(163,63,10,0.12);
   --focus: #15171A; --focus-in: #FFFFFF;
   --font: "Archivo", "Helvetica Neue", Arial, system-ui, sans-serif;
@@ -15,7 +15,7 @@
   :root {
     --page: #0F1012; --paper: #17191C; --ink: #EDEDE8; --ink2: #A9AEB4; --rule: #373A3F;
     --board: #1C1F22; --board-edge: #7E838A; --board-rule: #34383D; --board-sel: #2A2E33; --tile: #33373C; --tile-edge: #7E838A;
-    --fair: #79AEFF; --fair-band: rgba(121,174,255,0.16); --ours: #F4B740; --book: #B996FF;
+    --flap-blue: #8CB8FF; --fair: #79AEFF; --fair-band: rgba(121,174,255,0.16); --ours: #F4B740; --book: #B996FF;
     --hinge: #0F1012; --flap-dim: #A3A8AE; --accent: #FF9A55; --band: rgba(237,237,232,0.11); --zone: rgba(237,237,232,0.18);
     --diff: rgba(255,154,85,0.16); --focus: #F3F2EC; --focus-in: #0F1012;
   }
@@ -310,8 +310,8 @@ table.t .flap { vertical-align: middle; }
 .live-src { font-size: 12px; color: var(--ink2); margin-top: 6px; }
 .live-src ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .live-src li.warn { color: var(--accent); font-weight: 600; }
-.depth-bid { fill: var(--ink2); stroke: var(--ink2); stroke-width: 1; }
-.depth-ask { fill: none; stroke: var(--ink2); stroke-width: 1; }
+.depth-bid { fill: var(--book); stroke: var(--book); stroke-width: 1; }
+.depth-ask { fill: none; stroke: var(--book); stroke-width: 1; }
 .depth-cap { font-size: 10px; }
 .d3 { margin: 4px 0; }
 .d3-lead { font-size: 20px; font-weight: 600; margin: 6px 0; }

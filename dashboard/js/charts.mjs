@@ -196,6 +196,21 @@ function spreadLabels(labels, min, max) {
   return out;
 }
 
+// Tiles: consecutive Holds of one code on a market collapse into ONE tile ("HOLD x12"). Quote, Reprice, Pull, Refuse and state records
+// always get their own tile; a different code or a different kind splits a run. Returns [{ first, last, n, kind, code }] in order.
+export function groupMarkers(points) {
+  const out = [];
+  for (const p of points) {
+    const cur = out[out.length - 1];
+    if (p.kind === "hold" && cur && cur.kind === "hold" && cur.code === p.code) { cur.last = p; cur.n += 1; continue; }
+    out.push({ first: p, last: p, n: 1, kind: p.kind, code: p.code });
+  }
+  return out;
+}
+const tileWord = (t) => `${t.kind === "state" ? "STATE" : kindWord(t.kind)} ${t.n > 1 ? `x${t.n}` : `#${t.last.seq}`}`;
+// Colour roles (design 4d): Quote and Reprice blue, Hold neutral, Pull and Refuse accent.
+const tileRole = (t) => (t.kind === "state" || ACCENT_KINDS.has(t.kind) ? "hot" : t.kind === "quote" || t.kind === "reprice" ? "blue" : "neutral");
+
 // Timeline of one market (D2): spaced by TIME up to a NOW edge. Word markers per Decision, our orders as labelled lines
 // with their age, ghosts of what a Reprice moved and a Pull took away, and a fair price tag at the right edge.
 // opts: nowMs (default: the newest point), txUrl (HashScan link of a transaction), live ({bid, ask} from /status).
@@ -212,7 +227,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   const orders = orderLines(points, nowMs, opts.live ?? {});
 
   // marker lanes: a word marker is as wide as its word; overlapping ones stack
-  const mk = points.map((p) => ({ p, w: `${p.kind === "state" ? "STATE" : kindWord(p.kind)} #${p.seq}`.length * 7 + 12, cx: px(p) }));
+  const mk = groupMarkers(points).map((t) => ({ t, p: t.last, w: tileWord(t).length * 7 + 12, cx: px(t.last) }));
   const laneEnd = [];
   for (const m of mk) {
     let lane = laneEnd.findIndex((e) => e <= m.cx - m.w / 2);
@@ -261,20 +276,20 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     const up = seg.map((p) => `${px(p)},${y(p.f + (p.u ?? 0))}`);
     const dn = seg.map((p) => `${px(p)},${y(p.f - (p.u ?? 0))}`).reverse();
     if (tail) { up.push(`${endX},${y(tail.f + (tail.u ?? 0))}`); dn.unshift(`${endX},${y(tail.f - (tail.u ?? 0))}`); }
-    if (up.length > 1) g.push(s("polygon", { points: [...up, ...dn].join(" "), style: "fill:var(--band)" }));
-    g.push(s("polyline", { "data-fair": "1", points: [...seg.map((p) => `${px(p)},${y(p.f)}`), ...(tail ? [`${endX},${y(tail.f)}`] : [])].join(" "), fill: "none", "stroke-dasharray": "6 4", "stroke-width": 1.5, style: `stroke:${INK}` },
+    if (up.length > 1) g.push(s("polygon", { points: [...up, ...dn].join(" "), style: "fill:var(--fair-band)" }));
+    g.push(s("polyline", { "data-fair": "1", points: [...seg.map((p) => `${px(p)},${y(p.f)}`), ...(tail ? [`${endX},${y(tail.f)}`] : [])].join(" "), fill: "none", "stroke-dasharray": "6 4", "stroke-width": 1.5, style: "stroke:var(--fair)" },
       s("title", {}, fairTitle)));
   });
-  for (const p of fPts) g.push(s("circle", { cx: px(p), cy: y(p.f), r: 2.5, style: `fill:${INK}` }));
+  for (const p of fPts) g.push(s("circle", { cx: px(p), cy: y(p.f), r: 2.5, style: "fill:var(--fair)" }));
   if (liveFair && !(segs.length && nowMs - ms(fPts[fPts.length - 1]) <= GAP_MS)) {
-    g.push(s("circle", { "data-fair-now": "1", cx: endX, cy: y(liveFair.f), r: 3, style: `fill:${INK}` }, s("title", {}, "Fair price now, from the agent's status. No record line leads to it.")));
+    g.push(s("circle", { "data-fair-now": "1", cx: endX, cy: y(liveFair.f), r: 3, style: "fill:var(--fair)" }, s("title", {}, "Fair price now, from the agent's status. No record line leads to it.")));
   }
 
   const edge = [];
   const orderGroup = (name, sd) => {
     const grp = s("g", { "data-order": name });
     for (const seg of sd.segments) {
-      grp.append(s("line", { x1: x(seg.from), x2: x(seg.to ?? nowMs), y1: y(seg.price), y2: y(seg.price), "stroke-width": 3, ...(name === "ask" ? { "stroke-dasharray": "8 3" } : {}), style: `stroke:${INK}` }));
+      grp.append(s("line", { x1: x(seg.from), x2: x(seg.to ?? nowMs), y1: y(seg.price), y2: y(seg.price), "stroke-width": 3, ...(name === "ask" ? { "stroke-dasharray": "8 3" } : {}), style: "stroke:var(--ours)" }));
     }
     if (sd.standing) {
       const st = sd.standing, age = nowMs - st.sinceMs;
@@ -285,7 +300,9 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     for (const gh of sd.ghosts) {
       const gx = x(gh.atMs), word = gh.kind === "moved" ? `MOVED ${gh.dir === "up" ? "↑" : "↓"} ${cents(gh.delta)}` : `WITHDRAWN ${cents(gh.price)}`;
       g.push(s("line", { x1: gx, x2: Math.min(R, gx + 70), y1: y(gh.price), y2: y(gh.price), "stroke-dasharray": "3 3", "stroke-width": 2, style: `stroke:${INK2}` }));
-      const label = s("text", { x: gx + 3, y: y(gh.price) - 4, style: `font-size:10px;fill:${gh.kind === "pulled" ? ACC : INK2}` }, `${word}${gh.tx && opts.txUrl ? " · " : ""}`);
+      // a ghost at the NOW edge would print over the edge labels: its word then ends at the ghost instead of starting at it
+      const nearEdge = gx + 3 + (word.length + (gh.tx && opts.txUrl ? 24 : 0)) * 5.6 > R;
+      const label = s("text", { x: nearEdge ? gx - 3 : gx + 3, ...(nearEdge ? { "text-anchor": "end" } : {}), y: y(gh.price) - 4, style: `font-size:10px;fill:${gh.kind === "pulled" ? ACC : INK2}` }, `${word}${gh.tx && opts.txUrl ? " · " : ""}`);
       if (gh.tx && opts.txUrl) label.append(s("a", { href: opts.txUrl(gh.tx), target: "_blank", rel: "noopener" }, "cancelled on Hedera ↗"));
       g.push(label);
     }
@@ -322,18 +339,22 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   g.push(s("line", { "data-now": "1", x1: R, x2: R, y1: TOP - 6, y2: B + 8, "stroke-width": 2, style: `stroke:${INK}` }));
 
   for (const m of mk) {
-    const p = m.p;
-    const hot = p.kind === "state" ? true : ACCENT_KINDS.has(p.kind); // a Hold is neutral (v3)
-    const word = `${p.kind === "state" ? "STATE" : kindWord(p.kind)} #${p.seq}`;
-    const label = `${p.kind === "state" ? `state to ${p.to}` : kindWord(p.kind)} #${p.seq}`;
-    const sel = p.seq === selSeq;
+    const p = m.p, t = m.t;
+    const role = tileRole(t), hot = role === "hot";
+    const word = tileWord(t);
+    const group = t.n > 1;
+    const clock = (q) => utc(q.t);
+    const label = group ? `${t.n} holds, ${t.code ?? "no code"}, ${clock(t.first)} to ${clock(t.last)}, newest #${p.seq}` : `${p.kind === "state" ? `state to ${p.to}` : kindWord(p.kind)} #${p.seq}`;
+    const sel = selSeq !== null && selSeq >= t.first.seq && selSeq <= t.last.seq;
+    const edgeColour = sel ? ACC : hot ? "var(--flap-accent)" : role === "blue" ? "var(--flap-blue)" : "var(--board-edge)";
+    const textColour = hot ? "var(--flap-accent)" : role === "blue" ? "var(--flap-blue)" : "var(--flap-ch)";
     const rx = Math.min(Math.max(m.cx - m.w / 2, L), R - m.w), ry = 8 + m.lane * 22;
-    const a = s("a", { href: `#receipt=${p.seq}`, "aria-label": label, ...(sel ? { "aria-current": "true" } : {}), style: "cursor:pointer" },
-      s("title", {}, `${label}${p.code ? `, ${p.code}` : ""}`),
+    const a = s("a", { href: `#receipt=${p.seq}`, "data-tile": String(p.seq), ...(group ? { "data-count": String(t.n) } : {}), "aria-label": label, ...(sel ? { "aria-current": "true" } : {}), style: "cursor:pointer" },
+      s("title", {}, group ? label : `${label}${p.code ? `, ${p.code}` : ""}`),
       s("line", { x1: m.cx, x2: m.cx, y1: ry + 18, y2: B, "stroke-dasharray": "2 3", style: `stroke:${INK2};stroke-opacity:0.5` }),
       sel ? s("line", { x1: m.cx, x2: m.cx, y1: ry + 18, y2: B, "stroke-width": 3, style: `stroke:${ACC}` }) : null,
-      s("rect", { x: rx, y: ry, width: m.w, height: 18, "stroke-width": sel ? 3 : 1, style: `fill:var(--board);stroke:${sel ? ACC : hot ? "var(--flap-accent)" : "var(--board-edge)"}` }),
-      s("text", { x: rx + m.w / 2, y: ry + 13, "text-anchor": "middle", style: `fill:${hot ? "var(--flap-accent)" : "var(--flap-ch)"};font-weight:700` }, word));
+      s("rect", { x: rx, y: ry, width: m.w, height: 18, "stroke-width": sel ? 3 : 1, style: `fill:var(--board);stroke:${edgeColour}` }),
+      s("text", { x: rx + m.w / 2, y: ry + 13, "text-anchor": "middle", style: `fill:${textColour};font-weight:700` }, word));
     if (onPick) a.addEventListener("click", () => onPick(p.seq));
     g.push(a);
   }
