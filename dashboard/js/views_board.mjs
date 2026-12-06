@@ -4,7 +4,7 @@ import {
   shortLine, holdingLine, heldCheck, safetyRows, ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
   shortMarket, timelinePoints, addVenueSample, orderLines, hashscanBase, rowAtRecord, proofSteps, orderCaption,
 } from "./model.mjs";
-import { ladderView, timelineSvg, groupMarkers, seedLevelsOf } from "./charts.mjs";
+import { ladderView, timelineSvg, groupMarkers, seedLevelsOf, dayStripSvg, dayLegend } from "./charts.mjs";
 const withClassName = (el, c) => { el.setAttribute("class", c); return el; };
 import { liveNotes, freshness } from "./live.mjs";
 
@@ -349,6 +349,10 @@ export function renderTimeline(ctx) {
       withClassName(timelineSvg(pts, row, null, ctx.selRec.seq, { ...base, narrow: true, crosshairMemo: null, depth: st.data ?? null }), "tl-narrow")),
     holding ? holdingRow(holding) : null,
     fresh ? h("p", { class: `small tl-fresh ${fresh.ok ? "fresh-ok" : "fresh-warn"}`, "data-fresh": "1" }, fresh.text) : null,
+    h("div", { class: "scroll day" },
+      withClassName(dayStripSvg(pts, { nowMs: nowMs0, selSeq: ctx.selRec.seq }), "tl-wide"),
+      withClassName(dayStripSvg(pts, { nowMs: nowMs0, selSeq: ctx.selRec.seq, narrow: true }), "tl-narrow")),
+    dayLegend(),
     liveNote(st),
     h("p", { class: "note" }, `Tap the chart to read any moment. ${pts.length} record${pts.length === 1 ? "" : "s"} of this market, drawn as ${tiles} marker${tiles === 1 ? "" : "s"}. The time axis is to scale; the right edge is now.`),
     series.length ? h("p", { class: "note tl-rings-note tl-wide" }, `The purple rings are the best buy offers this page has read since ${utc(new Date(series[0].ms).toISOString()).slice(0, 5)} UTC. The records do not keep the venue's book, so there is nothing earlier to draw.`) : null);

@@ -166,8 +166,8 @@ test("title row: moving over the chart prints the reading in the title row; leav
 test("390: a narrow drawing fits the width, with the edge facts under the axis; the wide one stays for large screens", () => {
   const el = V.renderTimeline(ctxOf());
   const svgs = []; walk(el, (n) => { if (n.tag === "svg") svgs.push(n); });
-  assert.deepEqual(svgs.map((n) => n.attrs.class).sort(), ["tl-narrow", "tl-wide"]);
-  const nar = svgs.find((n) => n.attrs.class === "tl-narrow"), wideSvg = svgs.find((n) => n.attrs.class === "tl-wide");
+  assert.deepEqual(svgs.map((n) => n.attrs.class).sort(), ["tl-narrow", "tl-narrow", "tl-wide", "tl-wide"], "the timeline and the 24H strip each have both drawings");
+  const nar = svgs.find((n) => n.attrs.class === "tl-narrow" && /Market timeline/.test(n.attrs["aria-label"])), wideSvg = svgs.find((n) => n.attrs.class === "tl-wide" && /Market timeline/.test(n.attrs["aria-label"]));
   assert.match(nar.attrs.viewBox, /^0 0 440 /);
   assert.match(wideSvg.attrs.viewBox, /^0 0 1000 /);
   const rows = []; walk(nar, (n) => { if (n.tag === "text" && n.attrs.class === "tl-edgerow") rows.push(textOf(n)); });

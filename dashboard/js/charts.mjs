@@ -372,6 +372,54 @@ export function lineAround(x, y1, y2, boxes, pad = 1) {
   return out;
 }
 
+// ---- the 24H strip (design): a dot per stretch of the last 24 hours, never one per record (a real run holds thousands) ----
+const DAY_MS = 24 * 3_600_000;
+const DAY_RANK = { grey: 0, blue: 1, red: 2 };
+const dayRole = (p) => (p.kind === "pull" || p.kind === "refuse" || (p.kind === "state" && p.to === "HALTED") ? "red" : p.kind === "quote" || p.kind === "reprice" ? "blue" : "grey");
+// Pure: the records of the last 24 hours in `n` equal stretches, oldest first: [{ i, n, role (the worst: red over blue over grey), newest, first }].
+export function dayBuckets(points, nowMs, n = 96) {
+  const out = new Map();
+  for (const p of points) {
+    const t = Date.parse(p.t);
+    if (!Number.isFinite(t) || t > nowMs || nowMs - t >= DAY_MS) continue;
+    const i = Math.min(n - 1, Math.floor(((t - (nowMs - DAY_MS)) / DAY_MS) * n)), r = dayRole(p);
+    const b = out.get(i) ?? { i, n: 0, role: "grey", newest: p, first: p };
+    b.n += 1;
+    if (DAY_RANK[r] > DAY_RANK[b.role]) b.role = r;
+    if (p.seq >= b.newest.seq) b.newest = p;
+    if (p.seq <= b.first.seq) b.first = p;
+    out.set(i, b);
+  }
+  return [...out.values()].sort((a, b) => a.i - b.i);
+}
+export function dayStripSvg(points, { nowMs = Date.now(), onPick = null, selSeq = null, narrow = false } = {}) {
+  const W = narrow ? 440 : 1000, L = narrow ? 36 : 44, R = narrow ? 420 : 800, N = narrow ? 48 : 96;
+  const x = (t) => L + ((t - (nowMs - DAY_MS)) / DAY_MS) * (R - L), y = 16, g = [];
+  g.push(s("text", { class: "day-label", x: 0, y: y + 4 }, "24H"));
+  g.push(s("line", { class: "day-axis", x1: L, x2: R, y1: y, y2: y }));
+  const first = Math.ceil((nowMs - DAY_MS) / (6 * 3_600_000)) * 6 * 3_600_000; // the clock's own 6-hour marks, UTC
+  for (let t = first; t <= nowMs; t += 6 * 3_600_000) {
+    g.push(s("line", { class: "day-tick", x1: x(t), x2: x(t), y1: y - 5, y2: y + 5 }));
+    g.push(s("text", { class: "day-tl", x: x(t), y: y + 24, "text-anchor": "middle" }, utc(new Date(t).toISOString()).slice(0, 5)));
+  }
+  g.push(s("text", { class: "day-now", x: R, y: y + 24, "text-anchor": "end" }, "NOW"));
+  for (const b of dayBuckets(points, nowMs, N)) {
+    const cx = L + ((b.i + 0.5) / N) * (R - L), sel = selSeq !== null && selSeq >= b.first.seq && selSeq <= b.newest.seq;
+    const clock = (q) => utc(q.t).slice(0, 5);
+    const a = s("a", { href: `#receipt=${b.newest.seq}`, "data-dot": String(b.newest.seq), "data-role": b.role, "data-count": String(b.n), "aria-label": `${b.n} record${b.n === 1 ? "" : "s"}, newest #${b.newest.seq}`, ...(sel ? { "aria-current": "true" } : {}), style: "cursor:pointer" },
+      s("title", {}, `${b.n} record${b.n === 1 ? "" : "s"}, ${clock(b.first)} to ${clock(b.newest)} UTC, newest #${b.newest.seq}`),
+      sel ? s("circle", { class: "day-sel", cx, cy: y, r: 8 }) : null,
+      s("circle", { class: `day-dot ${b.role}`, cx, cy: y, r: narrow ? 3 : 5 }));
+    if (onPick) a.addEventListener("click", () => onPick(b.newest.seq));
+    g.push(a);
+  }
+  return s("svg", { viewBox: `0 0 ${W} ${y + 32}`, role: "group", "aria-label": "The last 24 hours of this market: one dot per stretch, coloured by the kind of its records. Each opens the receipt of its newest record." }, ...g);
+}
+export function dayLegend() {
+  const sw = (cls, text) => h("span", { class: "day-key" }, h("span", { class: `day-dot ${cls}` }), text);
+  return h("p", { class: "small day-legend" }, h("b", {}, "24H \u00b7 click a dot to open its receipt"), " ", sw("blue", "quote, reprice"), sw("grey", "hold"), sw("red", "pull, refuse, halted"));
+}
+
 // Timeline of one market (D2): spaced by TIME up to a NOW edge. Word markers per Decision, our orders as labelled lines
 // with their age, ghosts of what a Reprice moved and a Pull took away, and a fair price tag at the right edge.
 // opts: nowMs (default: the newest point), txUrl (HashScan link of a transaction), live ({bid, ask} from /status).

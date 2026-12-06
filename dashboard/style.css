@@ -416,3 +416,10 @@ svg .tl-fairchip { fill: var(--paper); stroke: var(--fair); stroke-width: 1.5; }
 .tl-hold-now { color: var(--ink); } .tl-hold-max { color: var(--ink2); }
 @media (max-width: 639px) { .tl-hold { grid-template-columns: auto 1fr; } .tl-hold-max { grid-column: 1 / -1; } }
 .tl-fresh { margin: 2px 0 0; } .tl-fresh.fresh-ok { color: var(--ink2); } .tl-fresh.fresh-warn { color: var(--accent); font-weight: 600; }
+/* Batch 6 B4: the 24H strip */
+.day { margin-top: 10px; } .day svg { display: block; } svg .day-axis { stroke: var(--ink2); stroke-width: 1.5; } svg .day-tick { stroke: var(--ink2); }
+svg .day-label { font-size: 12px; font-weight: 700; fill: var(--ink); } svg .day-tl, svg .day-now { font-size: 11px; fill: var(--ink2); } svg .day-now { font-weight: 700; fill: var(--ink); }
+svg .day-sel { fill: none; stroke: var(--ink); stroke-width: 2; }
+.day-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; } svg .day-dot { stroke: var(--page); stroke-width: 1; }
+.day-dot.blue { fill: var(--fair); background: var(--fair); } .day-dot.grey { fill: var(--ink2); background: var(--ink2); } .day-dot.red { fill: var(--accent); background: var(--accent); }
+.day-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center; margin: 4px 0 0; } .day-key { display: inline-flex; align-items: center; gap: 6px; color: var(--ink2); }
