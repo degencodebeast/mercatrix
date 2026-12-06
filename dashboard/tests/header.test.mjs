@@ -31,20 +31,21 @@ test("three rows, whatever the view", () => {
   }
 });
 
-test("the exact tokens 'EXPERIMENTAL · NOT_PROVEN_EDGE' are on every header, as quiet text not a box", () => {
+test("the exact tokens 'EXPERIMENTAL · NOT_PROVEN_EDGE' are on every header, as two boxed pills as in the design (D1)", () => {
   for (const view of ["board", "audit", "try", "rules", "proof", "policy"]) {
     const el = renderHeader(mkCtx(), view, NOW, NOW);
     const t = textOf(el);
     assert.ok(t.includes("EXPERIMENTAL · NOT_PROVEN_EDGE"), view);
-    assert.equal(all(el, (n) => n.className?.includes("tag") && /EXPERIMENTAL|NOT_PROVEN/.test(textOf(n))).length, 0, "no boxed tag for them");
+    const pills = all(el, (n) => /\btag\b/.test(n.className ?? "") && /EXPERIMENTAL|NOT_PROVEN/.test(textOf(n)));
+    assert.deepEqual(pills.map(textOf), ["EXPERIMENTAL", "NOT_PROVEN_EDGE"], view);
   }
 });
 
-test("the mode label is the ONLY boxed badge; LIVE or PAPER, never both", () => {
+test("boxed pills as the design: the mode (LIVE or PAPER, never both), EXPERIMENTAL, NOT_PROVEN_EDGE", () => {
   const el = renderHeader(mkCtx(), "board", NOW, NOW);
   const tags = all(el, (n) => /\btag\b/.test(n.className ?? ""));
-  assert.equal(tags.length, 1);
-  assert.equal(textOf(tags[0]), "PAPER");
+  assert.deepEqual(tags.map(textOf), ["PAPER", "EXPERIMENTAL", "NOT_PROVEN_EDGE"]);
+  assert.ok(!tags.some((n) => textOf(n) === "LIVE"));
 });
 
 test("the AI role sentence is the spec 1.2 text, as one line under the name", () => {
@@ -64,11 +65,13 @@ test("nav: Board, Receipts, Markets, HCS audit, Judge try, More; no Home; What t
   assert.equal(links.find((a) => textOf(a) === "MERCATRIX").attrs.href, "/");
 });
 
-test("the run id and the full Agent ID are NOT in the header; they are on Proof and identity, complete, with Copy", () => {
+test("the header shows the short run id (ri, as the design: run 7c1e09ab) but NOT the full Agent ID; the full values are on Proof and identity, with Copy", () => {
   const ctx = mkCtx();
   const head = textOf(renderHeader(ctx, "board", NOW, NOW));
-  assert.ok(!head.includes(RUN_ID));
+  assert.ok(head.includes(`run ${RUN_ID}`), "the short run id");
   assert.ok(!head.includes(UAID));
+  const noRun = textOf(renderHeader({ ...ctx, run: { ...ctx.run, config: null } }, "board", NOW, NOW));
+  assert.ok(!/\brun [0-9a-f]{6}/.test(noRun), "no run id when no record or status has one");
   const proof = renderProof(ctx);
   const t = textOf(proof);
   assert.ok(t.includes(RUN_ID), "run id on proof");

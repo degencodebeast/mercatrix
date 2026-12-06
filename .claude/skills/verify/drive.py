@@ -282,7 +282,7 @@ def main() -> int:
             home = go("/", "home", wide)
             check(home, "home", [">PAPER<", "Enter the live board", "The market maker that reads the fine print before it quotes.", "Judge path", "Prism and Polymarket both list a Bitcoin 60k market"], failures)
             board = go(f"/board#receipt={hbar_seq}", "board", tall)
-            check(board, "board", [">PAPER<", "EXPERIMENTAL \u00b7 NOT_PROVEN_EDGE", "reads the rules of each new market", "<tr data-seq=",
+            check(board, "board", [">PAPER<", ">EXPERIMENTAL<", ">NOT_PROVEN_EDGE<", "reads the rules of each new market", "<tr data-seq=",
                                    "Decision ladder", "Decision receipt", "Steps", "HBAR timeline", 'aria-label="ACTIVE"', "Quoting inside the limits"], failures)
             if 'class="mkt-card"' in board:
                 failures.append("board: the market cards are on /board (D1: one ladder; the cards are on #markets)")
