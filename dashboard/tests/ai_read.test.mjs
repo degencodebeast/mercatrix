@@ -96,3 +96,16 @@ test("25-2c: /rules fails: the record's own clause shows as Rule check, no crash
   await settle();
   assert.equal(aiText(el), "Rule check:x");
 });
+
+test("25-2c: a redraw while /rules is still on its way: the new block gets the lines too, not only the first one", async () => {
+  V.resetRulesCache();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const fetchFn = async () => { await gate; return { ok: true, status: 200, json: async () => ROWS }; };
+  const first = V.pipelineBlock(rec, 7, ctxWith(fetchFn));
+  const second = V.pipelineBlock(rec, 7, ctxWith(fetchFn)); // a poll redraws the page before the answer arrives
+  release();
+  await settle();
+  assert.match(aiText(first), /^AI read:one Chainlink price/);
+  assert.match(aiText(second), /^AI read:one Chainlink price/);
+});
