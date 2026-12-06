@@ -557,6 +557,9 @@ class Status:
     # Ticket 26 (display only, from reads the tick already made; {} when there is nothing to show):
     books: dict[str, dict[str, Any]] = field(default_factory=dict)  # per market: top 10 "bids"/"asks" [yes cents, usd] and "read_at"
     ref_prices: dict[str, dict[str, Any]] = field(default_factory=dict)  # per venue: newest quote "yes_prob", "market", "read_at"
+    # Ticket 32 (display only; {} when there is nothing to show): per market, what we hold in USD. The same R129 basis as
+    # capital_used_usd: |position| + the USD cost of live resting shares (LedgerView.exposure(market)).
+    holding_usd: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

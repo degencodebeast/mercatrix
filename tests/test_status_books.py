@@ -47,9 +47,9 @@ class BookRead:
 
 def test_status_new_fields_are_last_and_optional() -> None:
     fields = dataclasses.fields(Status)
-    assert [f.name for f in fields[-2:]] == ["books", "ref_prices"]
-    assert fields[-3].name == "loss_today_usd"
-    assert all(f.default is not dataclasses.MISSING or f.default_factory is not dataclasses.MISSING for f in fields[-3:])
+    assert [f.name for f in fields[-3:-1]] == ["books", "ref_prices"]  # ticket 32 added holding_usd after them
+    assert fields[-4].name == "loss_today_usd"
+    assert all(f.default is not dataclasses.MISSING or f.default_factory is not dataclasses.MISSING for f in fields[-4:])
 
 
 def test_book_levels_top_ten_in_yes_cents_and_usd() -> None:

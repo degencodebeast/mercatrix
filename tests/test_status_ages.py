@@ -24,8 +24,8 @@ from mercatrix.feeds.saucerswap import SaucerSwapSpot
 
 def test_status_new_fields_are_last_and_optional() -> None:
     fields = dataclasses.fields(Status)
-    assert [f.name for f in fields[-4:-2]] == ["source_ages_s", "loss_today_usd"]  # ticket 26 added two more after them
-    assert all(f.default is not dataclasses.MISSING or f.default_factory is not dataclasses.MISSING for f in fields[-4:])
+    assert [f.name for f in fields[-5:-3]] == ["source_ages_s", "loss_today_usd"]  # tickets 26 and 32 added three more after them
+    assert all(f.default is not dataclasses.MISSING or f.default_factory is not dataclasses.MISSING for f in fields[-5:])
 
 
 def test_tick_status_has_source_ages_and_loss_today(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:

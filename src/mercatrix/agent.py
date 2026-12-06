@@ -702,6 +702,7 @@ class Agent:
             loss_today_usd=self._loss_today,
             books=books_status(books),
             ref_prices=self.feeds.ref_prices(),
+            holding_usd=holding_status(view, [m.market for m in markets]),
         )
 
 
@@ -733,6 +734,23 @@ def books_status(books: dict[MarketId, Book]) -> dict[str, dict[str, Any]]:
         if entry is not None:
             out[str(market)] = entry
     return out
+
+
+HOLDING_MAX_MARKETS = 40  # a status entry is about 50 bytes, so 40 markets stay near 2 KB
+
+
+def holding_status(view: LedgerView, open_markets: Sequence[MarketId]) -> dict[str, float]:
+    """/status `holding_usd` (ticket 32): per market, the R129 exposure the ledger view already holds, in USD (the
+    same basis as `capital_used_usd`: |position| + the cost of live resting shares), rounded to cents. The open
+    markets plus any market with a position or an order; at most HOLDING_MAX_MARKETS, the largest holdings first. A
+    display value: any error gives {}, never an exception."""
+    try:
+        ids = {*open_markets, *view.inventory, *(o.market for o in view.orders)}
+        held = {str(m): round(float(view.exposure(m)), 2) for m in ids}
+        top = sorted(held.items(), key=lambda kv: (-kv[1], kv[0]))[:HOLDING_MAX_MARKETS]
+        return dict(top)
+    except Exception:  # noqa: BLE001 - a display field never stops a tick
+        return {}
 
 
 def _acting(d: Decision) -> bool:
