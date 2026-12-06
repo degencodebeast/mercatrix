@@ -519,9 +519,10 @@ export function ageWords(ms) {
   return m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
 }
 
-// The caption under the OUR ORDERS flap, from real fields only: each live side with its age (from the record that placed the price it
-// stands at now; no age when no record says so) and each held side with its plain reason (heldOf and the why templates).
-// Returns [{ text, held }]; a side with no live order and no hold gives nothing.
+// The caption under the OUR ORDERS flap, short as the design has it, from real fields only: each live side with its age (from the record that
+// placed the price it stands at now; no age when no record says so), "bid 25c \u2192 28c, 1 min" when the previous record's price of that side is known,
+// and each held side as "ask held" with its plain reason in `title` (heldOf and the why templates). A side with no live order and no hold gives nothing.
+// Returns [{ text, held, title }].
 export function orderCaption(row, points, nowMs) {
   const lines = orderLines(points, nowMs, { bid: row.ourBid, ask: row.ourAsk });
   const out = [];
@@ -529,12 +530,12 @@ export function orderCaption(row, points, nowMs) {
     if (price === null || price === undefined) continue;
     const st = lines[side].standing;
     const since = st && Math.abs(st.price - price) < 1e-9 && Number.isFinite(st.sinceMs) ? st.sinceMs : null;
-    out.push({ text: since === null ? side : `${side}, ${ageWords(nowMs - since)}`, held: false });
+    const w = since === null ? null : ageWords(nowMs - since);
+    const age = w === "just now" ? "new" : w;
+    const moved = since !== null ? [...lines[side].ghosts].reverse().find((gh) => gh.kind === "moved" && gh.atMs === since) : null; // the move that put the price here
+    out.push({ text: moved ? `${side} ${cents(moved.price)} \u2192 ${cents(price)}, ${age}` : age === null ? side : `${side}, ${age}`, held: false, title: null });
   }
-  for (const hd of row.held ?? []) {
-    const why = plainReason({ code: hd.code });
-    out.push({ text: `${hd.side ? `${hd.side} ` : ""}held${why ? `: ${why}` : ""}`, held: true });
-  }
+  for (const hd of row.held ?? []) out.push({ text: `${hd.side ? `${hd.side} ` : ""}held`, held: true, title: plainReason({ code: hd.code }) });
   return out;
 }
 

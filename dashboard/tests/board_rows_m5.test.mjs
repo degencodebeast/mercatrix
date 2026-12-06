@@ -7,6 +7,7 @@ import { installFakeDom, textOf, walk } from "./helpers.mjs";
 installFakeDom();
 const M = await import("../js/model.mjs");
 const V = await import("../js/views_board.mjs");
+const D = await import("../js/dom.mjs");
 
 const T0 = Date.parse("2026-12-05T14:00:00Z");
 const iso = (min) => new Date(T0 + min * 60_000).toISOString();
@@ -17,13 +18,50 @@ const rows = [
 ];
 const status = (over = {}) => ({ trading_state: "ACTIVE", at: iso(20), markets: [{ market: "mA", title: "Alpha market", best_bid: 400000, best_ask: null, fair: 0.4, u: 0.02, our_bid: 390000, our_ask: null, foreign: [], ...over }] });
 const ctxFor = (st = status(), MODE = "PAPER", rs = rows) => { const run = M.splitRun(rs); return { cfg: { MODE }, data: { starting: false, status: st, rows: rs }, run, rows: M.boardRows(st, run.decisions), selRec: null, recMissing: false, stale: { stale: false }, baseUrl: "x", nowMs: T0 + 20 * 60_000 }; };
-const rowCell = (ctx) => { let cell = null; walk(V.renderBoard(ctx), (n) => { if (n.className === "board-row" && !cell) cell = n; }); return cell.children[3]; };
+const rowCell = (ctx) => { D.resetFlapMemory(); let cell = null; walk(V.renderBoard(ctx), (n) => { if (n.className === "board-row" && !cell) cell = n; }); return cell.children[3]; };
 
-test("M5: a live bid shows its side and age from its own record time; a held ask shows its plain reason", () => {
+test("M5b: the caption is short: the move story with the age, and 'ask held' with the plain reason in the mark's title", () => {
   const cell = rowCell(ctxFor());
   const t = textOf(cell);
-  assert.match(t, /bid, 10 min/, "the bid stood since record #3 (10 min after the quote); same price class, age from its record");
-  assert.ok(t.includes(`ask held: ${M.plainReason({ code: "would_cross" })}`), t);
+  assert.match(t, /bid 38c → 39c, 10 min/, "the previous record's bid is known, so the move story shows");
+  assert.match(t, /ask held/);
+  assert.ok(!t.includes(M.plainReason({ code: "would_cross" })), "the plain reason is not printed in the cell");
+  const titles = []; walk(cell, (n) => { if (n.attrs?.title) titles.push(n.attrs.title); });
+  assert.ok(titles.includes(M.plainReason({ code: "would_cross" })), "the reason is the held mark's hover title");
+});
+
+test("M5b: with no previous record of that side there is no move story, only the age", () => {
+  const cell = rowCell(ctxFor(status({ our_bid: 380000 }), "PAPER", [rows[0], rows[1]]));
+  assert.match(textOf(cell), /bid, 20 min/);
+  assert.ok(!/→/.test(textOf(cell)));
+});
+
+test("M5b: the OUR ORDERS flap is ONE price (the bid; only an ask live shows the ask); the other side stays in the caption", () => {
+  const both = rowCell(ctxFor(status({ our_bid: 390000, our_ask: 450000 }), "PAPER", [rows[0], rows[1], { seq: 3, rec: { ...rows[2].rec, why: undefined, code: "quote", a: 45 } }]));
+  const t = textOf(both);
+  assert.ok(t.startsWith("39c"), t);
+  assert.match(t, /ask 42c → 45c, 10 min/);
+  const askOnly = textOf(rowCell(ctxFor(status({ our_bid: null, our_ask: 450000 }), "PAPER", [rows[0], { seq: 2, rec: { ...rows[1].rec, b: undefined, a: 45 } }])));
+  assert.ok(askOnly.startsWith("45c"), askOnly);
+});
+
+test("M5b: design wording: time flap hours:minutes, no sell offers, no buy offers, Seed ring, N more", () => {
+  const ctx = ctxFor();
+  D.resetFlapMemory();
+  const full = textOf(V.renderBoard(ctx));
+  assert.match(full, /14:10(?!:)/);
+  assert.ok(!/14:10:00/.test(full), "hours and minutes only in the time flap");
+  assert.match(full, /no sell offers/);
+  assert.ok(!/ask none/.test(full));
+  assert.match(full, /Seed/);
+  assert.match(full, /1 more/);
+  assert.ok(!/earlier/.test(full));
+  D.resetFlapMemory();
+  const none = textOf(V.renderBoard(ctxFor(status({ best_bid: null, best_ask: 500000 }))));
+  assert.match(none, /no buy offers/);
+  assert.match(none, /best sell offer 50c/);
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  assert.match(/\.board \.seedtag\s*\{([^}]*)\}/.exec(css)[1], /border-radius:\s*999px/);
 });
 
 test("M5: the age comes from the record that placed the standing price", () => {

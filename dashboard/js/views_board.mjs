@@ -45,7 +45,7 @@ function boardRow(ctx, row, selected) {
   const kind = rec ? kindWord(rec.k) : "NONE YET";
   const noData = h("span", { class: "nodata" }, "no data yet");
   const ours = row.pulled ? flapOf("WITHDRAWN", "s", true, `r:${row.market}:o`)
-    : row.ourBid !== null || row.ourAsk !== null ? flapOf(`${row.ourBid !== null ? `B ${row.ourBid}` : ""}${row.ourBid !== null && row.ourAsk !== null ? " " : ""}${row.ourAsk !== null ? `A ${row.ourAsk}` : ""}`, "s", false, `r:${row.market}:o`)
+    : row.ourBid !== null || row.ourAsk !== null ? flapOf(`${row.ourBid !== null ? row.ourBid : row.ourAsk}c`, "s", false, `r:${row.market}:o`) // one price, as the design: the bid; with only an ask live, the ask
     : row.hasStatus ? h("span", { class: "nodata" }, "no order") : noData;
   const more = ctx.run.decisions.filter((x) => x.rec.m === row.market).length - 1;
   const nowMs = ctx.nowMs ?? Date.now();
@@ -60,16 +60,16 @@ function boardRow(ctx, row, selected) {
   },
     h("div", { class: "cell" }, flapOf(ticker(row.title, row.market), "s", false, `r:${row.market}:t`), h("span", { class: "sub", title: name }, name)),
     h("div", { class: "cell" },
-      row.venueBid !== null ? live(h("span", {}, flapOf(`${row.venueBid}c`, "s", false, `r:${row.market}:vb`), row.seed ? h("span", { class: "seedtag" }, "seed") : null)) : (row.hasStatus ? h("span", { class: "nodata" }, "no bid") : noData),
-      h("span", { class: "sub" }, row.hasStatus ? `ask ${row.venueAsk !== null ? `${row.venueAsk}c` : "none"}${asOfTxt}` : "")),
+      row.venueBid !== null ? live(h("span", {}, flapOf(`${row.venueBid}c`, "s", false, `r:${row.market}:vb`), row.seed ? h("span", { class: "seedtag", title: "Seed order: Prism\u2019s own" }, "Seed") : null)) : (row.hasStatus ? h("span", { class: "nodata" }, "no buy offers") : noData),
+      h("span", { class: "sub" }, row.hasStatus ? `${row.venueAsk !== null ? `best sell offer ${row.venueAsk}c` : "no sell offers"}${asOfTxt}` : "")),
     h("div", { class: "cell" },
       row.fair !== null ? live(flapOf(`${row.fair}c`, "s", false, `r:${row.market}:f`)) : h("span", { class: "nodata" }, "no fair price"),
       h("span", { class: "sub" }, row.fair !== null && row.u !== null ? `give or take ${cents(row.u)}${asOfTxt}` : "")),
     h("div", { class: "cell" }, live(ours),
-      h("span", { class: "sub ocap" }, caption.length ? [...caption.flatMap((c, i) => [i ? " \u00b7 " : null, h("span", { class: c.held ? "m-held" : "m-off" }), c.text]), asOfTxt] : "")),
+      h("span", { class: "sub ocap" }, caption.length ? [...caption.flatMap((c, i) => [i ? " \u00b7 " : null, h("span", { class: c.held ? "m-held" : "m-off", ...(c.title ? { title: c.title } : {}) }), c.held ? h("span", { title: c.title ?? null }, c.text) : c.text]), asOfTxt] : "")),
     h("div", { class: "cell" }, flapOf(kind, "s", rec ? ACCENT_KINDS.has(rec.k) : false, `r:${row.market}:d`, rec ? NEUTRAL_KINDS.has(rec.k) : false),
-      h("span", { class: "sub" }, rec ? `${rec.code ?? ""}${more > 0 ? `  +${more} earlier` : ""}` : "")),
-    h("div", { class: "cell" }, d ? flapOf(fmtTime(rec.t), "xs", false, `r:${row.market}:time`) : null),
+      h("span", { class: "sub" }, rec ? `${rec.code ?? ""}${more > 0 ? `  ${more} more` : ""}` : "")),
+    h("div", { class: "cell" }, d ? flapOf(fmtTime(rec.t).slice(0, 5), "xs", false, `r:${row.market}:time`) : null),
     recordCell(ctx, d),
     h("div", { class: "cell" }, rec?.tx ? [h("span", { style: "font-size:12.5px;font-weight:600" }, h("span", { class: "m-on" }), "on Hedera"), link(hashscanTx(ctx, rec.tx), "HashScan", { style: "font-size:12px" })] : null));
   return el;
