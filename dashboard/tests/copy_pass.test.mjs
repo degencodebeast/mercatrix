@@ -41,7 +41,7 @@ test("31 copy: the pulled state reads Withdrawn, never Pulled or Canceled", () =
 
 test("31 copy: home line by mode, footer tokens, judge try line, no spec id on Proof", () => {
   assert.ok(src("home.mjs").includes('`It prices Prism markets from bigger markets, places or refuses orders on its own, and records every decision ${live ? "on Hedera" : "in a PAPER log"}.`'));
-  assert.ok(src("home.mjs").includes("EXPERIMENTAL · NOT_PROVEN_EDGE") && src("app.mjs").includes("EXPERIMENTAL · NOT_PROVEN_EDGE"));
+  assert.ok(src("home.mjs").includes("tokenPills()") && src("footer.mjs").includes("TOKENS") && src("dom.mjs").includes("NOT_PROVEN_EDGE"));
   assert.ok(src("views_panels.mjs").includes("This test cannot place orders."));
   assert.ok(!/R48\)/.test(src("views_panels.mjs").replace(/^\/\/.*$/gm, "")), "no (R48) on the page");
   assert.ok(!/\bLLM\b/.test(src("views_ask.mjs").split("\n").filter((l) => l.includes("ASK_LABEL =")).join("")));

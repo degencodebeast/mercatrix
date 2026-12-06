@@ -18,7 +18,9 @@ test("home example line: the real Prism and Polymarket 60k pair, with the Dec 16
 });
 
 test("home keeps the exact tokens and the one-line subline", () => {
-  assert.ok(home.includes("EXPERIMENTAL · NOT_PROVEN_EDGE"));
+  const dom = readFileSync(new URL("../js/dom.mjs", import.meta.url), "utf8");
+  assert.ok(dom.includes('TOKENS = "EXPERIMENTAL \\u00b7 NOT_PROVEN_EDGE"'), "the exact tokens live in one place");
+  assert.ok(home.includes("tokenPills()") && home.includes("renderFooter"), "the home header and footer use them");
   assert.ok(home.includes("It prices Prism markets from bigger markets, places or refuses orders on its own, and records every decision"));
   assert.ok(home.includes("record count unavailable"));
 });

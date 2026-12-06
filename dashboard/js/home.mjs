@@ -2,6 +2,7 @@
 import { h, link, flap, counterFlap, tokenPills } from "./dom.mjs";
 import { createController } from "./controller.mjs";
 import { renderRunPanel } from "./run_panel.mjs";
+import { renderFooter } from "./footer.mjs";
 import { splitRun, hashscanBase, pipelineFor, PIPELINE, staleness } from "./model.mjs";
 
 const cfg = window.MX_CONFIG;
@@ -61,8 +62,7 @@ function view(data) {
             h("small", {}, `${i + 1} ${c.tag}`), c.step, c.result ? h("small", {}, `${MARK[c.status]} ${c.result}`) : null))))),
       renderRunPanel({ repoUrl: cfg.REPO_URL }),
       data.errors?.length ? h("p", { class: "small", style: "margin-top:14px" }, `Read problem: ${data.errors[0]}`) : null),
-    h("footer", { class: "site" }, h("span", {}, "Built on Hedera"), cfg.REPO_URL ? link(cfg.REPO_URL, "Repo") : h("span", {}, "Repo link not set"),
-      h("span", {}, `${live ? "Live" : "PAPER"} data`), h("span", {}, "EXPERIMENTAL · NOT_PROVEN_EDGE")));
+    renderFooter({ cfg, run }));
 }
 
 const app = document.getElementById("app");

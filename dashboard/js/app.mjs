@@ -1,6 +1,7 @@
 // /board: header on every view, then the view the hash names. Polls the agent every 10 s (the default tick).
 import { h, link, keepOpen, redrawKeeping, scrollToNow } from "./dom.mjs";
 import { renderHeader } from "./header.mjs";
+import { renderFooter } from "./footer.mjs";
 import { createController } from "./controller.mjs";
 import { splitRun, boardRows, parseRec, pickRecord, staleness, parseLocation, redrawKey, needsRedraw } from "./model.mjs";
 import { renderBoard, renderLadders, renderReceiptsList, renderReceipt, setLive, refreshTimeline } from "./views_board.mjs";
@@ -78,9 +79,7 @@ async function render() {
   else if (view === "receipts" && cardSeq !== null) content = ctx.selRec ? h("div", {}, h("p", { class: "small" }, link("#receipts", "All receipts")), renderReceipt(ctx, { detailOnly: false })) : h("p", { class: "banner", role: "status" }, "no such record");
   else if (view === "receipts") content = renderReceiptsList(ctx);
   else content = h("div", {}, renderBoard(ctx), renderAsk(ctx));
-  body.append(content, h("footer", { class: "site" }, h("span", {}, "Built on Hedera"), cfg.REPO_URL ? link(cfg.REPO_URL, "Repo") : h("span", {}, "Repo link not set"),
-    h("span", {}, `${cfg.MODE === "LIVE" ? "Live" : "PAPER"} data`), h("span", {}, "EXPERIMENTAL · NOT_PROVEN_EDGE"),
-    h("span", {}, "No edge is proven. This page shows decisions, not profit.")));
+  body.append(content, renderFooter({ cfg, run: ctx.run }));
   const hdr = h("div", { class: "wrap" }, headerEl(ctx));
   lastKey = redrawKey(view, data, ctx.stale.stale);
   const sameView = drawnView === view;

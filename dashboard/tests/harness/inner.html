@@ -7,6 +7,7 @@ import * as M from "../../js/model.mjs";
 import { renderBoard, renderReceiptsList, renderLadders } from "../../js/views_board.mjs";
 import { renderAsk } from "../../js/views_ask.mjs";
 import { renderHeader } from "../../js/header.mjs";
+import { renderFooter } from "../../js/footer.mjs";
 const q = new URLSearchParams(location.search);
 const view = q.get("v") ?? "board", stress = q.get("stress") === "1";
 const rows = await (await fetch("../fixtures/paper_records_real.json")).json();
@@ -24,5 +25,6 @@ const hd = Object.assign(document.createElement("div"), { className: "wrap" });
 hd.append(renderHeader(ctx, "board", last - 3600000, last + 2000));
 document.getElementById("app").prepend(hd);
 if (view === "board") m.append(renderBoard(ctx), renderAsk(ctx.cfg)); else if (view === "receipts") m.append(renderReceiptsList(ctx)); else m.append(renderLadders(ctx));
+document.getElementById("app").append(Object.assign(document.createElement("div"), { className: "wrap" })); document.getElementById("app").lastChild.append(renderFooter({ cfg: ctx.cfg, run }));
 document.documentElement.setAttribute("data-ready", "1");
 </script></body></html>
