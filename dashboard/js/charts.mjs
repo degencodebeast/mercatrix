@@ -266,7 +266,7 @@ export function ladderView(row, { auto = false, wide = false, nowMs = Date.now()
 }
 
 // Right-edge labels: keep each one LABEL_GAP below the last (12f S1), then pull the stack back up if it ran past `max`.
-const LABEL_GAP = 14;
+const LABEL_GAP = 22; // a chip is 18 units tall
 function spreadLabels(labels, min, max) {
   const out = labels.map((l) => ({ ...l })).sort((a, b) => a.y - b.y);
   out.forEach((l, i) => { l.y = Math.max(l.y, i === 0 ? min : out[i - 1].y + LABEL_GAP); });
@@ -523,13 +523,13 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
       const cx0 = Math.min(Math.max(x(first.ms) - 6, L), R - cw - 4), cy0 = y(first.price) + 8;
       g.push(s("rect", { class: "tl-seedchip", x: cx0, y: cy0, width: cw, height: 18, rx: 1 }, s("title", {}, venueWord)), s("text", { class: "tl-seedchip-text", x: cx0 + cw / 2, y: cy0 + 13, "text-anchor": "middle" }, word));
       obst.push({ x: cx0, y: cy0, w: cw, h: 18 });
-      const ow = "OTHER BUYERS".length * 7.4;
-      g.push(s("text", { class: "tl-other-label", x: R - 4 - ow, y: y(own[own.length - 1].price) - 10 }, "OTHER BUYERS"));
-      obst.push({ x: R - 4 - ow, y: y(own[own.length - 1].price) - 20, w: ow, h: 12 });
+      const ow = "OTHER BUYERS".length * 8.6; // bold, letter-spaced
+      g.push(s("text", { class: "tl-other-label", x: R - 12, y: y(own[own.length - 1].price) - 12, "text-anchor": "end" }, "OTHER BUYERS"));
+      obst.push({ x: R - 12 - ow, y: y(own[own.length - 1].price) - 22, w: ow, h: 12 });
     }
   }
   edge.push({ y: B - 2, text: `venue best ask: ${typeof venue?.venueAsk === "number" ? cents(venue.venueAsk) : "none"}` });
-  if (lastF) edge.push({ y: y(lastF.f) + 4, text: `FAIR ${cents(lastF.f)}${lastF.u !== undefined ? ` ± ${cents(lastF.u)}` : ""}`, style: `fill:${INK};font-weight:700` });
+  if (lastF) edge.push({ y: y(lastF.f) + 4, text: `FAIR ${cents(lastF.f)}${lastF.u !== undefined ? ` ± ${cents(lastF.u)}` : ""}`, style: "fill:var(--fair);font-weight:700", chip: true });
   // marks under the axis: "start" and "you opened the page", in lanes so their words never meet
   const axMarks = axisMarks({ t0, nowMs, openedMs: opts.openedMs, startMs: opts.startMs });
   const placedMarks = layoutLabels(axMarks.map((m, i) => ({ id: i, x: x(m.ms), text: m.text, cls: m.kind })), { width: R }); // the words stay left of the NOW edge: the depth note and the NOW label are there
@@ -543,7 +543,10 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     const rows = [...edge].sort((a, b) => a.y - b.y);
     edgeRows = rows.length;
     rows.forEach((e, i) => g.push(s("text", { class: "tl-edgerow", x: L, y: AX + markH + 18 + i * 15, ...(e.style ? { style: e.style } : {}) }, e.text)));
-  } else for (const { y: ly, text, style } of spreadLabels(edge, TOP + 4, B + 8)) g.push(s("text", { x: R + LBL, y: ly, ...(style ? { style } : {}) }, text));
+  } else for (const { y: ly, text, style, chip } of spreadLabels(edge, TOP + 4, B + 8)) {
+    if (chip) g.push(s("rect", { class: "tl-fairchip", x: R + LBL - 6, y: ly - 13, width: text.length * 7.2 + 12, height: 18, rx: 1 })); // the fair price: a blue outlined chip at the right edge
+    g.push(s("text", { x: R + LBL, y: ly, ...(style ? { style } : {}) }, text));
+  }
 
   // ghost words, now that every line and tile is known: each takes the first spot that touches nothing; one that fits nowhere is left to its line's title
   for (const p of layoutBoxes(ghostItems, obst, { minX: L + 2, maxX: R - 2, minY: TOP - 4, maxY: B + 6 })) {

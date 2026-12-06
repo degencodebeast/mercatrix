@@ -338,7 +338,7 @@ export function renderTimeline(ctx) {
     holding ? h("p", { class: "small tl-holding", "data-holding": "1" }, holding) : null,
     liveNote(st),
     h("p", { class: "note" }, `Tap the chart to read any moment. ${pts.length} record${pts.length === 1 ? "" : "s"} of this market, drawn as ${tiles} marker${tiles === 1 ? "" : "s"}. The time axis is to scale; the right edge is now.`),
-    series.length ? h("p", { class: "note tl-rings-note" }, `The purple rings are the best buy offers this page has read since ${utc(new Date(series[0].ms).toISOString()).slice(0, 5)} UTC. The records do not keep the venue's book, so there is nothing earlier to draw.`) : null);
+    series.length ? h("p", { class: "note tl-rings-note tl-wide" }, `The purple rings are the best buy offers this page has read since ${utc(new Date(series[0].ms).toISOString()).slice(0, 5)} UTC. The records do not keep the venue's book, so there is nothing earlier to draw.`) : null);
 }
 
 // The decision feed: every market, newest first, flap word per row, HashScan per row, new rows marked, filters.

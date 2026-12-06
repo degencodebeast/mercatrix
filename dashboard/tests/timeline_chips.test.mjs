@@ -131,3 +131,25 @@ test("A4: samples that fall on one spot are not a smear of rings: rings are at l
   for (let i = 1; i < xs.length - 1; i++) assert.ok(xs[i] - xs[i - 1] >= 14 - 0.01);
   assert.ok(svg.xhGeom.R - xs[xs.length - 1] < 2, "the newest ring is at the NOW edge");
 });
+
+// ---- A5: the fair price is a blue boxed chip at the right edge ----
+test("A5: FAIR 33c ± 5c sits in a blue outlined chip at the right edge; the chip holds its text and covers no other text", () => {
+  const svg = draw({ depth: { fair: { fair: 0.33, u: 0.05 }, book: { bids: [], asks: [] } } }), W = Number(svg.attrs.viewBox.split(" ")[2]);
+  const chip = all(svg, (n) => n.tag === "rect" && n.attrs.class === "tl-fairchip")[0];
+  const text = all(svg, (n) => n.tag === "text" && /^FAIR /.test(textOf(n)))[0];
+  assert.ok(chip && text && textOf(text) === "FAIR 33c ± 5c");
+  const cx = Number(chip.attrs.x), cw = Number(chip.attrs.width), cy = Number(chip.attrs.y), ch = Number(chip.attrs.height);
+  assert.ok(Number(text.attrs.x) >= cx && Number(text.attrs.x) + textOf(text).length * 7.2 <= cx + cw + 1 && Number(text.attrs.y) > cy && Number(text.attrs.y) < cy + ch, "the text is inside the chip");
+  assert.ok(cx > svg.xhGeom.R && cx + cw <= W, "right of the NOW edge, inside the drawing");
+  for (const o of all(svg, (n) => n.tag === "text" && n !== text && Number(n.attrs.x) > svg.xhGeom.R && !/depth-cap/.test(n.attrs.class ?? ""))) assert.ok(Number(o.attrs.y) - 10 >= cy + ch || Number(o.attrs.y) + 2 <= cy, `"${textOf(o)}" meets the fair chip`);
+  assert.match(css, /svg \.tl-fairchip \{[^}]*stroke: var\(--fair\)/);
+});
+
+test("A4: the OTHER BUYERS word ends clear of the NOW edge; the rings note is shown with the wide drawing only", async () => {
+  const svg = drawV(), g = svg.xhGeom;
+  const t = all(svg, (n) => n.tag === "text" && textOf(n) === "OTHER BUYERS")[0];
+  assert.equal(t.attrs["text-anchor"], "end");
+  assert.ok(Number(t.attrs.x) <= g.R - 8, "ends at least 8 units left of the edge");
+  const src = readFileSync(new URL("../js/views_board.mjs", import.meta.url), "utf8");
+  assert.match(src, /tl-rings-note tl-wide/);
+});

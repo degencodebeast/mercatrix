@@ -409,3 +409,4 @@ svg .tl-chip-text { font-size: 11px; font-weight: 700; fill: #15171A; } svg .tl-
 svg .tl-other-line { stroke: var(--book); stroke-width: 1.5; } svg .tl-other-ring { fill: var(--paper); stroke: var(--book); stroke-width: 2; }
 svg .tl-seedchip { fill: var(--paper); stroke: var(--book); stroke-width: 1.5; stroke-dasharray: 4 3; } svg .tl-seedchip-text { font-size: 11px; font-weight: 700; fill: var(--book); }
 svg .tl-other-label { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; fill: var(--book); }
+svg .tl-fairchip { fill: var(--paper); stroke: var(--fair); stroke-width: 1.5; } /* Batch 6 A5: the fair price as a blue boxed chip */
