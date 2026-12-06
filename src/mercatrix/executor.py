@@ -50,7 +50,7 @@ from mercatrix.domain import (
 from mercatrix.ledger import PlaceRefused
 from mercatrix.records import EV_FIELD_OVERHEAD, WHY_MAX_BYTES, cut_encoded, encoded_len
 from mercatrix.risk import stop_pending
-from mercatrix.venue.prism_orders import OrderNotSent, PrismOrders, is_pending_reason
+from mercatrix.venue.prism_orders import OrderNotSent, PrismOrders, is_pending_reason, scrub_reason
 
 if TYPE_CHECKING:
     from mercatrix.ledger import OrderLedger
@@ -105,6 +105,7 @@ class Executor:
         self.sleep: Callable[[float], None] = sleep or time.sleep
         self._sent: list[tuple[Decision, Decision]] = []  # (as decided, as sent) for as_sent()
         self._halts: list[tuple[CauseTag, str]] = []
+        self._place_lines: list[str] = []  # ticket 35: one terminal line per REJECTED place, drained by the agent
         self._cancel_note: str | None = None  # the first unconfirmed cancel of this apply(): status and reason
 
     # --- decisions ----------------------------------------------------------------------------
@@ -235,6 +236,10 @@ class Executor:
                 in_flight = intent  # gate L-c: from the send on the order may rest, even if place() is interrupted
                 r = self._place(intent, d.market, leg)
                 self.ledger.on_submit(intent, r, self.clock())
+                if r.status == "REJECTED":
+                    self._place_lines.append(
+                        f"place REJECTED {str(d.market)[-8:]} {leg.side} {leg.yes / 10_000:g}c: "
+                        f"{_printable(r.reason) or 'no reason given'}")
                 results.append(r)
                 if r.status != "ACCEPTED":
                     fail = "leg_rejected" if r.status == "REJECTED" else "leg_unknown"
@@ -261,8 +266,8 @@ class Executor:
     def _place(self, intent: IntentId, market: MarketId, leg: _Leg) -> SubmitResult:
         try:
             return self.orders.place(intent, market, leg.side, leg.price, leg.shares)
-        except OrderNotSent:
-            return SubmitResult(intent=intent, tx=None, status="REJECTED")
+        except OrderNotSent as e:  # our own refusal: nothing was sent; keep its (scrubbed) text as the reason
+            return SubmitResult(intent=intent, tx=None, status="REJECTED", reason=scrub_reason(str(e)))
         except Exception:  # noqa: BLE001 - the order may have left: unknown, never retried blind (R24)
             return SubmitResult(intent=intent, tx=None, status="UNKNOWN")
 
@@ -341,6 +346,11 @@ class Executor:
             if r is not None:
                 self.ledger.on_cancel_result(i, r, self.clock())
 
+    def take_place_lines(self) -> list[str]:
+        """The terminal lines for REJECTED places since the last call (drained once)."""
+        out, self._place_lines = self._place_lines, []
+        return out
+
     def take_halts(self) -> list[tuple[CauseTag, str]]:
         """HALTs the executor asks for (drained once). The agent turns each into risk.halt and a `state` record."""
         out, self._halts = self._halts, []
@@ -367,6 +377,11 @@ class Executor:
     def login(self) -> None:
         """R123: Prism login; the JWT stays in the order client's memory."""
         self.orders.login()
+
+
+def _printable(text: str | None, limit: int = 300) -> str:
+    """A server or refusal text for a log line: printable characters only, one line, cut to `limit`."""
+    return " ".join("".join(c if c.isprintable() else " " for c in (text or "")).split())[:limit]
 
 
 def _hold(d: Decision, code: str) -> Decision:

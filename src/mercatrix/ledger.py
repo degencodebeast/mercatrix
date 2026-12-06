@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from mercatrix.policy import Policy
     from mercatrix.store import Store
 
+ACK_REASON_MAX = 300  # chars of a not-accepted reason kept in `order_ack` (ticket 35)
 SHARE_TOL = 1  # R128: the venue rounds positions to whole micro-shares; sizes are exact integers (R129)
 
 # R15 (Q1): status ranks PENDING_CREATE = UNKNOWN_SUBMIT < OPEN < PARTIAL < PENDING_CANCEL < finished. The
@@ -344,9 +345,12 @@ class OrderLedger:
         """ACCEPTED -> OPEN; REJECTED -> FAILED (the only way to FAILED, R18); UNKNOWN -> UNKNOWN_SUBMIT (R24).
         The ack latency is measured from the local send time (R17)."""
         o = self._orders[intent]
-        self.store.append(StoreEvent("order_ack", now, {
+        ack: dict[str, object] = {
             "intent": intent, "status": r.status, "tx": r.tx, "latency_ms": _ms(now, o.created_at),
-        }))
+        }
+        if r.reason and r.status != "ACCEPTED":  # ticket 35: why the venue (or we) did not accept; already scrubbed
+            ack["reason"] = r.reason[:ACK_REASON_MAX]
+        self.store.append(StoreEvent("order_ack", now, ack))
         early = o.state in (OrderState.PENDING_CREATE, OrderState.UNKNOWN_SUBMIT)
         if r.status == "ACCEPTED":
             state = OrderState.OPEN if early else o.state  # a read may have moved it on already

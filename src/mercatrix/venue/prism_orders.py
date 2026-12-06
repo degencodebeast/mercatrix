@@ -160,6 +160,11 @@ def _clean(text: str) -> str:
     return out[:_REASON_MAX]
 
 
+def scrub_reason(text: str) -> str:
+    """A refusal text of ours for a reason field: printable, one line, token-shaped runs redacted, cut short."""
+    return _clean(text)
+
+
 def classify_with_reason(r: httpx.Response) -> tuple[str, w.StdResponse | None, str | None]:
     """HTTP + gRPC-web reply -> ACCEPTED / REJECTED / UNKNOWN, the StdResponse when there is one, and a reason
     (None for ACCEPTED). The reason holds status codes and the server's own message text; never a header

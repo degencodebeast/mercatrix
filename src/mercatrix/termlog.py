@@ -89,3 +89,8 @@ class TermPrinter:
         rec = json.loads(raw)
         self.stream.write(format_line(rec, sequence, self.paper, self.color) + "\n")
         self.stream.flush()
+
+    def note(self, text: str) -> None:
+        """One plain line that is not a record (ticket 35: a REJECTED place). Printable characters only."""
+        self.stream.write(clean(text, 400) + "\n")
+        self.stream.flush()

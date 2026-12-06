@@ -506,6 +506,8 @@ class Agent:
             raise
         for mk, rid in ready.items():
             self.ledger.reprice_finished(mk, rid, self._reprice_outcome(mk, decisions, final, sent), now)
+        for line in getattr(self.ex, "take_place_lines", list)():  # ticket 35: why a place was REJECTED
+            self._emit_note(line)
         for cause, detail in self.ex.take_halts():  # R13 (gate M1): a failed cancel after a leg error
             changes += _some(self.risk.halt(cause, detail))
 
@@ -643,6 +645,20 @@ class Agent:
                 self._print_warned = True
                 _LOG.warning("terminal line not printed (%s); the agent goes on", type(e).__name__)
             if isinstance(e, (OSError, ValueError)):  # closed or broken stream: stop trying
+                self.line_printer = None
+
+    def _emit_note(self, text: str) -> None:
+        """Ticket 35: one plain line (no record) through the same guarded printer; a printer without `note` skips it."""
+        note = getattr(self.line_printer, "note", None)
+        if note is None:
+            return
+        try:
+            note(text)
+        except Exception as e:  # noqa: BLE001 - a print must never change a tick (a closed stdout included)
+            if not self._print_warned:
+                self._print_warned = True
+                _LOG.warning("terminal line not printed (%s); the agent goes on", type(e).__name__)
+            if isinstance(e, (OSError, ValueError)):
                 self.line_printer = None
 
     def _status(
