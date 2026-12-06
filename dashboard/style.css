@@ -401,3 +401,7 @@ svg .ld-zone { fill: var(--zone); }
 .tl .tl-markword { font-size: 11px; fill: var(--ink2); }
 .tl .tl-markword.opened { font-weight: 600; fill: var(--ink); }
 .tl .depth-seed { fill: none; stroke: var(--book); stroke-width: 2; }
+
+/* Batch 6 A3: our order as a chip on its line (the design): brown filled with dark text, and an outlined age chip */
+svg .tl-chip-ours { fill: var(--ours); stroke: none; } svg .tl-chip-age { fill: var(--paper); stroke: var(--ours); stroke-width: 1.5; }
+svg .tl-chip-text { font-size: 11px; font-weight: 700; fill: #15171A; } svg .tl-chip-agetext { font-size: 11px; font-weight: 700; fill: var(--ink); }

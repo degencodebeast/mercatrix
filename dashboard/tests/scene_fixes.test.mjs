@@ -30,14 +30,14 @@ const pt = (i, o = {}) => ({ seq: i, t: `2026-12-05T14:0${i}:00Z`, kind: "quote"
 test("S1: our bid 6c and venue best ask: none do not overlap", () => {
   const svg = timelineSvg([pt(1, { b: 6 }), pt(2, { b: 6 })], { venueBid: undefined, venueAsk: undefined }, null);
   const labels = rightLabels(svg);
-  assert.equal(labels.length, 3); // our bid, the fair tag, venue best ask
+  assert.equal(labels.length, 2); // the fair tag, venue best ask (our bid is a chip on its line now)
   assertNoOverlap(labels);
 });
 
 test("S1: bid, ask, venue bid and venue ask all at nearly the same price stay apart", () => {
   const svg = timelineSvg([pt(1, { b: 6, a: 7 }), pt(2, { b: 6, a: 7 })], { venueBid: 6, venueAsk: 7 }, null);
   const labels = rightLabels(svg);
-  assert.equal(labels.length, 5); // our bid, our ask, the fair tag, venue best bid, venue best ask
+  assert.equal(labels.length, 3); // the fair tag, venue best bid, venue best ask (our bid and ask are chips on their lines now)
   assertNoOverlap(labels);
 });
 

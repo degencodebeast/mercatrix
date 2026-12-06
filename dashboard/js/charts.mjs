@@ -464,7 +464,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     g.push(s("circle", { "data-fair-now": "1", cx: endX, cy: y(liveFair.f), r: 3, style: "fill:var(--fair)" }, s("title", {}, "Fair price now, from the agent's status. No record line leads to it.")));
   }
 
-  const edge = [];
+  const edge = [], chips = [];
   const orderGroup = (name, sd) => {
     const grp = s("g", { "data-order": name });
     for (const seg of sd.segments) {
@@ -474,7 +474,9 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     if (sd.standing) {
       const st = sd.standing, age = nowMs - st.sinceMs;
       grp.append(s("title", {}, `our ${name} ${cents(st.price)}: standing ${Math.round(age / 60000)} min · repriced ${st.repriced}× · ${opts.mode === "LIVE" ? "HCS" : "record"} #${st.seq}`));
-      edge.push({ y: y(st.price) + 4, text: `OUR ${name.toUpperCase()} ${cents(st.price)} · ${ageText(age)}`, style: `fill:${INK};font-weight:600` });
+      const word = `OUR ${name.toUpperCase()} ${cents(st.price)}`, ageWord = ageText(age);
+      if (narrow) edge.push({ y: y(st.price) + 4, text: `${word} \u00b7 ${ageWord}`, style: `fill:${INK};font-weight:600` });
+      else chips.push({ name, price: st.price, word, ageWord });
     }
     g.push(grp);
     for (const gh of sd.ghosts) {
@@ -490,6 +492,21 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   };
   orderGroup("bid", orders.bid);
   orderGroup("ask", orders.ask);
+  // our orders as chips on their lines, right end: a brown chip with the order and an outlined age chip; chips of two close lines step apart
+  const CHIP_H = 18, CHIP_CW = 7.2;
+  const chipBoxes = [];
+  for (const c of chips.sort((a, b) => y(a.price) - y(b.price))) {
+    const aw = c.ageWord.length * CHIP_CW + 10, ow = c.word.length * CHIP_CW + 12;
+    let cy = y(c.price) - CHIP_H / 2;
+    while (chipBoxes.some((q) => cy < q.y + CHIP_H + 2 && q.y < cy + CHIP_H + 2)) cy += CHIP_H + 2;
+    chipBoxes.push({ y: cy });
+    const ax = R - 4 - aw, ox = ax - 3 - ow;
+    g.push(s("rect", { class: "tl-chip tl-chip-ours", x: ox, y: cy, width: ow, height: CHIP_H, rx: 1 }, s("title", {}, `${c.word}, standing ${c.ageWord}`)),
+      s("text", { class: "tl-chip-text", x: ox + ow / 2, y: cy + 13, "text-anchor": "middle" }, c.word),
+      s("rect", { class: "tl-chip tl-chip-age", x: ax, y: cy, width: aw, height: CHIP_H, rx: 1 }),
+      s("text", { class: "tl-chip-agetext", x: ax + aw / 2, y: cy + 13, "text-anchor": "middle" }, c.ageWord));
+    obst.push({ x: ox, y: cy, w: R - 4 - ox, h: CHIP_H });
+  }
   if (typeof venue?.venueBid === "number") {
     g.push(s("line", { x1: L, x2: R, y1: y(venue.venueBid), y2: y(venue.venueBid), "stroke-width": 1.5, style: `stroke:${INK2}` }));
     obst.push({ x: L, y: y(venue.venueBid) - 1.5, w: R - L, h: 3 });

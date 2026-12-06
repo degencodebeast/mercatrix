@@ -66,8 +66,7 @@ test("25-i2: markers carry the word and the seq", () => {
 
 test("25-i2: our orders are labelled lines with their age; the fair price has a tag at the right edge", () => {
   const t = texts(svgOf());
-  assert.ok(t.includes("OUR BID 43c · 9m"), t.join("|"));
-  assert.ok(t.includes("OUR ASK 47c · 9m"));
+  assert.ok(t.includes("OUR BID 43c") && t.includes("OUR ASK 47c") && t.filter((x) => x === "9m").length === 2, t.join("|"));
   assert.ok(t.some((x) => x.startsWith("FAIR 45c")));
 });
 
