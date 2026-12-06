@@ -169,7 +169,7 @@ class Agent:
         self.log = log
         self.line_printer: Callable[[bytes, int | None], None] | None = None  # ticket 27: one terminal line per written record
         self._print_warned = False
-        self._last_printed_seq: int | None = None
+        self._last_written_seq: int | None = None  # the newest sequence any write path got back (receipts only)
         self.store = store
         self.chain = chain
         self.signer = signer
@@ -202,9 +202,11 @@ class Agent:
         if self.policy.mode == "LIVE":
             self.ex.login()  # LIVE: signs the challenge (R123); a failed login raises and the start stops here
         config = self.log.commit_policy(self.policy, self.policy_hash_hex, self.run_id)
+        self._note_written(config)
         self.config_seq = config.sequence if config.status == "SUCCESS" else None
         if config.status == "SUCCESS":
             ident = self.log.commit_identity(self.uaid)  # R47: `identity` right after `config`
+            self._note_written(ident)
             self.identity_seq = ident.sequence if ident.status == "SUCCESS" else None
         try:
             left = self._cancel_all_with_backoff()
@@ -461,8 +463,10 @@ class Agent:
                 raw = self._encode(sent_d, extras) or raw
                 d = sent_d
             if raw is not None:
+                before = self._last_written_seq
                 receipt = self.log.submit(raw, self.policy.net_timeout_s)
-                self._emit_line(raw, receipt)
+                self._emit_line(raw, receipt, before)
+                self._note_written(receipt)
             self._last[d.market] = d
 
         status = self._status(now, markets, books, self.ledger.view())
@@ -556,22 +560,30 @@ class Agent:
         if raw is None and isinstance(r, StateChange):  # M2b: a state record still goes out, with a fixed detail
             raw = self._encode(dataclasses.replace(r, detail=RECORD_ERROR_WHY), extras)
         if raw is not None:
-            self.log.submit(raw, self.policy.net_timeout_s)
+            self._note_written(self.log.submit(raw, self.policy.net_timeout_s))
 
-    def _emit_line(self, raw: bytes, receipt: Any) -> None:
+    def _note_written(self, receipt: Any) -> None:
+        """Ticket 27: remember the newest sequence a write returned, so a dropped Hold (SUCCESS with the sequence of the
+        last written record) is not taken for a new write. Reads the receipt only; never raises; no log call."""
+        try:
+            if receipt.status == "SUCCESS" and receipt.sequence:
+                self._last_written_seq = receipt.sequence
+        except Exception:  # noqa: BLE001 - a bookkeeping slip must never touch a tick
+            return
+
+    def _emit_line(self, raw: bytes, receipt: Any, before: int | None) -> None:
         """Ticket 27: print one line AFTER the record is written. Catch everything, warn once, never fail a tick.
         It reads only the receipt: no new log call. A Hold the R50 filter dropped returns SUCCESS with the sequence of
-        the last written record, which is the one printed last, so the same sequence prints nothing."""
+        the last written record (any record, not only a printed one). `before` is that newest written sequence as it
+        stood before this submit, so the same sequence means nothing new was written."""
         printer = self.line_printer
         if printer is None:
             return
         try:
             seq = receipt.sequence or None
-            if receipt.status != "SUCCESS" or (seq is not None and seq == self._last_printed_seq):
+            if receipt.status != "SUCCESS" or (seq is not None and seq == before):
                 return
             printer(raw, seq)  # a SUCCESS write with no sequence prints "HCS seq ?" (LIVE); never a guessed number
-            if seq is not None:
-                self._last_printed_seq = seq
         except Exception as e:  # noqa: BLE001 - a print must never change a tick (a closed stdout included)
             if not self._print_warned:
                 self._print_warned = True

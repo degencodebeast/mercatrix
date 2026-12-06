@@ -170,7 +170,7 @@ def test_filtered_hold_returns_success_with_the_last_written_sequence(make: str,
 
 def test_success_without_a_sequence_prints_hcs_seq_unknown(tmp_path: Path, no_network: None) -> None:
     """A SUCCESS receipt with sequence None or 0 is a real write: the line says `HCS seq ?`, never a guessed number,
-    and the last printed sequence is left alone."""
+    and the field of the last written sequence is left alone."""
     from mercatrix.hcslog import HcsReceipt
 
     assert format_line({"k": "quote", "m": M}, None, False) == "QUOTE  12345678  HCS seq ?"
@@ -178,10 +178,29 @@ def test_success_without_a_sequence_prints_hcs_seq_unknown(tmp_path: Path, no_ne
     lines: list[str] = []
     with pytest.MonkeyPatch.context() as mp:
         ag = _agent(tmp_path, mp, [_hold("would_cross")], _SpyEx())
-    ag._last_printed_seq = 4
-    ag.line_printer = lambda raw, seq: lines.append(format_line(json.loads(raw), seq, False))
+        ag.line_printer = lambda raw, seq: lines.append(format_line(json.loads(raw), seq, False))
     for seq in (0, None):
-        ag._emit_line(b'{"k":"quote","m":"m1"}', HcsReceipt(sequence=seq, status="SUCCESS"))  # type: ignore[arg-type]
-    ag._emit_line(b'{"k":"quote","m":"m1"}', HcsReceipt(sequence=0, status="UNKNOWN"))
+        ag._emit_line(b'{"k":"quote","m":"m1"}', HcsReceipt(sequence=seq, status="SUCCESS"), 4)  # type: ignore[arg-type]
+    ag._emit_line(b'{"k":"quote","m":"m1"}', HcsReceipt(sequence=0, status="UNKNOWN"), 4)
     assert lines == ["QUOTE  m1  HCS seq ?", "QUOTE  m1  HCS seq ?"]
-    assert ag._last_printed_seq == 4
+    ag._note_written(HcsReceipt(sequence=0, status="SUCCESS"))
+    assert ag._last_written_seq != 0  # an unknown sequence leaves the field alone
+
+
+def test_dropped_hold_after_a_non_decision_write_prints_no_phantom_line(tmp_path: Path, no_network: None) -> None:
+    """rev-27 scenario, real JsonlLog: hold printed #N, a `_submit` record takes #N+1, the identical Hold is dropped and
+    returns #N+1. Exactly one hold line prints. (A record without a market leaves the Hold run alone.)"""
+    from datetime import timedelta
+
+    from mercatrix.records import IdentityRecord
+
+    tmp_path.mkdir(exist_ok=True)
+    got: list[tuple[str, int | None]] = []
+    with pytest.MonkeyPatch.context() as mp:
+        ag = _agent(tmp_path, mp, [_hold("would_cross")], _SpyEx())
+        ag.log._gate._every = timedelta(hours=1)  # type: ignore[attr-defined]
+        ag.line_printer = lambda raw, seq: got.append((json.loads(raw)["k"], seq))
+        ag.tick(NOW)  # the Hold is written and printed
+        ag._submit(IdentityRecord(ag.uaid), {"ri": ag.ri})  # a non-decision record takes the next sequence
+        ag.tick(NOW)  # the identical Hold is dropped by R50: SUCCESS with the sequence of that record
+    assert [k for k, _ in got] == ["hold"]
