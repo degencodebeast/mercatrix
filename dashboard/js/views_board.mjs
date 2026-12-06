@@ -2,7 +2,7 @@
 import { h, flap, link, utc } from "./dom.mjs";
 import {
   shortLine, holdingLine, heldCheck, safetyRows, ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
-  shortMarket, timelinePoints, addVenueSample, plainRefs, causeWord, orderLines, hashscanBase, rowAtRecord, proofSteps, orderCaption,
+  shortMarket, timelinePoints, addVenueSample, plainRefs, causeWord, closeOf, orderLines, hashscanBase, rowAtRecord, proofSteps, orderCaption,
 } from "./model.mjs";
 import { ladderView, timelineSvg, groupMarkers, seedLevelsOf, dayStripSvg, dayLegend } from "./charts.mjs";
 const withClassName = (el, c) => { el.setAttribute("class", c); return el; };
@@ -39,6 +39,21 @@ function recordCell(ctx, d) {
   return h("div", { class: "cell" },
     h("span", { style: "font-weight:700;font-size:14px" }, h("span", { class: "m-hcs" }), `#${d.seq}`),
     url ? link(url, "HashScan", { style: "font-size:12px" }) : h("span", { class: "sub" }, ctx.cfg.MODE === "LIVE" ? "" : "PAPER log"));
+}
+
+// The market header strip (design): the selected market's title, a tab for each market on the board (a click does what a click on its board row does), and when
+// Prism closes it. One market has no tab bar. No close time in the title: none is shown and nothing is said about it.
+function marketStrip(ctx) {
+  const sel = ctx.selRec.rec.m, row = ctx.rows.find((r) => r.market === sel);
+  const title = shortLine(row?.title) ?? `market ${shortMarket(sel)}`, close = closeOf(row?.title);
+  const open = (r) => { location.hash = r.last ? `receipt=${r.last.seq}` : "board"; };
+  const tabs = ctx.rows.length > 1
+    ? h("div", { class: "ms-tabs", role: "tablist", "aria-label": "Choose a market" }, ctx.rows.map((r) => h("button", { type: "button", class: "ms-tab", role: "tab", "aria-selected": r.market === sel ? "true" : "false",
+        title: r.title ?? shortMarket(r.market), onclick: () => open(r) }, ticker(r.title, r.market))))
+    : null;
+  return h("section", { class: "mstrip", "data-strip": "1", "aria-label": "Market" },
+    h("h2", { class: "ms-title" }, title), tabs,
+    close ? h("span", { class: "ms-close" }, "Prism closes ", h("b", {}, close)) : null);
 }
 
 function boardRow(ctx, row, selected) {
@@ -104,6 +119,7 @@ export function renderBoard(ctx) {
   if (ctx.selRec) {
     const card = renderEventCard(ctx);
     if (card) root.append(card);
+    root.append(marketStrip(ctx));
     root.append(renderDecision(ctx));
     root.append(renderTimeline(ctx));
   }

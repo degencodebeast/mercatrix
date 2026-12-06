@@ -75,6 +75,14 @@ export const CAUSE_WORDS = {
 };
 export const causeWord = (tag) => (tag === undefined || tag === null ? "none" : CAUSE_WORDS[tag] ?? String(tag));
 
+// When Prism closes a market, from the resolution date its own title names ("... on December 16, 2026 at 18:00:00 UTC"): "Dec 16, 18:00 UTC". null when the
+// title has no full date and time; nothing is guessed.
+const CLOSE_MONTHS = { january: "Jan", february: "Feb", march: "Mar", april: "Apr", may: "May", june: "Jun", july: "Jul", august: "Aug", september: "Sep", october: "Oct", november: "Nov", december: "Dec" };
+export function closeOf(title) {
+  const m = /\b(January|February|March|April|May|June|July|August|September|October|November|December) (\d{1,2}), \d{4} at (\d{1,2}:\d{2})(?::\d{2})? UTC/i.exec(String(title ?? ""));
+  return m ? `${CLOSE_MONTHS[m[1].toLowerCase()]} ${Number(m[2])}, ${m[3].padStart(5, "0")} UTC` : null;
+}
+
 // A reference id in plain words: "price_model:SAUCE:SAUCE-USD@2026-12-16T18:00Z" reads "SAUCE price model". Text layer only: the record and the mirror keep the id.
 // The scheduled event a record's text starts with (ticket 20: `event "test event" +5.0c; ...`) reads "Scheduled event (test): spread +5.0c".
 export const plainRefs = (text) => String(text ?? "").replace(/price_model:([A-Za-z0-9._-]+):[^\s,;()]*/g, "$1 price model")

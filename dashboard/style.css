@@ -428,3 +428,12 @@ svg .day-sel { fill: none; stroke: var(--ink); stroke-width: 2; }
 .tile-flap { display: flex; align-items: center; gap: 6px; height: 18px; white-space: nowrap; font-size: 12px; font-weight: 700; color: var(--ink); } .tile-flap .tile-rest { font-weight: 600; }
 .tile-fo { overflow: visible; }
 .flap.ours .tile { color: var(--flap-ours); } .flap.book .tile { color: var(--flap-book); } /* Batch 6 A7: the board row as the design: ours amber, fair blue, a Seed best offer purple */
+/* The market header strip (design): title, market tabs, when Prism closes it */
+.mstrip { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; border-top: 3px solid var(--ink); padding-top: 10px; margin: 18px 0 14px; }
+.ms-title { margin: 0; font-size: 24px; font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+.ms-tabs { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.ms-tab { appearance: none; background: none; border: 0; border-bottom: 3px solid transparent; padding: 2px 0; font: inherit; font-size: 13.5px; color: var(--ink2); cursor: pointer; }
+.ms-tab[aria-selected="true"] { font-weight: 700; color: var(--ink); border-bottom: 3px solid var(--ink); }
+.ms-tab:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ms-close { margin-left: auto; font-size: 12.5px; color: var(--ink2); } .ms-close b { color: var(--ink); }
+@media (max-width: 639px) { .ms-title { font-size: 20px; } .ms-close { margin-left: 0; } }
