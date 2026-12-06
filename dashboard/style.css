@@ -215,10 +215,12 @@ footer.site { margin: 40px 0 24px; padding-top: 10px; border-top: 1px solid var(
 .home .one { font-size: 18px; line-height: 1.4; max-width: 760px; margin: 14px 0 20px; }
 .home .cta { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: center; margin-bottom: 26px; }
 .home .count { font-size: 15px; font-weight: 600; }
-.home .grid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 26px 40px; align-items: start; }
-@media (max-width: 800px) { .home .grid { grid-template-columns: 1fr; } }
-.home .pipe-mini { display: flex; flex-wrap: wrap; gap: 6px 4px; align-items: stretch; }
-.home .pipe-mini div { border: 1px solid var(--ink); padding: 4px 8px; font-size: 13px; font-weight: 600; }
+.home .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px 40px; align-items: start; }
+/* How it decides: the seven steps in ONE row at desktop widths (the design fits them); four to a row on a tablet, two on a phone */
+.home .pipe-mini { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; align-items: stretch; }
+.home .pipe-mini div { border: 1px solid var(--ink); padding: 4px 8px; font-size: 13px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 1100px) { .home .pipe-mini { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 639px) { .home .pipe-mini { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .home .pipe-mini small { display: block; font-size: 10.5px; letter-spacing: 0.08em; color: var(--ink2); }
 
 /* stale: nothing looks live (R76) */
