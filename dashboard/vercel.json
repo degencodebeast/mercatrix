@@ -1,5 +1,47 @@
 {
   "cleanUrls": true,
   "buildCommand": "node build-config.mjs",
-  "outputDirectory": "."
+  "outputDirectory": ".",
+  "rewrites": [
+    {
+      "source": "/try",
+      "destination": "/board.html"
+    },
+    {
+      "source": "/rules",
+      "destination": "/board.html"
+    },
+    {
+      "source": "/audit",
+      "destination": "/board.html"
+    },
+    {
+      "source": "/receipts",
+      "destination": "/board.html"
+    },
+    {
+      "source": "/markets",
+      "destination": "/board.html"
+    },
+    {
+      "source": "/proof",
+      "destination": "/board.html"
+    },
+    {
+      "source": "/policy",
+      "destination": "/board.html"
+    },
+    {
+      "source": "/proves",
+      "destination": "/board.html"
+    },
+    {
+      "source": "/verify",
+      "destination": "/board.html"
+    },
+    {
+      "source": "/rules/:market",
+      "destination": "/board.html"
+    }
+  ]
 }

@@ -364,8 +364,21 @@ export function parseHash(hash) {
     const n = Number(arg);
     return { view: "board", arg, receipt: Number.isInteger(n) && n > 0 ? n : null };
   }
-  const view = ["try", "rules", "audit", "receipts", "markets", "proof", "policy", "proves", "verify"].includes(name) ? name : "board";
+  const view = VIEW_IDS.includes(name) ? name : "board";
   return { view, arg: name === "rules" ? arg : null, receipt: null };
+}
+
+// Every view the app can show besides the board. vercel.json rewrites one path per id (a test keeps the two in step).
+export const VIEW_IDS = ["try", "rules", "audit", "receipts", "markets", "proof", "policy", "proves", "verify"];
+
+// The view a page address names: a non-empty hash wins (the nav links are hashes); otherwise the first path part (/receipts, /rules/<market>).
+export function parseLocation(pathname, hash) {
+  if (String(hash ?? "").replace(/^#/, "") !== "") return parseHash(hash);
+  const [name, ...rest] = String(pathname ?? "").split("/").filter(Boolean);
+  if (!VIEW_IDS.includes(name)) return parseHash("");
+  let arg = null;
+  if (name === "rules" && rest.length) { try { arg = decodeURIComponent(rest.join("/")); } catch { arg = rest.join("/"); } }
+  return { view: name, arg, receipt: null };
 }
 
 // Deep link: /board?rec=<seq>. Only a plain positive integer counts; anything else is ignored (the board opens as usual).

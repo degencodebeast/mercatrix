@@ -2,7 +2,7 @@
 import { h, link, keepOpen, redrawKeeping, scrollToNow } from "./dom.mjs";
 import { renderHeader } from "./header.mjs";
 import { createController } from "./controller.mjs";
-import { splitRun, boardRows, parseRec, pickRecord, staleness, parseHash, redrawKey, needsRedraw } from "./model.mjs";
+import { splitRun, boardRows, parseRec, pickRecord, staleness, parseLocation, redrawKey, needsRedraw } from "./model.mjs";
 import { renderBoard, renderLadders, renderReceiptsList, setLive, refreshTimeline } from "./views_board.mjs";
 import { createLive } from "./live.mjs";
 import { renderVerify } from "./views_verify.mjs";
@@ -22,7 +22,7 @@ let drawn = false;
 let lastKey = null;
 
 function readHash() {
-  const p = parseHash(location.hash);
+  const p = parseLocation(location.pathname, location.hash);
   view = p.view;
   hashArg = p.view === "rules" ? p.arg : null;
   wantSeq = p.receipt;

@@ -98,8 +98,16 @@ export async function keepOpen(root, redraw) {
 export async function redrawKeeping(root, redraw, sameView) {
   if (!sameView) return redraw();
   const y = globalThis.window?.scrollY ?? 0; // emptying the page resets the scroll to the top: put it back
+  // Anchor: the first record row in view (data-seq). New records on top push it down; scroll by the shift so the reader keeps the same row.
+  const rowKey = (el) => el.getAttribute?.("data-seq") ?? el.attrs?.["data-seq"] ?? null;
+  const seen = [...(root.querySelectorAll?.("[data-seq]") ?? [])].find((el) => (el.getBoundingClientRect?.().top ?? -1) >= 0);
+  const anchor = seen ? { key: rowKey(seen), top: seen.getBoundingClientRect().top } : null;
   await keepOpen(root, redraw);
-  if (y > 0) globalThis.window.scrollTo(0, y);
+  const now = anchor ? [...root.querySelectorAll("[data-seq]")].find((el) => rowKey(el) === anchor.key) : null;
+  if (now) {
+    const shift = now.getBoundingClientRect().top - anchor.top;
+    if (shift !== 0) globalThis.window.scrollBy(0, shift);
+  } else if (y > 0) globalThis.window.scrollTo(0, y);
 }
 
 // The timeline keeps its drawn width and scrolls inside its box at 390 px: after a draw, show the NOW edge (the right end).

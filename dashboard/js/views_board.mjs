@@ -350,13 +350,20 @@ export function renderLadders(ctx) {
 }
 
 // All decisions of the run, newest first, across markets (the Receipts view).
+// A click on a Receipts row opens THAT record: the seq is bound when the row is drawn, never read from the row's place in the list.
+// (Rows redraw every poll; a click that lands on a new row still opens the record the row shows.) A click on the link itself is left alone.
+function openReceipt(seq, e) {
+  if (e?.target?.tag === "a" || e?.target?.tagName === "A") return;
+  globalThis.location.hash = `#receipt=${seq}`;
+}
+
 export function renderReceiptsList(ctx) {
   const all = ctx.run.decisions.slice(-60).reverse();
   return h("section", { class: "sec", "aria-label": "Receipts" },
     h("div", { class: "sec-head" }, h("h2", {}, "Receipts"), h("span", { class: "small" }, `${all.length} newest decisions of this run`)),
     h("div", { class: "scroll" }, h("table", { class: "t" },
       h("thead", {}, h("tr", {}, ["Record", "Time UTC", "Market", "Decision", "Code", "Why"].map((c) => h("th", { class: c === "Code" ? "codecol" : null }, c)))),
-      h("tbody", {}, all.map((x) => h("tr", {}, h("td", {}, h("a", { href: `#receipt=${x.seq}` }, `#${x.seq}`)), h("td", { class: "nw" }, fmtTime(x.rec.t)),
+      h("tbody", {}, all.map((x) => h("tr", { "data-seq": x.seq, class: "rc-row", onclick: (e) => openReceipt(x.seq, e) }, h("td", {}, h("a", { href: `#receipt=${x.seq}` }, `#${x.seq}`)), h("td", { class: "nw" }, fmtTime(x.rec.t)),
         h("td", {}, ticker(ctx.rows.find((r) => r.market === x.rec.m)?.title, x.rec.m)),
         h("td", { class: ACCENT_KINDS.has(x.rec.k) ? "accent" : "" }, headline(x.rec)), h("td", { class: "mono codecol" }, x.rec.code ?? ""), h("td", { class: "whycell" }, x.rec.why ?? "")))))));
 }
