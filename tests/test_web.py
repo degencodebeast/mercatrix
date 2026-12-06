@@ -282,6 +282,34 @@ def test_rules_latest_result_per_ref(rig: Rig) -> None:
     assert row["match"] == "SAME" and row["ref_text"] is None
 
 
+def test_rules_rows_carry_the_stored_reads(rig: Rig) -> None:
+    """Ticket 25 item 2c: each /rules row has the parsed rule reads of the venue text and the reference text, joined from the
+    `rule_read` events by text hash. Read-only: the endpoint writes nothing."""
+    _identity_in_store(rig)
+    before = _kinds(rig.store)
+    rows = rig.client.get(f"/rules/{WALKING_MARKET}").json()
+    stored = {str(e.data["h"]): e.data["read"] for e in rig.store.events("rule_read")}
+    ids = {str(e.data["ref"]): e.data for e in rig.store.events("identity_result") if e.data["market"] == str(WALKING_MARKET)}
+    dip = next(r for r in rows if r["ref"].startswith("polymarket|"))
+    d = ids[dip["ref"]]
+    assert dip["venue_read"] == stored[d["venue_hash"]] and dip["venue_read"]["data_source"] == "chainlink"
+    assert dip["ref_read"] == stored[d["ref_hash"]]
+    assert (dip["ref_read"]["observation"], dip["ref_read"]["data_source"]) == ("any_time_in_period", "binance")
+    assert _kinds(rig.store) == before  # no write, no read call
+
+
+def test_rules_rows_missing_read_is_null(rig: Rig) -> None:
+    """No stored read for the hash (no hash, no event, or a failed read stored as null): the field is null, never filled in."""
+    now = datetime.now(UTC)
+    rig.store.append(StoreEvent("rule_read", now, {"h": "hfail", "read": None, "problems": ["schema"]}))
+    for ref, vh, rh in (("kalshi|a|", None, None), ("kalshi|b|", "hnone", "hfail")):
+        rig.store.append(StoreEvent("identity_result", now, {
+            "market": "m8", "ref": ref, "rr": None, "match": "DIFFERENT", "clause": "c", "reasons": ["c"], "venue_hash": vh, "ref_hash": rh}))
+    rows = {r["ref"]: r for r in rig.client.get("/rules/m8").json()}
+    for r in rows.values():
+        assert r["venue_read"] is None and r["ref_read"] is None
+
+
 # --- /try (R74, R75) ----------------------------------------------------------------------------------
 
 
