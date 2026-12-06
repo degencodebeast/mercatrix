@@ -335,3 +335,6 @@ table.t .flap { vertical-align: middle; }
 /* plain why in the lists: the raw record text sits behind a closed disclosure */
 .rec-text { margin-top: 2px; } .rec-text summary { cursor: pointer; color: var(--ink2); } .rec-text .mono { display: block; overflow-wrap: anywhere; color: var(--ink2); }
 .plain-hedge { color: var(--ink2); }
+
+.policy .polkey { color: var(--ink2); } .policy .polval { font-variant-numeric: tabular-nums; }
+.polhash .mono { overflow-wrap: anywhere; word-break: break-all; }
