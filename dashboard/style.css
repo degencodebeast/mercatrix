@@ -271,7 +271,7 @@ footer.site { margin: 40px 0 24px; padding-top: 10px; border-top: 1px solid var(
 /* 390 px (12f): the nav wraps, the timeline keeps its drawn width and scrolls in its box; ladder text is larger so the scaled drawing stays readable */
 @media (max-width: 639px) {
   .hdr-row.r2 .nav { flex: 1 1 100%; flex-wrap: wrap; overflow-x: visible; }
-  .scroll > svg { min-width: 1000px; }
+  .scroll > svg.tl-wide { min-width: 1000px; }
   .ladder svg text { font-size: 14px; }
   table.t .codecol { display: none; }
   /* the plain sentence needs room: the table scrolls sideways inside its box */
@@ -338,3 +338,10 @@ table.t .flap { vertical-align: middle; }
 
 .policy .polkey { color: var(--ink2); } .policy .polval { font-variant-numeric: tabular-nums; }
 .polhash .mono { overflow-wrap: anywhere; word-break: break-all; }
+
+/* timeline: two drawings, the wide one above 639 px and one that fits the width at 390 px; the reading sits in the title row */
+.tl .tl-narrow { display: none; }
+@media (max-width: 639px) { .tl .tl-wide { display: none; } .tl .tl-narrow { display: block; width: 100%; height: auto; } .tl .scroll { overflow-x: visible; } }
+.tl svg .xh-readout { display: none; }
+.tl .tl-read { color: var(--ink); font-weight: 600; }
+.tl .tl-edgerow { font-size: 12px; fill: var(--ink2); }

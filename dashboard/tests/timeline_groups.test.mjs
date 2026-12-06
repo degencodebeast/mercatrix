@@ -69,3 +69,122 @@ test("colour roles: Quote and Reprice tiles are blue, Hold neutral, Pull and Ref
   assert.match(fairStyle, /--fair/);
   assert.match(bidStyle, /--ours/);
 });
+
+// ---- timeline design fixes (title row, labels, selection cue, narrow drawing) ----
+const V = await import("../js/views_board.mjs");
+const M = await import("../js/model.mjs");
+
+test("labels: boxes never overlap a label, a tile or a line (pure layout)", () => {
+  const obst = [{ x: 0, y: 50, w: 300, h: 4 }, { x: 100, y: 20, w: 80, h: 18 }, { x: 140, y: 56, w: 6, h: 6 }];
+  const items = [0, 1, 2, 3].map((i) => ({ id: i, w: 60, h: 11, cands: C.spotsAround(120 + i * 5, 50 + i, 70, 4, 60, 11) }));
+  const placed = C.layoutBoxes(items, obst, { minX: 0, maxX: 300, minY: 0, maxY: 120 });
+  for (const p of placed) {
+    assert.ok(!p.clash, `label ${p.id} found a free spot`);
+    for (const o of obst) assert.ok(!C.boxesHit(p, o, 0), `label ${p.id} off the obstacle`);
+    for (const q of placed) if (q !== p) assert.ok(!C.boxesHit(p, q, 0), `label ${p.id} off label ${q.id}`);
+  }
+  const jammed = C.layoutBoxes([{ id: 9, w: 400, h: 11, cands: [{ x: 0, y: 0 }] }], [], { minX: 0, maxX: 100 });
+  assert.equal(jammed[0].clash, true, "a label that fits nowhere is flagged, not printed over something");
+});
+
+test("labels: in a drawn chart no ghost word sits on a tile, another word or an order line", () => {
+  const pts = [pt(1, "quote", "quote", { b: 38, a: 42 }), pt(2, "reprice", "reprice", { b: 41, a: 45, f: 43 }), pt(3, "reprice", "reprice", { b: 44, a: 48, f: 46 }), pt(4, "pull", "stale_reference")];
+  const svg = C.timelineSvg(pts, { venueBid: 36, venueAsk: 47 }, null, null, { nowMs: T0 + 50_000, mode: "PAPER", live: { bid: null, ask: null } });
+  const ghosts = [], tilesBox = [];
+  walk(svg, (n) => { if (n.tag === "text" && /tl-ghost/.test(n.attrs.class ?? "")) ghosts.push({ x: Number(n.attrs.x), y: Number(n.attrs.y) - 9, w: textOf(n).length * 5.4, h: 11 }); });
+  walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) walk(n, (r) => { if (r.tag === "rect" && !/tile-sel/.test(r.attrs.class ?? "")) tilesBox.push({ x: Number(r.attrs.x), y: Number(r.attrs.y), w: Number(r.attrs.width), h: Number(r.attrs.height) }); }); });
+  assert.ok(ghosts.length >= 1);
+  for (const gh of ghosts) {
+    for (const tb of tilesBox) assert.ok(!C.boxesHit(gh, tb, 0), "a ghost word on a tile");
+    for (const o of ghosts) if (o !== gh) assert.ok(!C.boxesHit(gh, o, 0), "two ghost words overlap");
+  }
+});
+
+test("tiles: no two tiles overlap, however many there are (lanes grow instead of overlapping)", () => {
+  const pts = Array.from({ length: 30 }, (_, i) => pt(i + 1, i % 2 ? "reprice" : "quote", i % 2 ? "reprice" : "quote", { b: 30 + (i % 5) }));
+  const svg = C.timelineSvg(pts, {}, null, null, { nowMs: T0 + 400_000, mode: "PAPER" });
+  const boxes = [];
+  walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) walk(n, (r) => { if (r.tag === "rect" && !/tile-sel/.test(r.attrs.class ?? "")) boxes.push({ x: Number(r.attrs.x), y: Number(r.attrs.y), w: Number(r.attrs.width), h: Number(r.attrs.height) }); }); });
+  assert.equal(boxes.length, 30);
+  for (const a of boxes) for (const b of boxes) if (a !== b) assert.ok(!C.boxesHit(a, b, 0), "two tiles overlap");
+});
+
+test("selection is its own cue: a selected Hold keeps the neutral colour and gets an outline", () => {
+  const svg = draw(run(4), 2);
+  let tileRect = null, sel = null, selLine = null;
+  walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) walk(n, (r) => { if (r.tag === "rect" && r.attrs.class === "tile-sel") sel = r; else if (r.tag === "rect") tileRect = r; if (r.tag === "line" && r.attrs.class === "tile-sel-line") selLine = r; }); });
+  assert.ok(sel && selLine, "outline and solid drop line");
+  assert.ok(!/flap-accent|var\(--accent\)/.test(tileRect.attrs.style), "the Hold tile is not accent-coloured");
+  assert.ok(!/flap-accent|var\(--accent\)/.test(sel.attrs.style + selLine.attrs.style), "the selection cue is not the Pull/Refuse colour");
+});
+
+const ctxOf = (MODE = "PAPER") => {
+  const rows = [{ seq: 1, rec: { k: "config", ri: "r1", t: "2026-12-05T13:00:00Z" } },
+    ...Array.from({ length: 5 }, (_, i) => ({ seq: i + 2, rec: { k: "hold", m: "mA", ri: "r1", t: new Date(T0 + i * 10_000).toISOString(), code: "would_cross", f: 40, u: 2 } }))];
+  const status = { trading_state: "ACTIVE", markets: [{ market: "mA", title: "Will HBAR be at or above $0.30?", best_bid: 400000, best_ask: 500000, fair: 0.4, u: 0.02, foreign: [] }] };
+  const run = M.splitRun(rows);
+  return { cfg: { MODE }, data: { starting: false, status, rows }, run, rows: M.boardRows(status, run.decisions), selRec: run.decisions[0], recMissing: false, stale: { stale: false }, baseUrl: "x", nowMs: T0 + 60_000 };
+};
+
+test("title row: '<market> timeline', the hover reading sits in it, and the caption is true to the data", () => {
+  const el = V.renderTimeline(ctxOf());
+  let h2 = null, read = null;
+  walk(el, (n) => { if (n.tag === "h2") h2 = n; if (n.className === "small tl-read") read = n; });
+  assert.equal(textOf(h2), "HBAR timeline");
+  assert.equal(read.attrs.role, "status");
+  assert.match(textOf(read), /one marker per decision/);
+  const note = textOf(el).match(/Tap the chart to read any moment\.[^]*?is now\./)?.[0];
+  assert.equal(note, "Tap the chart to read any moment. 5 records of this market, drawn as 1 marker. The time axis is to scale; the right edge is now.");
+  assert.ok(!/Nothing bought or sold/.test(textOf(el)));
+});
+
+test("title row: moving over the chart prints the reading in the title row; leaving restores the description", () => {
+  const el = V.renderTimeline(ctxOf());
+  let read = null, svgs = [];
+  walk(el, (n) => { if (n.className === "small tl-read") read = n; if (n.tag === "svg") svgs.push(n); });
+  const wide = svgs.find((n) => n.attrs.class === "tl-wide");
+  const g = wide.xhGeom;
+  const move = wide.listeners.pointermove;
+  wide.getBoundingClientRect = () => ({ left: 0, top: 0, width: g.viewW, height: g.viewH });
+  move({ pointerType: "mouse", clientX: (g.plotL + g.R) / 2, clientY: (g.TOP + g.B) / 2 });
+  assert.match(textOf(read), / UTC$/);
+  assert.ok(!/one marker per decision/.test(textOf(read)));
+  wide.listeners.pointerleave({ pointerType: "mouse" });
+  assert.match(textOf(read), /one marker per decision/);
+});
+
+test("390: a narrow drawing fits the width, with the edge facts under the axis; the wide one stays for large screens", () => {
+  const el = V.renderTimeline(ctxOf());
+  const svgs = []; walk(el, (n) => { if (n.tag === "svg") svgs.push(n); });
+  assert.deepEqual(svgs.map((n) => n.attrs.class).sort(), ["tl-narrow", "tl-wide"]);
+  const nar = svgs.find((n) => n.attrs.class === "tl-narrow"), wideSvg = svgs.find((n) => n.attrs.class === "tl-wide");
+  assert.match(nar.attrs.viewBox, /^0 0 440 /);
+  assert.match(wideSvg.attrs.viewBox, /^0 0 1000 /);
+  const rows = []; walk(nar, (n) => { if (n.tag === "text" && n.attrs.class === "tl-edgerow") rows.push(textOf(n)); });
+  assert.ok(rows.some((r) => /^FAIR /.test(r)) || rows.some((r) => /venue best/.test(r)), rows.join("|"));
+});
+
+test("height: the drawing is trimmed to its content (the reading no longer needs a line under the axis)", () => {
+  const svg = draw(run(3));
+  const [, , , hgt] = svg.attrs.viewBox.split(" ").map(Number);
+  const g = svg.xhGeom;
+  assert.ok(hgt <= g.AX + 12, `viewBox height ${hgt} vs axis ${g.AX}`);
+});
+
+test("book label: other buyers and other sellers", () => {
+  const depth = { book: { bids: [[39, 5]], asks: [[45, 3]] }, fair: { fair: 0.42, u: 0.02 } };
+  const svg = C.timelineSvg(run(3), {}, null, null, { nowMs: T0 + 60_000, mode: "PAPER", depth });
+  let cap = null; walk(svg, (n) => { if (n.tag === "text" && n.attrs.class === "depth-cap") cap = textOf(n); });
+  assert.match(cap, /^other buyers filled, other sellers outlined/);
+});
+
+test("390: the NOW label and every axis label stay inside the narrow drawing", () => {
+  const svg = C.timelineSvg(run(5), {}, null, null, { nowMs: T0 + 100_000, mode: "PAPER", narrow: true });
+  const [, , w] = svg.attrs.viewBox.split(" ").map(Number);
+  walk(svg, (n) => {
+    if (n.tag !== "text" || !/tl-now|^$/.test(n.attrs.class ?? "") ) return;
+    const text = textOf(n), x = Number(n.attrs.x), end = n.attrs["text-anchor"] === "end", mid = n.attrs["text-anchor"] === "middle";
+    const left = end ? x - text.length * 7 : mid ? x - text.length * 3.5 : x, right = end ? x : mid ? x + text.length * 3.5 : x + text.length * 7;
+    if (/tl-now/.test(n.attrs.class ?? "") || /^\d\d:\d\d:\d\d$/.test(text)) assert.ok(left >= 0 && right <= w, `${text} inside 0..${w}`);
+  });
+});

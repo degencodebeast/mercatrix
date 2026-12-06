@@ -196,6 +196,31 @@ function spreadLabels(labels, min, max) {
   return out;
 }
 
+// Pure: place label boxes so none overlaps another label, a tile or a drawn line. `items`: [{ id, w, h, cands: [{x, y}] }] with (x, y) the box's top-left,
+// candidates in order of preference. `obstacles`: [{ x, y, w, h }] (lines are thin boxes). Greedy; an item that fits nowhere takes its first candidate
+// and is flagged `clash: true` (the caller can then drop the label rather than print over something).
+export const boxesHit = (a, b, pad = 1.5) => a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad;
+export function layoutBoxes(items, obstacles = [], { minX = -Infinity, maxX = Infinity, minY = -Infinity, maxY = Infinity } = {}) {
+  const taken = [...obstacles];
+  return items.map((it) => {
+    const fits = (c) => { const b = { x: c.x, y: c.y, w: it.w, h: it.h }; return b.x >= minX && b.x + b.w <= maxX && b.y >= minY && b.y + b.h <= maxY && !taken.some((o) => boxesHit(b, o)); };
+    const hit = it.cands.find(fits);
+    const c = hit ?? it.cands[0];
+    taken.push({ x: c.x, y: c.y, w: it.w, h: it.h });
+    return { id: it.id, x: c.x, y: c.y, w: it.w, h: it.h, clash: !hit };
+  });
+}
+// Candidate spots around an anchor box: right end, left end, then above and below, stepping outwards.
+export function spotsAround(ax, ay, aw, ah, w, h, steps = 6) {
+  const out = [];
+  for (let k = 0; k < steps; k++) {
+    const dy = k === 0 ? 0 : (k % 2 ? -1 : 1) * Math.ceil(k / 2) * (h + 2);
+    out.push({ x: ax + aw + 3, y: ay + dy }, { x: ax - w - 3, y: ay + dy });
+  }
+  for (let k = 1; k <= steps; k++) out.push({ x: ax, y: ay - k * (h + 2) }, { x: ax, y: ay + ah + k * (h + 2) - h });
+  return out;
+}
+
 // Tiles: consecutive Holds of one code on a market collapse into ONE tile ("HOLD x12"). Quote, Reprice, Pull, Refuse and state records
 // always get their own tile; a different code or a different kind splits a run. Returns [{ first, last, n, kind, code }] in order.
 export function groupMarkers(points) {
@@ -215,8 +240,10 @@ const tileRole = (t) => (t.kind === "state" || ACCENT_KINDS.has(t.kind) ? "hot" 
 // with their age, ghosts of what a Reprice moved and a Pull took away, and a fair price tag at the right edge.
 // opts: nowMs (default: the newest point), txUrl (HashScan link of a transaction), live ({bid, ask} from /status).
 export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
-  const depth = opts.depth ?? null; // ticket 26: GET /live data. Depth bars sit right of the NOW edge; the edge labels move over.
-  const W = depth ? 1100 : 1000, L = 44, R = 800, LBL = depth ? 78 : 8;
+  // `narrow` (390 px): a 440-unit drawing that fits the width; no depth bars, and the edge labels sit under the axis instead of right of it.
+  const narrow = Boolean(opts.narrow);
+  const depth = narrow ? null : opts.depth ?? null; // ticket 26: GET /live data. Depth bars sit right of the NOW edge; the edge labels move over.
+  const W = narrow ? 440 : depth ? 1100 : 1000, L = narrow ? 36 : 44, R = narrow ? 424 : 800, LBL = depth ? 78 : 8;
   const ms = (p) => Date.parse(p.t);
   const times = points.map(ms).filter(Number.isFinite);
   const nowMs = opts.nowMs ?? (times.length ? Math.max(...times) : Date.now());
@@ -230,19 +257,25 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   const mk = groupMarkers(points).map((t) => ({ t, p: t.last, w: tileWord(t).length * 7 + 12, cx: px(t.last) }));
   const laneEnd = [];
   for (const m of mk) {
-    let lane = laneEnd.findIndex((e) => e <= m.cx - m.w / 2);
-    if (lane < 0) { lane = laneEnd.length < 3 ? laneEnd.length : laneEnd.indexOf(Math.min(...laneEnd)); }
-    laneEnd[lane] = m.cx + m.w / 2 + 4;
+    // a tile never overlaps another: it takes the first lane whose last tile ends before it starts, else a new lane
+    let lane = laneEnd.findIndex((e) => e <= Math.min(Math.max(m.cx - m.w / 2, L), R - m.w));
+    if (lane < 0) lane = laneEnd.length;
+    laneEnd[lane] = Math.min(Math.max(m.cx - m.w / 2, L), R - m.w) + m.w + 4;
     m.lane = lane;
   }
   const lanes = Math.max(1, laneEnd.length);
   const TOP = 14 + lanes * 22 + 8, H = 96, B = TOP + H, AX = B + 32;
+  const tileX = (m) => Math.min(Math.max(m.cx - m.w / 2, L), R - m.w), tileY = (m) => 8 + m.lane * 22;
+  // everything drawn inside the plot that a label must stay clear of: boxes {x, y, w, h}
+  const obst = mk.map((m) => ({ x: tileX(m), y: tileY(m), w: m.w, h: 18 }));
+  obst.push({ x: R - 1, y: TOP - 6, w: 2, h: B - TOP + 14 }); // the NOW edge
+  const ghostItems = [];
 
   const vals = [];
   for (const p of points) for (const v of [p.f !== undefined && p.u !== undefined ? p.f + p.u : p.f, p.f !== undefined && p.u !== undefined ? p.f - p.u : p.f, p.b, p.a]) if (typeof v === "number") vals.push(v);
   for (const v of [venue?.venueBid, venue?.venueAsk]) if (typeof v === "number") vals.push(v);
   for (const sd of [orders.bid, orders.ask]) for (const gh of sd.ghosts) vals.push(gh.price);
-  const liveFair = typeof depth?.fair?.fair === "number" ? { f: probToCents(depth.fair.fair), u: typeof depth.fair.u === "number" ? probToCents(depth.fair.u) : undefined } : null;
+  const liveFair = typeof opts.depth?.fair?.fair === "number" ? { f: probToCents(opts.depth.fair.fair), u: typeof opts.depth.fair.u === "number" ? probToCents(opts.depth.fair.u) : undefined } : null;
   if (liveFair) vals.push(liveFair.f);
   const lo = vals.length ? Math.max(0, Math.floor(Math.min(...vals) - 4)) : 0;
   const hi = vals.length ? Math.min(100, Math.ceil(Math.max(...vals) + 4)) : 100;
@@ -280,7 +313,11 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     g.push(s("polyline", { "data-fair": "1", points: [...seg.map((p) => `${px(p)},${y(p.f)}`), ...(tail ? [`${endX},${y(tail.f)}`] : [])].join(" "), fill: "none", "stroke-dasharray": "6 4", "stroke-width": 1.5, style: "stroke:var(--fair)" },
       s("title", {}, fairTitle)));
   });
-  for (const p of fPts) g.push(s("circle", { cx: px(p), cy: y(p.f), r: 2.5, style: "fill:var(--fair)" }));
+  for (const p of fPts) { g.push(s("circle", { cx: px(p), cy: y(p.f), r: 2.5, style: "fill:var(--fair)" })); obst.push({ x: px(p) - 3, y: y(p.f) - 3, w: 6, h: 6 }); }
+  for (const seg of segs) for (let i = 1; i < seg.length; i++) {
+    const [ax, ay, bx, by] = [px(seg[i - 1]), y(seg[i - 1].f), px(seg[i]), y(seg[i].f)];
+    obst.push({ x: Math.min(ax, bx), y: Math.min(ay, by) - 1.5, w: Math.abs(bx - ax), h: Math.abs(by - ay) + 3 });
+  }
   if (liveFair && !(segs.length && nowMs - ms(fPts[fPts.length - 1]) <= GAP_MS)) {
     g.push(s("circle", { "data-fair-now": "1", cx: endX, cy: y(liveFair.f), r: 3, style: "fill:var(--fair)" }, s("title", {}, "Fair price now, from the agent's status. No record line leads to it.")));
   }
@@ -289,6 +326,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   const orderGroup = (name, sd) => {
     const grp = s("g", { "data-order": name });
     for (const seg of sd.segments) {
+      obst.push({ x: x(seg.from), y: y(seg.price) - 2, w: Math.max(1, x(seg.to ?? nowMs) - x(seg.from)), h: 4 });
       grp.append(s("line", { x1: x(seg.from), x2: x(seg.to ?? nowMs), y1: y(seg.price), y2: y(seg.price), "stroke-width": 3, ...(name === "ask" ? { "stroke-dasharray": "8 3" } : {}), style: "stroke:var(--ours)" }));
     }
     if (sd.standing) {
@@ -299,23 +337,39 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     g.push(grp);
     for (const gh of sd.ghosts) {
       const gx = x(gh.atMs), word = gh.kind === "moved" ? `MOVED ${gh.dir === "up" ? "↑" : "↓"} ${cents(gh.delta)}` : `WITHDRAWN ${cents(gh.price)}`;
-      g.push(s("line", { x1: gx, x2: Math.min(R, gx + 70), y1: y(gh.price), y2: y(gh.price), "stroke-dasharray": "3 3", "stroke-width": 2, style: `stroke:${INK2}` }));
-      // a ghost at the NOW edge would print over the edge labels: its word then ends at the ghost instead of starting at it
-      const nearEdge = gx + 3 + (word.length + (gh.tx && opts.txUrl ? 24 : 0)) * 5.6 > R;
-      const label = s("text", { x: nearEdge ? gx - 3 : gx + 3, ...(nearEdge ? { "text-anchor": "end" } : {}), y: y(gh.price) - 4, style: `font-size:10px;fill:${gh.kind === "pulled" ? ACC : INK2}` }, `${word}${gh.tx && opts.txUrl ? " · " : ""}`);
-      if (gh.tx && opts.txUrl) label.append(s("a", { href: opts.txUrl(gh.tx), target: "_blank", rel: "noopener" }, "cancelled on Hedera ↗"));
-      g.push(label);
+      const gend = Math.min(R, gx + 70), gy = y(gh.price);
+      g.push(s("line", { x1: gx, x2: gend, y1: gy, y2: gy, "stroke-dasharray": "3 3", "stroke-width": 2, style: `stroke:${INK2}` }, s("title", {}, word)));
+      obst.push({ x: gx, y: gy - 2, w: Math.max(1, gend - gx), h: 4 });
+      // the word is placed after every line and tile is known, so it never lands on one (see layoutBoxes)
+      const link = Boolean(gh.tx && opts.txUrl);
+      const w = (word.length + (link ? 24 : 0)) * 5.4 + 4;
+      ghostItems.push({ id: ghostItems.length, w, h: 11, word, link, tx: gh.tx, pulled: gh.kind === "pulled", cands: spotsAround(gx, gy - 5.5, gend - gx, 11, w, 11) });
     }
   };
   orderGroup("bid", orders.bid);
   orderGroup("ask", orders.ask);
   if (typeof venue?.venueBid === "number") {
     g.push(s("line", { x1: L, x2: R, y1: y(venue.venueBid), y2: y(venue.venueBid), "stroke-width": 1.5, style: `stroke:${INK2}` }));
+    obst.push({ x: L, y: y(venue.venueBid) - 1.5, w: R - L, h: 3 });
     edge.push({ y: y(venue.venueBid) + 4, text: `venue best bid ${cents(venue.venueBid)}${venue.seed ? " (seed)" : ""}${venue.stale ? ` as of ${venue.asOf}` : ""}` });
   }
   edge.push({ y: B - 2, text: `venue best ask: ${typeof venue?.venueAsk === "number" ? cents(venue.venueAsk) : "none"}` });
   if (lastF) edge.push({ y: y(lastF.f) + 4, text: `FAIR ${cents(lastF.f)}${lastF.u !== undefined ? ` ±${+Number(lastF.u).toFixed(1)}` : ""}`, style: `fill:${INK};font-weight:700` });
-  for (const { y: ly, text, style } of spreadLabels(edge, TOP + 4, B + 8)) g.push(s("text", { x: R + LBL, y: ly, ...(style ? { style } : {}) }, text));
+  let edgeRows = 0;
+  if (narrow) { // no room right of the plot: the edge facts are listed under the time axis, one per row, top price first
+    const rows = [...edge].sort((a, b) => a.y - b.y);
+    edgeRows = rows.length;
+    rows.forEach((e, i) => g.push(s("text", { class: "tl-edgerow", x: L, y: AX + 18 + i * 15, ...(e.style ? { style: e.style } : {}) }, e.text)));
+  } else for (const { y: ly, text, style } of spreadLabels(edge, TOP + 4, B + 8)) g.push(s("text", { x: R + LBL, y: ly, ...(style ? { style } : {}) }, text));
+
+  // ghost words, now that every line and tile is known: each takes the first spot that touches nothing; one that fits nowhere is left to its line's title
+  for (const p of layoutBoxes(ghostItems, obst, { minX: L + 2, maxX: R - 2, minY: TOP - 4, maxY: B + 6 })) {
+    if (p.clash) continue;
+    const gi = ghostItems[p.id];
+    const label = s("text", { class: "tl-ghost", x: p.x, y: p.y + p.h - 2, style: `font-size:10px;fill:${gi.pulled ? ACC : INK2}` }, `${gi.word}${gi.link ? " · " : ""}`);
+    if (gi.link) label.append(s("a", { href: opts.txUrl(gi.tx), target: "_blank", rel: "noopener" }, "cancelled on Hedera ↗"));
+    g.push(label);
+  }
 
   // venue depth on the side (ticket 26): bids filled, asks outlined, one bar per public level on the price scale
   const book = depth?.book;
@@ -332,7 +386,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     }
     g.push(grp);
     const off = (book.bids ?? []).length + (book.asks ?? []).length - shownLv.bid.length - shownLv.ask.length;
-    g.push(s("text", { x: R + 6, y: AX + 10, class: "depth-cap" }, `depth: filled bids, outlined asks${off ? ` · ${off} level${off === 1 ? "" : "s"} off the scale` : ""}`));
+    g.push(s("text", { x: R + 6, y: AX + 10, class: "depth-cap" }, `other buyers filled, other sellers outlined${off ? ` · ${off} level${off === 1 ? "" : "s"} off the scale` : ""}`));
   }
 
   // the NOW edge
@@ -346,33 +400,36 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     const clock = (q) => utc(q.t);
     const label = group ? `${t.n} holds, ${t.code ?? "no code"}, ${clock(t.first)} to ${clock(t.last)}, newest #${p.seq}` : `${p.kind === "state" ? `state to ${p.to}` : kindWord(p.kind)} #${p.seq}`;
     const sel = selSeq !== null && selSeq >= t.first.seq && selSeq <= t.last.seq;
-    const edgeColour = sel ? ACC : hot ? "var(--flap-accent)" : role === "blue" ? "var(--flap-blue)" : "var(--board-edge)";
+    const edgeColour = hot ? "var(--flap-accent)" : role === "blue" ? "var(--flap-blue)" : "var(--board-edge)";
     const textColour = hot ? "var(--flap-accent)" : role === "blue" ? "var(--flap-blue)" : "var(--flap-ch)";
-    const rx = Math.min(Math.max(m.cx - m.w / 2, L), R - m.w), ry = 8 + m.lane * 22;
+    const rx = tileX(m), ry = tileY(m);
     const a = s("a", { href: `#receipt=${p.seq}`, "data-tile": String(p.seq), ...(group ? { "data-count": String(t.n) } : {}), "aria-label": label, ...(sel ? { "aria-current": "true" } : {}), style: "cursor:pointer" },
       s("title", {}, group ? label : `${label}${p.code ? `, ${p.code}` : ""}`),
       s("line", { x1: m.cx, x2: m.cx, y1: ry + 18, y2: B, "stroke-dasharray": "2 3", style: `stroke:${INK2};stroke-opacity:0.5` }),
-      sel ? s("line", { x1: m.cx, x2: m.cx, y1: ry + 18, y2: B, "stroke-width": 3, style: `stroke:${ACC}` }) : null,
-      s("rect", { x: rx, y: ry, width: m.w, height: 18, "stroke-width": sel ? 3 : 1, style: `fill:var(--board);stroke:${edgeColour}` }),
+      // the selected tile keeps its kind colour (a Hold stays neutral): selection is its own cue, an outline round the tile and a solid drop line
+      sel ? s("line", { class: "tile-sel-line", x1: m.cx, x2: m.cx, y1: ry + 18, y2: B, "stroke-width": 2, style: "stroke:var(--ink)" }) : null,
+      sel ? s("rect", { class: "tile-sel", x: rx - 3, y: ry - 3, width: m.w + 6, height: 24, "stroke-width": 2, style: "fill:none;stroke:var(--ink)" }) : null,
+      s("rect", { x: rx, y: ry, width: m.w, height: 18, "stroke-width": 1, style: `fill:var(--board);stroke:${edgeColour}` }),
       s("text", { x: rx + m.w / 2, y: ry + 13, "text-anchor": "middle", style: `fill:${textColour};font-weight:700` }, word));
     if (onPick) a.addEventListener("click", () => onPick(p.seq));
     g.push(a);
   }
 
   // time axis: five ticks spaced by time, then NOW
-  for (let i = 0; i < 5; i++) {
-    const t = t0 + (span * i) / 5;
+  const ticks = narrow ? 4 : 5; // the narrow drawing keeps one tick fewer so the NOW label never meets the last tick
+  for (let i = 0; i < ticks; i++) {
+    const t = t0 + (span * i) / ticks;
     g.push(s("text", { x: x(t), y: AX - 8, "text-anchor": "middle" }, utc(new Date(t).toISOString())));
   }
-  g.push(s("text", { x: R, y: AX - 8, "text-anchor": "middle", style: "font-weight:700" }, `NOW ${utc(new Date(nowMs).toISOString())}`));
+  g.push(s("text", { class: "tl-now", x: narrow ? W - 2 : R, y: AX - 8, "text-anchor": narrow ? "end" : "middle", style: "font-weight:700" }, `NOW ${utc(new Date(nowMs).toISOString())}`)); // narrow: ends inside the drawing, never cut
   g.push(s("line", { x1: L, x2: R, y1: B + 8, y2: B + 8, style: `stroke:${INK}` }));
 
   // the crosshair (item 2b): lines for the pointer, snapping to our standing orders and the fair price
-  const viewH = AX + 34;
+  const viewH = narrow ? AX + 18 + Math.max(0, edgeRows - 1) * 15 + 10 : AX + 10; // trimmed to content: the reading moved to the title row
   const lines = [["bid", "our bid", orders.bid.standing?.price], ["ask", "our ask", orders.ask.standing?.price], ["fair", "fair", lastF?.f]]
     .filter(([, , price]) => typeof price === "number" && Number.isFinite(price)).map(([id, name, price]) => ({ id, name, price }));
   const geom = { L, R, plotL: L + 8, TOP, B, H, AX, lo, range, t0, span, lines, viewW: W, viewH, xOfMs: x };
-  const layer = crosshairLayer(geom);
+  const layer = crosshairLayer(geom, opts.onReading ?? null);
   g.push(layer.group, layer.readout);
   const svg = s("svg", { viewBox: `0 0 ${W} ${viewH}`, role: "group", tabindex: "0", "aria-label": "Market timeline: fair price with its band, our orders with their age, one marker per decision, spaced by time to now. Arrow keys move between records." }, ...g);
   const marks = marksOf(points, geom, (p) => `${p.kind === "state" ? "STATE" : kindWord(p.kind)} #${p.seq}`);

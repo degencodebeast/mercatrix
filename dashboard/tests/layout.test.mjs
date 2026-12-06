@@ -23,9 +23,14 @@ test("390: the nav wraps on its own row so What this proves does not cover Marke
   assert.match(r, /overflow-x:\s*visible/);
 });
 
-test("390: the timeline keeps its drawn width and scrolls inside its box", () => {
-  assert.match(rule(".scroll > svg"), /min-width:\s*1000px/);
+test("390: the timeline fits the width: the narrow drawing shows, the wide one is hidden (no sideways scroll)", () => {
+  assert.match(rule(".tl .tl-wide"), /display:\s*none/);
+  assert.match(rule(".tl .tl-narrow"), /display:\s*block/);
+  assert.match(rule(".tl .tl-narrow"), /width:\s*100%/);
+  assert.match(rule(".tl .scroll"), /overflow-x:\s*visible/);
+  assert.match(rule(".scroll > svg.tl-wide"), /min-width:\s*1000px/);
 });
+
 
 test("390: ladder text is enlarged so the drawing, scaled to fit, stays readable and uncut", () => {
   assert.match(rule(".ladder svg text"), /font-size:\s*14px/);

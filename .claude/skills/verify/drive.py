@@ -283,13 +283,13 @@ def main() -> int:
             check(home, "home", [">PAPER<", "Enter the live board", "The market maker that reads the fine print before it quotes.", "Judge path", "Prism and Polymarket both list a Bitcoin 60k market"], failures)
             board = go(f"/board#receipt={hbar_seq}", "board", tall)
             check(board, "board", [">PAPER<", "EXPERIMENTAL \u00b7 NOT_PROVEN_EDGE", "reads the rules of each new market", "<tr data-seq=",
-                                   "Decision ladder", "Decision receipt", "Steps", "Timeline: HBAR", 'aria-label="ACTIVE"', "Quoting inside the limits"], failures)
+                                   "Decision ladder", "Decision receipt", "Steps", "HBAR timeline", 'aria-label="ACTIVE"', "Quoting inside the limits"], failures)
             if 'class="mkt-card"' in board:
                 failures.append("board: the market cards are on /board (D1: one ladder; the cards are on #markets)")
             if board.count('class="ladder"') + board.count('class="ladder stale"') != 1:
                 failures.append("board: /board must draw exactly one ladder (D1)")
-            check(go(f"/board#receipt={hbar_seq}", "fold-hbar", wide), "fold-hbar", ["Timeline: HBAR"], failures)
-            check(go(f"/board#receipt={seqs['cut']}", "fold-btc", wide), "fold-btc", ["Timeline: BTC"], failures)
+            check(go(f"/board#receipt={hbar_seq}", "fold-hbar", wide), "fold-hbar", ["HBAR timeline"], failures)
+            check(go(f"/board#receipt={seqs['cut']}", "fold-btc", wide), "fold-btc", ["BTC timeline"], failures)
             cut = go(f"/board#receipt={seqs['cut']}", "receipt-cut-clause", tall)
             check(cut, "receipt-cut-clause", ["cut preview, not the whole rule", "Full clause in the rule diff"], failures)
             cancel = go(f"/board#receipt={seqs['cancel']}", "receipt-cancel", tall)

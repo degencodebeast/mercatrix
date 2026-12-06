@@ -4,7 +4,8 @@ import {
   ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
   shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps,
 } from "./model.mjs";
-import { ladderView, timelineSvg } from "./charts.mjs";
+import { ladderView, timelineSvg, groupMarkers } from "./charts.mjs";
+const withClassName = (el, c) => { el.setAttribute("class", c); return el; };
 import { liveNotes } from "./live.mjs";
 
 const TICKERS = ["BTC", "ETH", "HBAR", "SAUCE", "SOL", "FED"];
@@ -258,14 +259,19 @@ export function renderTimeline(ctx) {
   const st = live ? live.state() : { data: null };
   const row = ctx.rows.find((r) => r.market === rec.m);
   const pts = timelinePoints(ctx.run.decisions, ctx.run.states, rec.m);
+  // the hover reading sits in the title row (it covers no label); with no pointer on the chart the row keeps its plain description
+  const sub = "fair price and band, our orders with their age, one marker per decision of this market";
+  const reading = h("span", { class: "small tl-read", role: "status", "aria-live": "polite" }, sub);
+  const base = { mode: ctx.cfg.MODE, nowMs: ctx.nowMs ?? Date.now(), txUrl: (tx) => hashscanTx(ctx, tx), live: row?.hasStatus ? { bid: row.ourBid, ask: row.ourAsk } : {},
+    crosshairMemo: xhMemo, onReading: (text) => { reading.replaceChildren(document.createTextNode(text || sub)); } };
+  const tiles = groupMarkers(pts).length;
   return h("section", { class: "sec tl", "aria-label": "Market timeline" },
-    h("div", { class: "sec-head" }, h("h2", {}, `Timeline: ${row?.title ? ticker(row.title, rec.m) : shortMarket(rec.m)}`),
-      h("span", { class: "small" }, "fair price and band, our orders with their age, one marker per decision of this market")),
-    h("div", { class: "scroll" }, timelineSvg(pts, row, null, ctx.selRec.seq, {
-      mode: ctx.cfg.MODE, nowMs: ctx.nowMs ?? Date.now(), txUrl: (tx) => hashscanTx(ctx, tx), live: row?.hasStatus ? { bid: row.ourBid, ask: row.ourAsk } : {},
-      depth: st.data ?? null, crosshairMemo: xhMemo })),
+    h("div", { class: "sec-head" }, h("h2", {}, `${row?.title ? ticker(row.title, rec.m) : shortMarket(rec.m)} timeline`), reading),
+    h("div", { class: "scroll" },
+      withClassName(timelineSvg(pts, row, null, ctx.selRec.seq, { ...base, depth: st.data ?? null }), "tl-wide"),
+      withClassName(timelineSvg(pts, row, null, ctx.selRec.seq, { ...base, narrow: true, crosshairMemo: null }), "tl-narrow")),
     liveNote(st),
-    h("p", { class: "note" }, "The time axis is to scale. The right edge is now. Markers are only this market's decisions."));
+    h("p", { class: "note" }, `Tap the chart to read any moment. ${pts.length} record${pts.length === 1 ? "" : "s"} of this market, drawn as ${tiles} marker${tiles === 1 ? "" : "s"}. The time axis is to scale; the right edge is now.`));
 }
 
 // The decision feed: every market, newest first, flap word per row, HashScan per row, new rows marked, filters.

@@ -52,7 +52,8 @@ export function marksOf(points, g, labelOf) {
 }
 
 // The drawn layer: two dashed lines, two axis tags, one readout line in a FIXED place (bottom left, under the time axis).
-export function crosshairLayer(g) {
+// `mirror` (optional): called with the readout text on every show and with "" on hide, so the page can print the reading in the title row.
+export function crosshairLayer(g, mirror = null) {
   const vline = s("line", { class: "xh-line xh-v", y1: g.TOP - 6, y2: g.B + 8 });
   const hline = s("line", { class: "xh-line xh-h", x1: g.L, x2: g.R });
   const pData = document.createTextNode(""), tData = document.createTextNode(""), rData = document.createTextNode("");
@@ -80,8 +81,9 @@ export function crosshairLayer(g) {
     }
     set(readout, "x", g.L + off);
     rData.data = c.text;
+    mirror?.(c.text);
   };
-  const hide = () => { set(grp, "visibility", "hidden"); rData.data = ""; };
+  const hide = () => { set(grp, "visibility", "hidden"); rData.data = ""; mirror?.(""); };
   return { group: grp, readout, show, hide };
 }
 
