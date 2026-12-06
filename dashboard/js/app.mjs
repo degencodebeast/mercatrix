@@ -1,6 +1,6 @@
 // /board: header on every view, then the view the hash names. Polls the agent every 10 s (the default tick).
 import { h, link, keepOpen, redrawKeeping, scrollToNow } from "./dom.mjs";
-import { isTourOpen } from "./tour.mjs";
+import { isTourOpen, startTour } from "./tour.mjs";
 import { renderHeader } from "./header.mjs";
 import { renderFooter } from "./footer.mjs";
 import { createController } from "./controller.mjs";
@@ -81,7 +81,7 @@ async function render() {
   else if (view === "receipts" && cardSeq !== null) content = ctx.selRec ? h("div", {}, h("p", { class: "small" }, link("#receipts", "All receipts")), renderReceipt(ctx, { detailOnly: false })) : h("p", { class: "banner", role: "status" }, "no such record");
   else if (view === "receipts") content = renderReceiptsList(ctx);
   else content = h("div", {}, renderBoard(ctx), renderAsk(ctx));
-  body.append(content, renderFooter({ cfg, run: ctx.run, status: data.status }));
+  body.append(content, renderFooter({ cfg, run: ctx.run, status: data.status, onTour: view === "board" ? () => startTour({ mode: cfg.MODE, count: data?.count ?? null }) : null }));
   const hdr = h("div", { class: "wrap" }, headerEl(ctx));
   lastKey = redrawKey(view, data, ctx.stale.stale);
   const sameView = drawnView === view;

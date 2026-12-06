@@ -5,7 +5,7 @@
 import { h, link } from "./dom.mjs";
 import { accountOfUaid, networkOfMirror } from "./model.mjs";
 
-export function renderFooter({ cfg, run, status = null }) {
+export function renderFooter({ cfg, run, status = null, onTour = null }) {
   const live = cfg.MODE === "LIVE";
   const c = run?.config?.rec ?? null;
   const ph = typeof c?.ph === "string" && /^[0-9a-f]{8,}$/i.test(c.ph) ? c.ph.slice(0, 8) : null;
@@ -22,6 +22,7 @@ export function renderFooter({ cfg, run, status = null }) {
     live && cfg.HCS_TOPIC_ID ? h("span", { "data-foot": "topic" }, `${net ? `${net} ` : ""}topic `, net ? link(`${scan(net)}/topic/${cfg.HCS_TOPIC_ID}`, cfg.HCS_TOPIC_ID, { class: "mono" }) : h("span", { class: "mono" }, cfg.HCS_TOPIC_ID)) : null,
     acct ? h("span", { "data-foot": "account" }, "trading account ", link(`${scan(acct.network)}/account/${acct.account}`, acct.account, { class: "mono" })) : null,
     link("#proves", "how to read the board"),
+    onTour ? h("button", { type: "button", class: "btn tour-foot", onclick: () => onTour() }, "Tour") : null, // the board only: the tour lights parts of the board
     h("span", {}, "No edge is proven. This page shows decisions, not profit."),
   ];
   return h("footer", { class: "site" }, ...items.filter(Boolean));

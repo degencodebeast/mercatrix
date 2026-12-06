@@ -4,7 +4,7 @@ import {
   shortLine, holdingLine, heldCheck, safetyRows, ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
   shortMarket, timelinePoints, addVenueSample, plainRefs, causeWord, closeOf, orderLines, hashscanBase, rowAtRecord, proofSteps, orderCaption,
 } from "./model.mjs";
-import { tourBanner, tourSteps, openTour } from "./tour.mjs";
+import { tourBanner, startTour } from "./tour.mjs";
 import { ladderView, timelineSvg, groupMarkers, seedLevelsOf, dayStripSvg, dayLegend } from "./charts.mjs";
 const withClassName = (el, c) => { el.setAttribute("class", c); return el; };
 import { liveNotes, freshness } from "./live.mjs";
@@ -98,7 +98,7 @@ function boardRow(ctx, row, selected) {
 
 export function renderBoard(ctx) {
   const root = h("div", {});
-  const banner = tourBanner({ onTake: () => openTour({ steps: tourSteps({ mode: ctx.cfg.MODE, count: ctx.data?.count ?? null }), query: (sel) => document.querySelector(sel) }) });
+  const banner = tourBanner({ onTake: () => startTour({ mode: ctx.cfg.MODE, count: ctx.data?.count ?? null }) });
   if (banner) root.append(banner);
   root.append(h("div", { class: "key", "aria-label": "Key" },
     h("span", {}, h("span", { class: "m-on" }), ctx.cfg.MODE === "LIVE" ? "on Hedera (HashScan link)" : "transaction link (LIVE only)"),

@@ -45,6 +45,9 @@ export function tourBanner({ onTake, storage = globalThis.sessionStorage, onDism
   return el;
 }
 
+// Start the tour on the real page (used by the banner and by the footer button).
+export const startTour = ({ mode, count = null }) => openTour({ steps: tourSteps({ mode, count }), query: (sel) => document.querySelector(sel) });
+
 // Open the tour. deps: query(sel) finds a real part; the rest default to the page. Returns { close, state } (state: index, steps).
 export function openTour({ steps, query, doc = globalThis.document, win = globalThis.window, storage = globalThis.sessionStorage, mount, unmount, onClose = () => {} }) {
   const list = availableSteps(steps, query);
