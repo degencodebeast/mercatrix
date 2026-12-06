@@ -97,7 +97,7 @@ export function renderBoard(ctx) {
   for (const row of ctx.rows) board.append(boardRow(ctx, row, row.market === selRow));
   root.append(board);
 
-  // design order: market rows, the selected decision, the timeline, ONE ladder, the decision feed, record details
+  // design order: market rows, the selected decision, the timeline, ONE ladder, the receipt card, then the decision feed
   if (ctx.selRec) {
     const card = renderEventCard(ctx);
     if (card) root.append(card);
@@ -106,8 +106,8 @@ export function renderBoard(ctx) {
   }
   root.append(renderLadder(ctx));
   if (ctx.selRec) {
-    root.append(renderFeedFor(ctx));
     root.append(renderReceipt(ctx, { detailOnly: true }));
+    root.append(renderFeedFor(ctx));
   }
   return root;
 }

@@ -30,8 +30,8 @@ const labelsOf = (el) => { const out = []; walk(el, (n) => { if (n.attrs?.["aria
 const count = (el, pred) => { let k = 0; walk(el, (n) => { if (pred(n)) k++; }); return k; };
 
 test("25-i1: /board sections run in design order", () => {
-  const order = labelsOf(V.renderBoard(ctxFor())).filter((l) => ["Markets", "Selected decision", "Market timeline", "Decision ladder", "Decision feed"].includes(l));
-  assert.deepEqual(order, ["Markets", "Selected decision", "Market timeline", "Decision ladder", "Decision feed"]);
+  const order = labelsOf(V.renderBoard(ctxFor())).filter((l) => ["Markets", "Selected decision", "Market timeline", "Decision ladder", "Decision receipt", "Decision feed"].includes(l));
+  assert.deepEqual(order, ["Markets", "Selected decision", "Market timeline", "Decision ladder", "Decision receipt", "Decision feed"]); // design order (D9): the receipt card comes before the feed
 });
 
 test("25-i1: one why sentence, one pipeline", () => {
