@@ -61,10 +61,49 @@ def plain_words(text: str) -> str:
     return t
 
 
+# Short tags for the Hold, Pull and Refuse codes the code sets (strategy.py, risk.py, executor.py, agent.py, review.py).
+_TAG_WORDS = {
+    "resting": "our quote still rests",
+    "repricing": "a reprice is in progress",
+    "cancel_pending": "a cancel is in progress",
+    "no_fair_price": "no fair price",
+    "no_usable_reference": "no usable reference",
+    "venue_seed": "a venue seed order is far from fair",
+    "take_path_off": "the take path is off",
+    "check_mapping": "the rules are being re-checked",
+    "bad_tick": "the price is not on the price grid",
+    "fed_side_unproven": "the Fed side is not proven",
+    "live_order_cancel": "a live order was cancelled",
+    "resume_wait": "waiting before we quote this side again",
+    "stale_resume_wait": "waiting before we quote again",
+    "stale_reference": "the reference price is stale",
+    "stale_after_review": "the price went stale during the review",
+    "book_unavailable": "the order book could not be read",
+    "record_error": "the record could not be written",
+    "halted": "the agent is halted",
+    "reduce_only": "reduce only, no take",
+    "take_limit": "take limit reached",
+    "capital_cap": "the capital cap would be exceeded",
+    "veto_hold": "the AI review stopped it",
+    "first_seen": "first time we saw the order",
+    "not_proven": "could not prove the order is stale",
+    "non_positive_size": "the order size is not positive",
+}
+
+
 def _tag(rec: Mapping[str, Any]) -> str:
     code = rec.get("code")
-    word = _REASON_WORDS.get(str(code)) if code else None
+    word = (_REASON_WORDS.get(str(code)) or _TAG_WORDS.get(str(code))) if code else None
     return word or (str(code).replace("_", " ") if code else str(rec.get("k")))
+
+
+def _drop_fair(text: str, rec: Mapping[str, Any]) -> str:
+    """The line shows `fair X ±U` itself; a reason that starts with the same fair price keeps only what is new."""
+    if not is_num(rec.get("f")):
+        return text
+    f = re.escape(cents(rec["f"]))
+    t = re.sub(rf"^fair {f} ±[\d.]+c, ", "", text)  # "fair 33c ±4c, buffer 2c; ..." -> "buffer 2c; ..."
+    return re.sub(rf"^fair {f}(?:[;:] |$)", "", t)
 
 
 def _why(rec: Mapping[str, Any]) -> str | None:
@@ -81,7 +120,7 @@ def _why(rec: Mapping[str, Any]) -> str | None:
         return "took a stale order"
     if k in ("hold", "pull"):
         text = plain_reason(rec) or rec.get("why")
-        return clean(plain_words(str(text))) if text else None
+        return clean(_drop_fair(plain_words(str(text)), rec)) or None if text else None
     return None
 
 

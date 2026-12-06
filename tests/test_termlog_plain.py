@@ -95,3 +95,31 @@ def test_records_are_unchanged_by_the_readability_layer(tmp_path: Path, no_netwo
     assert out.getvalue().count("\n") >= 1 and "leg_rejected" not in out.getvalue()
     raw = (tmp_path / "a" / "r.jsonl").read_text()
     assert "fair " not in raw.replace('"f"', "")  # no plain-word text went into the record
+
+
+def test_fair_shows_once_in_a_line() -> None:
+    rec = {"k": "hold", "m": M, "t": "2026-12-05T03:26:00Z", "f": 33, "u": 4, "code": "leg_rejected",
+           "why": "F 33c; not sent: leg_rejected"}
+    line = format_line(rec, None, True)
+    assert line.count("fair 33c") == 1 and "not sent: Prism rejected the order" in line
+    rec2 = {**rec, "code": "x", "why": "F 33c u 4c delta 2c; bid 30c"}
+    line2 = format_line(rec2, None, True)
+    assert line2.count("fair") == 1 and "fair 33c ±4c" in line2 and "buffer 2c; bid 30c" in line2
+    rec3 = {**rec, "why": "F 31c; other"}  # a different fair price is information: kept
+    assert "fair 31c; other" in format_line(rec3, None, True)
+    rec4 = {k: v for k, v in rec.items() if k != "f"}  # no own fair part: the reason keeps its own
+    assert format_line(rec4, None, True).count("fair 33c") == 1
+
+
+def test_every_code_the_code_sets_has_plain_words() -> None:
+    from mercatrix.termlog import _TAG_WORDS, _tag
+
+    codes = ["resting", "repricing", "cancel_pending", "no_fair_price", "no_usable_reference", "venue_seed",
+             "take_path_off", "check_mapping", "bad_tick", "fed_side_unproven", "live_order_cancel", "resume_wait",
+             "stale_resume_wait", "stale_reference", "stale_after_review", "book_unavailable", "record_error",
+             "halted", "reduce_only", "take_limit", "capital_cap", "veto_hold", "first_seen", "not_proven",
+             "would_cross", "outside_tick_band", "leg_rejected", "non_positive_size"]
+    for c in codes:
+        assert "_" not in _tag({"k": "hold", "code": c}), c
+    assert _TAG_WORDS["resting"] == "our quote still rests"
+    assert _tag({"k": "hold", "code": "something_new"}) == "something new"  # an unknown code stays readable
