@@ -1,6 +1,7 @@
 // Design 4d item 1c: other traders' orders sum per side and price; Seed stays apart; bid and ask differ by shape; a cap with "+N more".
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { installFakeDom, textOf, walk } from "./helpers.mjs";
 
 installFakeDom();
@@ -17,6 +18,7 @@ const status = { trading_state: "ACTIVE", markets: [{ market: "mA", title: "T", 
   books: { mA: { bids: level(bids).sort((a, b) => b[0] - a[0]), asks: level(asks).sort((a, b) => a[0] - b[0]) } } };
 const row = () => M.boardRows(status, [])[0];
 const usdOf = (list, price, seed) => Math.round(list.filter((o) => o[0] === price && o[2] === seed).reduce((a, o) => a + o[1], 0) * 100) / 100;
+const titles = (el) => { const out = []; walk(el, (n) => { if (n.tag === "title") out.push(textOf(n)); }); return out; };
 const labels = (el) => { const out = []; walk(el, (n) => { if (n.tag === "text") out.push(textOf(n)); }); return out; };
 
 test("1c: the fixture has about 25 orders", () => assert.equal(foreign.length, 25));
@@ -29,7 +31,9 @@ test("1c: other traders' orders at one price and side sum into one mark: count a
   const ask70 = r.shown.find((g) => g.side === "ask" && g.price === 70);
   assert.equal(ask70.n, 2); assert.equal(ask70.usd, 5);
   for (const g of r.shown) assert.equal(g.usd, usdOf(foreign, Math.round(g.price * 10000), g.seed), `${g.side} ${g.price}`);
-  assert.ok(labels(C.ladderView(row(), { auto: true })).includes("3 bids 41c · USD 12"));
+  // M8: another trader's orders carry no label; the sum is in the dot's hover
+  assert.ok(!labels(C.ladderView(row(), { auto: true })).some((l) => /3 bids/.test(l)));
+  assert.ok(titles(C.ladderView(row(), { auto: true })).includes("other traders: 3 bids at 41c, USD 12"));
 });
 
 test("1c: the Seed order is never merged into a non-Seed sum, even at the same price", () => {
@@ -40,8 +44,10 @@ test("1c: the Seed order is never merged into a non-Seed sum, even at the same p
   assert.equal(seed.usd, 2.1); assert.equal(seed.n, 1);
   assert.equal(other.usd, 7); assert.equal(other.n, 1);
   const l = labels(C.ladderView(row(), { auto: true }));
-  assert.ok(l.includes("Seed bid 64c"));
-  assert.ok(l.includes("1 bid 64c · USD 7"));
+  assert.ok(l.includes("best bid 64c (Seed)"), "the Seed is the best bid: it carries the one label");
+  assert.ok(!l.some((x) => /1 bid 64c/.test(x)), "the other trader's bid at that price has no label");
+  const tt = titles(C.ladderView(row(), { auto: true }));
+  assert.ok(tt.includes("Seed order (Prism\u2019s own): 1 bid at 64c, USD 2.1") && tt.includes("other traders: 1 bid at 64c, USD 7"), "both in their hovers, never one sum");
 });
 
 test("1c: the sums agree with the /status books levels (one R129 exposure)", () => {
@@ -76,7 +82,8 @@ test("1c: a side the books cannot name is drawn as a square, labelled 'orders'",
   const r = M.boardRows({ trading_state: "ACTIVE", markets: [{ market: "mA", title: "T", best_bid: null, best_ask: null, fair: 0.5, u: 0.02, foreign: [[500000, 2, false], [500000, 1, false]] }] }, [])[0];
   const g = C.otherMarks(r, 8).shown[0];
   assert.equal(g.side, "order"); assert.equal(g.n, 2); assert.equal(g.usd, 3);
-  assert.ok(labels(C.ladderView(r, { auto: true })).includes("2 orders 50c · USD 3"));
+  assert.ok(!labels(C.ladderView(r, { auto: true })).some((l) => /2 orders/.test(l)));
+  assert.ok(titles(C.ladderView(r, { auto: true })).includes("other traders: 2 orders at 50c, USD 3"));
 });
 
 test("1c: a Seed dot and another trader's ring at one price are both visible (ring around the dot)", () => {
@@ -100,7 +107,7 @@ test("1c review S1: a far Seed is never hidden and never in the hidden count or 
   const many = { ...r, foreign: [...[40, 41, 42, 43, 44, 45, 46, 47, 48].map((c) => ({ price: c, usd: 1, seed: false })), { price: 95, usd: 100, seed: true }] };
   const text = textOf(C.ladderView(many, { auto: true }));
   assert.match(text, /\+2 more orders of other traders \(not ours\), farther from the fair price \(USD 2\)/);
-  assert.ok(labels(C.ladderView(many, { auto: true })).includes("Seed ask 95c") || labels(C.ladderView(many, { auto: true })).includes("Seed bid 95c") || labels(C.ladderView(many, { auto: true })).includes("Seed order 95c"));
+  assert.ok(titles(C.ladderView(many, { auto: true })).some((x) => /^Seed order \(Prism\u2019s own\): 1 \w+ at 95c, USD 100$/.test(x)), "the far Seed is still drawn, with its hover");
 });
 
 test("1c review N1: our own order at a shared price is not in the sum, and the hidden line says not ours", () => {
@@ -121,4 +128,32 @@ test("1c review N2: the cancelled mark shows its age from the cancel record's ow
   assert.ok(!at(31).some((l) => /cancelled/.test(l)), "hidden after 30 minutes");
   const past = M.rowAtRecord(base, { k: "hold", rph: "cancel", why: "cancelled bid 25c", t: "2026-12-05T14:00:00Z" });
   assert.ok(labels(C.ladderView(past, { auto: true, nowMs: Date.parse("2026-12-06T14:00:00Z") })).includes("bid 25c cancelled"), "a past record shows no age and is never hidden");
+});
+
+// ---- M8: labels only for our orders, the best bid and ask and the fair chip; everything else is a dot with a hover ----
+test("M8: only our orders, the held and cancelled marks, the best bid and the best ask and the FAIR chip carry labels; every other order is a dot", () => {
+  const l = labels(C.ladderView(row(), { auto: true }));
+  assert.ok(l.every((x) => /^(FAIR |our |best |ask .* held|bid .* held|\d{2}c$|\d+c$|\+|YES)/.test(x) || /cancelled|held/.test(x)), JSON.stringify(l));
+  assert.ok(!l.some((x) => /Seed (bid|ask)|^\d+ (bid|ask)s? \d/.test(x)), "no stacked Seed or other-trader labels");
+  assert.ok(l.includes("FAIR 55c ± 3c"), l.join("|"));
+  assert.ok(!l.some((x) => /give or take/.test(x)), "the band has no floating label: the chip carries it");
+  assert.ok(l.some((x) => /^best bid 64c \(Seed\)$/.test(x)) && l.some((x) => /^best ask 66c · USD 8\.4$/.test(x)));
+  // dots: one per shown group, each with its hover
+  let dots = 0; walk(C.ladderView(row(), { auto: true }), (n) => { if (/ld-ring/.test(n.attrs?.class ?? "")) dots++; });
+  assert.ok(dots >= 8, `dots ${dots}`);
+  assert.equal(labels(C.ladderView(row(), { auto: true })).filter((x) => /best (bid|ask)/.test(x)).length, 2);
+});
+
+test("M8: the FAIR chip is a blue rect behind the text, fair and band on the price scale, and the +N more line stays", () => {
+  const svg = C.ladderSvg(row(), { auto: true });
+  let chip = null, fairLine = null; walk(svg, (n) => { if (n.attrs?.class === "ld-chip") chip = n; if (n.attrs?.class === "ld-fair") fairLine = n; });
+  assert.ok(chip && fairLine);
+  assert.ok(textOf(C.ladderView(row(), { auto: true })).includes("more orders of other traders (not ours)"), "the +N more line is kept");
+  assert.match(readFileSync(new URL("../style.css", import.meta.url), "utf8"), /svg \.ld-chip \{ fill: var\(--fair\); \}/);
+});
+
+test("M8: the best bid and best ask are never hidden by the cap", () => {
+  const many = { ...row(), foreign: [...[10, 11, 12, 13, 14, 15, 16, 17, 18, 19].map((c) => ({ price: c, usd: 1, seed: false })), { price: 64, usd: 2, seed: false }, { price: 66, usd: 3, seed: false }], venueBid: 64, venueAsk: 66, fair: 55, u: 3, books: null };
+  const m = C.otherMarks(many, 4);
+  assert.ok(m.shown.some((g) => g.price === 64) && m.shown.some((g) => g.price === 66));
 });

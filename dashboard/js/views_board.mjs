@@ -2,7 +2,7 @@
 import { h, flap, link, utc } from "./dom.mjs";
 import {
   shortLine, heldCheck, safetyRows, ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
-  shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps, orderCaption,
+  shortMarket, timelinePoints, orderLines, hashscanBase, rowAtRecord, proofSteps, orderCaption,
 } from "./model.mjs";
 import { ladderView, timelineSvg, groupMarkers } from "./charts.mjs";
 const withClassName = (el, c) => { el.setAttribute("class", c); return el; };
@@ -351,12 +351,21 @@ function ladderCard(ctx, row, auto) {
   const sel = ctx.selRec;
   const newest = ctx.run.decisions.filter((x) => x.rec.m === row.market).pop();
   const past = sel && sel.rec.m === row.market && newest?.seq !== sel.seq;
-  const r = past ? rowAtRecord(row, sel.rec) : row;
+  let r = row, ours = false;
+  if (past) {
+    r = rowAtRecord(row, sel.rec);
+    // our orders then: the record's own prices when it has them; else the orders the market's records show standing after that record (none when pulled)
+    const upTo = ctx.run.decisions.filter((x) => x.seq <= sel.seq), states = ctx.run.states.filter((x) => x.seq <= sel.seq);
+    const lines = orderLines(timelinePoints(upTo, states, row.market), Date.parse(sel.rec.t), {});
+    const bid = r.ourBid ?? lines.bid.standing?.price ?? null, ask = r.ourAsk ?? lines.ask.standing?.price ?? null;
+    r = { ...r, ourBid: r.pulled ? null : bid, ourAsk: r.pulled ? null : ask };
+    ours = r.ourBid !== null || r.ourAsk !== null;
+  }
   return h("div", { class: `ladder${r.stale ? " stale" : ""}` },
     h("h3", {}, ticker(r.title, r.market), h("span", { class: "small" }, r.title ?? shortMarket(r.market)), r.pulled ? h("span", { class: "pulled-badge" }, "WITHDRAWN") : null,
       r.last ? h("span", { class: ACCENT_KINDS.has(r.last.rec.k) ? "accent" : "" }, kindWord(r.last.rec.k)) : null),
     r.stale ? h("p", { class: "small accent" }, `As of ${r.asOf ?? "unknown time"} UTC, not current`) : null,
-    past ? h("p", { class: "small accent" }, `At record #${sel.seq}, ${fmtTime(sel.rec.t)} UTC. Other orders were not recorded.`) : null,
+    past ? h("p", { class: "small accent" }, `At record #${sel.seq}, ${fmtTime(sel.rec.t)} UTC. The book at that time was not recorded, so no other buyers or sellers are drawn. The fair price and its give or take are the record's${ours ? "; our orders are the ones the records show standing then" : ""}.`) : null,
     r.hasStatus || r.fair !== null ? ladderView(r, { auto, wide: auto, nowMs: ctx.nowMs ?? Date.now() }) : h("p", { class: "small" }, "No price data for this market yet."));
 }
 

@@ -17,11 +17,11 @@ const LW = 480, PAD = 30, LANE_H = 20, CHAR_W = 8.2, LD_GAP = 8;
 export function layoutLabels(items, { width = LW, charW = CHAR_W, gap = LD_GAP } = {}) {
   const placed = [];
   for (const it of [...items].sort((a, b) => a.x - b.x)) {
-    const w = it.text.length * charW;
+    const w = it.text.length * charW + (it.chip ? 10 : 0);
     const left = Math.max(0, Math.min(it.x - w / 2, width - w));
     let lane = 0;
-    while (placed.some((p) => p.lane === lane && left < p.right + gap && p.left < left + w + gap)) lane++;
-    placed.push({ ...it, left, right: left + w, lane });
+    while (placed.some((p) => p.lane === lane && left < p.boxRight + gap && p.boxLeft < left + w + gap)) lane++;
+    placed.push({ ...it, left: left + (it.chip ? 5 : 0), right: left + w - (it.chip ? 5 : 0), lane, boxLeft: left, boxRight: left + w });
   }
   return { placed, lanes: placed.reduce((m, p) => Math.max(m, p.lane + 1), 0) };
 }
@@ -81,12 +81,17 @@ export function otherMarks(row, cap = OTHER_CAP) {
   const ref = typeof row.fair === "number" ? row.fair : typeof row.venueBid === "number" && typeof row.venueAsk === "number" ? (row.venueBid + row.venueAsk) / 2 : 50;
   const all = [...groups.values()].map((g) => ({ ...g, usd: r2(g.usd), dist: Math.abs(g.price - ref) })).sort((a, b) => a.dist - b.dist || a.price - b.price);
   // The Seed is never hidden and never in a sum: its marks come first, the others fill the rest of the cap, nearest the fair price.
-  const seeds = all.filter((g) => g.seed), others = all.filter((g) => !g.seed);
-  const shown = [...seeds, ...others.slice(0, Math.max(0, cap - seeds.length))].sort((a, b) => a.dist - b.dist || a.price - b.price);
-  const hidden = others.slice(Math.max(0, cap - seeds.length));
+  // The best bid and best ask groups (the ones the ladder labels) are never hidden either.
+  const isBest = (g) => (g.side === "bid" && g.price === row.venueBid) || (g.side === "ask" && g.price === row.venueAsk);
+  const seeds = all.filter((g) => g.seed), best = all.filter((g) => !g.seed && isBest(g)), others = all.filter((g) => !g.seed && !isBest(g));
+  const room = Math.max(0, cap - seeds.length - best.length);
+  const shown = [...seeds, ...best, ...others.slice(0, room)].sort((a, b) => a.dist - b.dist || a.price - b.price);
+  const hidden = others.slice(room);
   return { shown, hiddenN: hidden.reduce((a, g) => a + g.n, 0), hiddenUsd: r2(hidden.reduce((a, g) => a + g.usd, 0)), hiddenDist: hidden.map((g) => g.dist) };
 }
 const sideWord = (side, n) => (side === "order" ? (n === 1 ? "order" : "orders") : n === 1 ? side : `${side}s`);
+// "best bid 64c (Seed)" / "best ask 66c \u00b7 USD 8.4": the one label an order of another trader gets.
+const bestText = (g) => `best ${g.side} ${cents(g.price)}${g.seed ? " (Seed)" : ` \u00b7 USD ${usdText(g.usd)}`}`;
 const groupText = (g) => (g.seed
   ? `${g.n > 1 ? `${g.n} Seed ${sideWord(g.side, g.n)}` : `Seed ${g.side}`} ${cents(g.price)}${g.n > 1 ? ` · USD ${usdText(g.usd)}` : ""}`
   : `${g.n} ${sideWord(g.side, g.n)} ${cents(g.price)} · USD ${usdText(g.usd)}`);
@@ -95,26 +100,34 @@ const groupText = (g) => (g.seed
 function ladderMarks(row, [lo, hi], W = LW, nowMs = Date.now()) {
   const x = (c) => PAD + ((Math.max(lo, Math.min(hi, c)) - lo) / (hi - lo)) * (W - 2 * PAD);
   const marks = [], labels = [];
-  const add = (kind, price, text, extra = {}) => { marks.push({ kind, x: x(price), ...extra }); if (text) labels.push({ id: labels.length, x: x(price), text, cls: kind }); };
+  const add = (kind, price, text, extra = {}) => { marks.push({ kind, x: x(price), ...extra }); if (text) labels.push({ id: labels.length, x: x(price), text: extra.chip ? text : text, cls: kind, chip: Boolean(extra.chip) }); };
   if (typeof row.fair === "number") {
     const u = row.u ?? 0;
     if (u) marks.push({ kind: "band", x: x(row.fair - u), x2: x(row.fair + u) });
-    add("fair", row.fair, `fair ${cents(row.fair)}`);
-    if (u) labels.push({ id: labels.length, x: x(row.fair + u), text: `give or take ${cents(u)}`, cls: "band" });
+    add("fair", row.fair, `FAIR ${cents(row.fair)}${u ? ` \u00b1 ${cents(u)}` : ""}`, { chip: true }); // one blue chip says the fair price and its give or take
   }
   if (typeof row.ourBid === "number") add("ours", row.ourBid, `our bid ${cents(row.ourBid)}`);
   if (typeof row.ourAsk === "number") add("ours", row.ourAsk, `our ask ${cents(row.ourAsk)}`);
   for (const hd of row.held ?? []) if (typeof hd.price === "number") add("held", hd.price, `${hd.side ?? "order"} ${cents(hd.price)} held`);
   const cm = cancelledMark(row, nowMs);
   if (cm) add("cancelled", cm.price, `${cm.side} ${cents(cm.price)} cancelled${cm.age ? ` ${cm.age}` : ""}`);
-  for (const g of otherMarks(row).shown) add("ring", g.price, groupText(g), { seed: g.seed, usd: g.usd, side: g.side, n: g.n });
+  // Other traders' orders and the Seed are dots without labels (their detail is in the hover). Only the best bid and the best ask carry a label.
+  const shown = otherMarks(row).shown;
+  const labelled = new Set();
+  for (const side of ["bid", "ask"]) {
+    const bestPrice = side === "bid" ? row.venueBid : row.venueAsk;
+    const at = shown.filter((g) => g.side === side && g.price === bestPrice);
+    const pick = at.find((g) => g.seed) ?? at[0];
+    if (pick) labelled.add(pick);
+  }
+  for (const g of shown) add("ring", g.price, labelled.has(g) ? bestText(g) : null, { seed: g.seed, usd: g.usd, side: g.side, n: g.n, price: g.price });
   return { marks, labels, x };
 }
 
 // Bid: ring on the lower row. Ask: diamond on the upper row. Side unknown: square. Seed marks are filled. Shape carries the side; colour does not.
 function otherShape(m, axisY) {
   const cls = `ld-ring${m.seed ? " seed" : ""}`;
-  const tip = s("title", {}, `${m.seed ? "Seed order" : "other traders"}: ${m.n} ${sideWord(m.side, m.n)}, USD ${usdText(m.usd)}`);
+  const tip = s("title", {}, `${m.seed ? "Seed order (Prism\u2019s own)" : "other traders"}: ${m.n} ${sideWord(m.side, m.n)} at ${cents(m.price)}, USD ${usdText(m.usd)}`);
   if (m.side === "ask") { const cy = axisY - 26, r = m.seed ? 3.5 : 7; return s("polygon", { class: `${cls} ld-diamond`, points: `${m.x},${cy - r} ${m.x + r},${cy} ${m.x},${cy + r} ${m.x - r},${cy}` }, tip); }
   if (m.side === "order") return s("rect", { class: `${cls} ld-square`, x: m.x - (m.seed ? 3 : 5.5), y: axisY - (m.seed ? 15 : 17.5), width: m.seed ? 6 : 11, height: m.seed ? 6 : 11 }, tip);
   return s("circle", { class: cls, cx: m.x, cy: axisY - 12, r: m.seed ? 3 : 7 }, tip); // the Seed is a small filled dot: it sits inside a ring of other bids at the same price, never hidden by it
@@ -148,7 +161,10 @@ export function ladderSvg(row, { auto = false, wide = false, nowMs = Date.now() 
   // all leader lines first, then the texts with a page-colour halo: a leader that runs behind another label is cut by the halo
   const yOf = (p) => 6 + (Math.max(1, lanes) - 1 - p.lane) * LANE_H + 13;
   for (const p of placed) g.push(s("line", { class: "ld-lead", x1: p.x, x2: p.x, y1: yOf(p) + 3, y2: top + 8 }));
-  for (const p of placed) g.push(s("text", { class: `ld-l ${p.cls}`, x: p.left, y: yOf(p) }, p.text));
+  for (const p of placed) {
+    if (p.chip) g.push(s("rect", { class: "ld-chip", x: p.boxLeft, y: yOf(p) - 13, width: p.boxRight - p.boxLeft, height: 18, rx: 2 }));
+    g.push(s("text", { class: `ld-l ${p.cls}${p.chip ? " chip" : ""}`, x: p.left, y: yOf(p) }, p.text));
+  }
   const lastKind = row.last?.rec.k;
   const prices = [row.fair != null ? `fair ${cents(row.fair)}` : null, row.ourBid != null ? `our bid ${cents(row.ourBid)}` : null, row.ourAsk != null ? `our ask ${cents(row.ourAsk)}` : null].filter(Boolean);
   const label = `Ladder for ${row.title ?? row.market}: ${lastKind ? kindWord(lastKind) : "no decision yet"}${prices.length ? `. ${prices.join(", ")}` : ""}`;

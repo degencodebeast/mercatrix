@@ -387,3 +387,8 @@ table.t .flap { vertical-align: middle; }
 .chk-held .chk-mark, .chk-held .chk-res { color: var(--ink); font-weight: 700; }
 .chk-over .chk-mark, .chk-over .chk-res { color: var(--accent); font-weight: 700; }
 .rc-safety .small { margin: 6px 0 0; color: var(--ink2); }
+
+/* M8 ladder: the fair price and its give or take are ONE blue chip; other traders and the Seed are dots without labels */
+svg .ld-chip { fill: var(--fair); }
+svg .ld-l.chip { fill: #fff; stroke: none; paint-order: normal; font-weight: 700; }
+@media (prefers-color-scheme: dark) { svg .ld-l.chip { fill: #0F1012; } }
