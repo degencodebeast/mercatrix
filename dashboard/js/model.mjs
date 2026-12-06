@@ -66,10 +66,10 @@ export const kindWord = (k) => KIND_WORD[k] ?? String(k).toUpperCase();
 export const CAUSE_WORDS = {
   operator_stop: "the operator stopped trading", stop_endpoint: "trading was stopped from the stop endpoint", session_loss: "the loss limit for this session was reached",
   daily_loss: "the daily loss limit was reached", stale_reference: "a price source went stale", reconcile_mismatch: "our records and Prism's did not agree",
-  inventory_limit: "the most we may hold was reached", breaker_escalation: "safety checks tripped again and again", preflight_fail: "a check before start-up failed",
+  inventory_limit: "the most we may hold was reached", breaker_escalation: "the safety breaker tripped too many times", preflight_fail: "a check before start-up failed",
   balance_mismatch: "our balance did not match Prism's", unknown_submit: "the result of an order was not known", shutdown: "the agent was shut down",
   rearm: "the operator started trading again", store_missing: "the saved state was missing", take_rested: "an order we took was left resting",
-  leave_orders: "orders were left resting on purpose", resting_after_cancel_all: "orders were still resting after a cancel of all", cancel_not_working: "a cancel did not take",
+  leave_orders: "the agent exited and left its orders resting", resting_after_cancel_all: "orders were still resting after a cancel of all", cancel_not_working: "a cancel did not take",
   hcs_config_failed: "the Hedera log could not be set up", orders_left_at_exit: "orders were left resting when the agent exited",
   startup_read_failed: "the agent could not read Prism at start-up", region_blocked: "Prism is not available in this region", venue_refused: "Prism refused us with HTTP 403 or 429",
 };
