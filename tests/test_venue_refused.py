@@ -166,3 +166,23 @@ def test_cancel_after_refusal_sends_neither_step(no_network: None) -> None:
     with pytest.raises(VenueRefused):
         orders.cancel(IntentId("01a21f85-7676-7505-957a-962e3c1ac61c"), M)
     assert chain.calls == [] and len(fake.requests) == sent
+
+
+@pytest.mark.parametrize(("status", "raises"), [("UNKNOWN", False), ("SUCCESS", True)])
+def test_step1_attempted_by_a_normal_cancel_is_not_repeated_after_a_refusal(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, raises: bool, no_network: None) -> None:
+    """No retry after an unknown step 1: tick N cancels (step 1 UNKNOWN or raising), tick N+1 gets a 403."""
+    ag, fake, orders = _quoting_agent(tmp_path, monkeypatch)
+    chain = _CountingChain(status, raises)
+    orders._chain = chain  # type: ignore[assignment]
+    ag.tick(NOW)
+    first, second = (p.tx_id for p in fake.places)
+    ag.ex.cancel_intents([IntentId(first)])  # a normal cancel: step 1 goes, result unknown (an error is UNKNOWN)
+    assert chain.calls.count(first) == 1
+    fake.fail_next[w.GET_BOOK] = [403]
+    ag.tick(NOW)
+    for _ in range(3):
+        ag.tick(NOW)
+    assert chain.calls.count(first) == 1  # zero further step-1 calls for it
+    assert chain.calls.count(second) == 1  # the other open order still gets its one try
+
