@@ -625,3 +625,42 @@ def test_the_visitor_is_the_client_host_never_x_forwarded_for(tmp_path: Path) ->
     assert rig.post(headers={"X-Forwarded-For": "8.8.8.8", "Forwarded": "for=7.7.7.7"}).status_code == 429
     assert "x-forwarded" not in (REPO_ROOT / "src" / "mercatrix" / "web.py").read_text().lower()
     assert "x-forwarded" not in ASK_SRC.read_text().lower()
+
+
+# --- ticket 38: the output budget -------------------------------------------------------------------------------
+
+
+def test_max_tokens_gives_the_cannot_text_and_logs_stop_and_limit_without_model_text(
+        tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    rig = Rig(tmp_path, FakeAsk('{"answer": "SECRET-MODEL-TEXT cut off', stop="max_tokens"))
+    with caplog.at_level(logging.WARNING, logger="mercatrix.ask"):
+        body = rig.post().json()
+    assert body["answer"].startswith(CANNOT) and body["kind"] == "cannot"
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any("stop=max_tokens" in m and "max_tokens=1000" in m for m in msgs)
+    assert not any("SECRET-MODEL-TEXT" in m for m in msgs)
+
+
+def test_an_end_turn_answer_passes_with_the_new_limit(tmp_path: Path) -> None:
+    assert ask_mod.ASK_MAX_TOKENS == 1000
+    rig = Rig(tmp_path, FakeAsk(stop="end_turn"))
+    body = rig.post().json()
+    assert body["kind"] == "answer" and body["cited_seqs"] == [2]
+
+
+def test_the_answer_instruction_is_short_and_the_schema_bound_is_kept() -> None:
+    assert "at most 3 short sentences" in ask_mod.SYSTEM and ask_mod.ANSWER_MAX == 600
+    assert "cited_seqs" in ask_mod.SYSTEM and "Never guess" in ask_mod.SYSTEM  # the citing rules are unchanged
+
+
+def test_the_worst_case_uses_the_new_output_limit_and_the_cap_still_holds() -> None:
+    from mercatrix.llm import PRICE_CACHE, PRICE_OUT
+
+    user = "x" * (ask_mod.CONTEXT_BYTES + ask_mod.STATUS_BYTES + 5_000)  # the largest user message the panel builds
+    worst = float(ask_mod._attempt_worst_usd(ask_mod.SYSTEM, user))
+    sent = worst - ask_mod.ASK_MAX_TOKENS * PRICE_OUT
+    assert worst == pytest.approx(sent + 1000 * PRICE_OUT) and sent == pytest.approx(
+        (len(ask_mod.SYSTEM.encode()) + len(user.encode()) + len(json.dumps(ask_mod.ASK_SCHEMA).encode())
+         + __import__("mercatrix.llm", fromlist=["x"]).OVERHEAD_TOKENS) * PRICE_CACHE)
+    assert worst == pytest.approx(0.0809, abs=1e-4)  # was 0.0749 with 400 tokens
+    assert worst < ask_mod.ASK_CAP_USD_PER_DAY / 20  # a reservation is a small share of the USD 2 day cap
