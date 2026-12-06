@@ -11,11 +11,11 @@ export function tourSteps({ mode = "PAPER", count = null } = {}) {
   const live = mode === "LIVE";
   const n = typeof count === "number" && Number.isFinite(count) ? count : null;
   return [
-    { id: "header", title: "THE HEADER", target: ".hdr", text: live ? `LIVE means real orders with real money.${n !== null ? ` ${n} records on Hedera so far.` : ""}` : "PAPER means no real orders." },
-    { id: "board", title: "THE BOARD", target: ".board", text: "One row per market. The flap word is what the agent is doing there now." },
-    { id: "timeline", title: "THE TIMELINE", target: ".tl", text: "Dashed line: fair price. Grey band: give or take. Thick line: our bid. Rings: Seed orders. Tiles: decisions." },
-    { id: "receipt", title: "THE RECEIPT", target: ".decision", text: "The big sentence says why. Below it, each step, tagged AI or code." },
-    { id: "proof", title: "THE PROOF", target: ".proof", text: live ? "Each decision links to HashScan. Check it without our site." : "Each decision is a line in the PAPER log. In LIVE it links to HashScan, so you can check it without our site." },
+    { id: "header", title: "THE HEADER", target: ".hdr", text: live ? `LIVE means the agent sends real orders with real money.${n !== null ? ` ${n} records are on Hedera so far.` : ""}` : "PAPER means the agent sends no real orders." },
+    { id: "board", title: "THE BOARD", target: ".board", text: "One row per market. The Decision column shows the agent's latest action there: hold, quote, reprice, pull or refuse." },
+    { id: "timeline", title: "THE TIMELINE", target: ".tl", text: "The dashed line is the fair price, and the shaded band around it is its give or take. The thick line is our bid. The rings are the best buy offers Prism has shown since you opened the page. Each tile is one decision, or a group of the same kind." },
+    { id: "receipt", title: "THE RECEIPT", target: ".decision", text: "The big sentence says why the agent decided this. Below it, each step is marked AI or code, so you see which part the AI did." },
+    { id: "proof", title: "THE PROOF", target: ".proof", text: live ? "Each decision links to its record on HashScan. You can check it there without our site." : "Each decision is a line in the PAPER log. In LIVE it links to HashScan, so you can check it there without our site." },
   ];
 }
 

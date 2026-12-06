@@ -31,13 +31,13 @@ const press = (r, key, extra = {}) => r.listeners.keydown({ key, preventDefault(
 test("the copy: five steps in order, LIVE with the record count, PAPER saying there are no real orders; AI, never LLM", () => {
   const live = T.tourSteps({ mode: "LIVE", count: 217 });
   assert.deepEqual(live.map((s) => s.title), ["THE HEADER", "THE BOARD", "THE TIMELINE", "THE RECEIPT", "THE PROOF"]);
-  assert.equal(live[0].text, "LIVE means real orders with real money. 217 records on Hedera so far.");
-  assert.equal(T.tourSteps({ mode: "PAPER" })[0].text, "PAPER means no real orders.");
-  assert.equal(T.tourSteps({ mode: "LIVE", count: null })[0].text, "LIVE means real orders with real money.");
-  assert.equal(live[1].text, "One row per market. The flap word is what the agent is doing there now.");
-  assert.equal(live[2].text, "Dashed line: fair price. Grey band: give or take. Thick line: our bid. Rings: Seed orders. Tiles: decisions.");
-  assert.equal(live[3].text, "The big sentence says why. Below it, each step, tagged AI or code.");
-  assert.equal(live[4].text, "Each decision links to HashScan. Check it without our site.");
+  assert.equal(live[0].text, "LIVE means the agent sends real orders with real money. 217 records are on Hedera so far.");
+  assert.equal(T.tourSteps({ mode: "PAPER" })[0].text, "PAPER means the agent sends no real orders.");
+  assert.equal(T.tourSteps({ mode: "LIVE", count: null })[0].text, "LIVE means the agent sends real orders with real money.");
+  assert.equal(live[1].text, "One row per market. The Decision column shows the agent's latest action there: hold, quote, reprice, pull or refuse.");
+  assert.equal(live[2].text, "The dashed line is the fair price, and the shaded band around it is its give or take. The thick line is our bid. The rings are the best buy offers Prism has shown since you opened the page. Each tile is one decision, or a group of the same kind.");
+  assert.equal(live[3].text, "The big sentence says why the agent decided this. Below it, each step is marked AI or code, so you see which part the AI did.");
+  assert.equal(live[4].text, "Each decision links to its record on HashScan. You can check it there without our site.");
   assert.ok(!/LLM|sample data|EXPERIMENTAL|NOT_PROVEN/.test(JSON.stringify(live) + JSON.stringify(T.tourSteps({}))));
 });
 
