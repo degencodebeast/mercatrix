@@ -555,18 +555,22 @@ export function readLine(read) {
 export function aiReadLines(rec, rows) {
   const list = Array.isArray(rows) ? rows : [];
   const out = [];
-  const venue = list.map((r) => readLine(r.venue_read)).find((l) => l !== null);
+  const CHANGED = " (rules changed since this record; current read)";
+  const rh = Array.isArray(rec.rh) && rec.rh.length ? rec.rh : null; // the record's rule text hashes: venue first, then each reference
+  const venueRow = list.find((r) => readLine(r.venue_read) !== null);
+  const venue = venueRow ? readLine(venueRow.venue_read) : null;
+  const venueChanged = Boolean(venueRow && rh && venueRow.venue_hash8 && venueRow.venue_hash8 !== rh[0]);
   const clause = (text, kind) => {
     const pre = clausePreview(text);
     if (!pre) return null;
     return { label: kind === "best-match quote" ? "AI read (quote):" : "Rule check:", text: pre.cut ? `${pre.text} (cut preview)` : pre.text };
   };
-  if (venue) out.push({ label: "AI read:", text: venue });
+  if (venue) out.push({ label: "AI read:", text: `${venue}${venueChanged ? CHANGED : ""}` });
   const wantsRejected = rec.k === "refuse" || (Array.isArray(rec.rj) && rec.rj.length > 0);
   if (wantsRejected && list.length) {
     for (const r of list.filter((x) => x.match === "DIFFERENT")) {
       const phrase = readPhrase(r.ref_read);
-      const tail = `: ${MATCH_WORD[r.match]} (${refHeading(r.ref)}).`;
+      const tail = `: ${MATCH_WORD[r.match]} (${refHeading(r.ref)}).${rh && r.ref_hash8 && !rh.slice(1).includes(r.ref_hash8) ? CHANGED : ""}`;
       if (phrase) out.push({ label: "AI read:", text: `${phrase}${tail}` });
       else {
         const c = clause(r.clause, r.clause_kind);
