@@ -57,3 +57,7 @@ test("B3: a run that started before the first record on this axis still shows it
   const lines = []; walk(svg, (n) => { if (n.tag === "line" && n.attrs.class === "tl-mark") lines.push(Number(n.attrs.x1)); });
   assert.ok(Math.min(...lines) <= svg.xhGeom.plotL + 0.1, "the start line is at the left end of the plot");
 });
+
+test("B3: a start within 2 minutes of the left end is simply there, without the arrow", () => {
+  assert.deepEqual(C.axisMarks({ t0: T0, nowMs: T0 + 18 * 60_000, openedMs: NaN, startMs: T0 - 60_000 }).map((m) => m.text), ["13:59 start"]);
+});

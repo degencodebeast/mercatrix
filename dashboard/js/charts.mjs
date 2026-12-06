@@ -308,7 +308,7 @@ export function axisMarks({ t0, nowMs, openedMs, startMs }) {
   const hhmm = (ms) => utc(new Date(ms).toISOString()).slice(0, 5);
   const out = [];
   if (inside(startMs)) out.push({ kind: "start", ms: startMs, text: `${hhmm(startMs)} start` });
-  else if (Number.isFinite(startMs) && startMs < t0) out.push({ kind: "start", ms: t0, text: `\u25c2 ${hhmm(startMs)} start` }); // before the axis: pinned to the left end, with its real time
+  else if (Number.isFinite(startMs) && startMs < t0) out.push({ kind: "start", ms: t0, text: `${t0 - startMs > 120_000 ? "\u25c2 " : ""}${hhmm(startMs)} start` }); // within 2 minutes of the left end it is simply there // before the axis: pinned to the left end, with its real time
   if (inside(openedMs)) out.push({ kind: "opened", ms: openedMs, text: `${hhmm(openedMs)} you opened the page` });
   return out;
 }
@@ -400,7 +400,7 @@ export function dayStripSvg(points, { nowMs = Date.now(), onPick = null, selSeq 
   const first = Math.ceil((nowMs - DAY_MS) / (6 * 3_600_000)) * 6 * 3_600_000; // the clock's own 6-hour marks, UTC
   for (let t = first; t <= nowMs; t += 6 * 3_600_000) {
     g.push(s("line", { class: "day-tick", x1: x(t), x2: x(t), y1: y - 5, y2: y + 5 }));
-    g.push(s("text", { class: "day-tl", x: x(t), y: y + 24, "text-anchor": "middle" }, utc(new Date(t).toISOString()).slice(0, 5)));
+    if (R - x(t) >= 56) g.push(s("text", { class: "day-tl", x: x(t), y: y + 24, "text-anchor": "middle" }, utc(new Date(t).toISOString()).slice(0, 5))); // a clock mark right by NOW would print over it
   }
   g.push(s("text", { class: "day-now", x: R, y: y + 24, "text-anchor": "end" }, "NOW"));
   for (const b of dayBuckets(points, nowMs, N)) {

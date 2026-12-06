@@ -52,7 +52,7 @@ test("the strip says 24H, ticks the 6-hour marks of the clock inside the window,
   const svg = C.dayStripSvg([pt(1, 1, "hold")], { nowMs: NOW });
   const t = all(svg, (n) => n.tag === "text").map(textOf);
   assert.ok(t.includes("24H") && t.includes("NOW"));
-  assert.deepEqual(t.filter((x) => /^\d\d:00$/.test(x)), ["12:00", "18:00", "00:00", "06:00", "12:00"], "from the left end (12:00 yesterday) to the right end");
+  assert.deepEqual(t.filter((x) => /^\d\d:00$/.test(x)), ["12:00", "18:00", "00:00", "06:00"], "from the left end (12:00 yesterday); the 12:00 at the right end is NOW");
 });
 
 test("the legend reads as the design: '24H · click a dot to open its receipt', then the three colours", () => {
@@ -75,4 +75,12 @@ test("the strip is empty-safe: no records in 24 hours gives the axis and no dots
   const svg = C.dayStripSvg([pt(1, 40, "hold")], { nowMs: NOW });
   assert.equal(all(svg, (n) => n.tag === "a").length, 0);
   assert.ok(all(svg, (n) => n.tag === "text").map(textOf).includes("24H"));
+});
+
+test("a clock mark close to NOW gives its word to NOW (no two words on one spot)", () => {
+  const soon = Date.parse("2026-12-06T06:48:00Z"); // 06:00 is 48 minutes before: about 27 units from NOW
+  const svg = C.dayStripSvg([pt(1, 1, "hold")], { nowMs: soon });
+  const t = all(svg, (n) => n.tag === "text").map(textOf);
+  assert.ok(!t.includes("06:00") && t.includes("NOW"));
+  assert.ok(all(svg, (n) => n.tag === "line" && n.attrs.class === "day-tick").length >= 4, "the tick itself stays");
 });
