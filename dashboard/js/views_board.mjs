@@ -311,6 +311,17 @@ function liveNote(st) {
 }
 
 const venueSeen = new Map(); // market -> the best buy offers this page has read, [{ ms, price, seed }] (the records do not keep the venue's book)
+// The holding row as the design: "holding: USD 0.00", a line to the limit with the held part filled, "most it may hold: USD 1.00". Built from the one
+// holdingLine sentence (its " \u00b7 " is kept for a screen reader). No limit in the config: only the holding word.
+function holdingRow(sentence) {
+  const m = /^(holding: USD ([\d.]+))(?: \u00b7 (most it may hold: USD ([\d.]+)))?$/.exec(sentence);
+  if (!m) return h("p", { class: "small tl-holding tl-hold", "data-holding": "1" }, sentence);
+  const held = Number(m[2]), cap = m[4] === undefined ? null : Number(m[4]);
+  return h("div", { class: "small tl-holding tl-hold", "data-holding": "1" },
+    h("b", { class: "tl-hold-now" }, m[1]),
+    ...(cap === null ? [] : [h("span", { class: "sr-only" }, " \u00b7 "), h("span", { class: "tl-hold-track", "aria-hidden": "true" }, h("i", { class: "tl-hold-fill", style: `width:${cap > 0 ? Math.min(100, (held / cap) * 100) : 100}%` })), h("span", { class: "tl-hold-max" }, m[3])]));
+}
+
 const xhMemo = { market: null, pos: null }; // the crosshair stays across a live-frame redraw of the same market's chart
 export function renderTimeline(ctx) {
   lastCtx = ctx;
@@ -335,7 +346,7 @@ export function renderTimeline(ctx) {
     h("div", { class: "scroll" },
       withClassName(timelineSvg(pts, row, null, ctx.selRec.seq, { ...base, depth: st.data ?? null }), "tl-wide"),
       withClassName(timelineSvg(pts, row, null, ctx.selRec.seq, { ...base, narrow: true, crosshairMemo: null, depth: st.data ?? null }), "tl-narrow")),
-    holding ? h("p", { class: "small tl-holding", "data-holding": "1" }, holding) : null,
+    holding ? holdingRow(holding) : null,
     liveNote(st),
     h("p", { class: "note" }, `Tap the chart to read any moment. ${pts.length} record${pts.length === 1 ? "" : "s"} of this market, drawn as ${tiles} marker${tiles === 1 ? "" : "s"}. The time axis is to scale; the right edge is now.`),
     series.length ? h("p", { class: "note tl-rings-note tl-wide" }, `The purple rings are the best buy offers this page has read since ${utc(new Date(series[0].ms).toISOString()).slice(0, 5)} UTC. The records do not keep the venue's book, so there is nothing earlier to draw.`) : null);

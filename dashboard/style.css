@@ -410,3 +410,8 @@ svg .tl-other-line { stroke: var(--book); stroke-width: 1.5; } svg .tl-other-rin
 svg .tl-seedchip { fill: var(--paper); stroke: var(--book); stroke-width: 1.5; stroke-dasharray: 4 3; } svg .tl-seedchip-text { font-size: 11px; font-weight: 700; fill: var(--book); }
 svg .tl-other-label { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; fill: var(--book); }
 svg .tl-fairchip { fill: var(--paper); stroke: var(--fair); stroke-width: 1.5; } /* Batch 6 A5: the fair price as a blue boxed chip */
+/* Batch 6 B1: the holding row as the design */
+.tl-hold { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin-top: 8px; }
+.tl-hold-track { position: relative; height: 0; border-top: 2px solid var(--ink); } .tl-hold-fill { position: absolute; left: 0; top: -5px; height: 8px; background: var(--ours); }
+.tl-hold-now { color: var(--ink); } .tl-hold-max { color: var(--ink2); }
+@media (max-width: 639px) { .tl-hold { grid-template-columns: auto 1fr; } .tl-hold-max { grid-column: 1 / -1; } }

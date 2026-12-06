@@ -27,3 +27,24 @@ test("omitted when /status has no holding for the market (or a bad value); the l
   assert.equal(line(V.renderTimeline(ctxFor(null))), null, "no status");
   assert.equal(line(V.renderTimeline(ctxFor(st({ mA: 0.5 }), {}))), "holding: USD 0.50", "no limit in the config: only the holding");
 });
+
+// ---- B1: the design's holding row: "holding: USD 0.00", a line from nothing to the limit with the held part filled, "max USD 1.00" ----
+const parts = (el) => { let row = null; walk(el, (n) => { if (n.attrs?.["data-holding"]) row = n; }); return row; };
+const kids = (n, cls) => { const out = []; walk(n, (m) => { if (new RegExp(`\\b${cls}\\b`).test(m.className ?? "")) out.push(m); }); return out; };
+
+test("B1: the holding row is the holding word, a line to the limit with the held part filled, and the limit word", () => {
+  const row = parts(V.renderTimeline(ctxFor(st({ mA: 0.25 }), { inv: 1 })));
+  assert.match(row.className, /tl-hold/);
+  assert.equal(textOf(kids(row, "tl-hold-now")[0]), "holding: USD 0.25");
+  assert.equal(textOf(kids(row, "tl-hold-max")[0]), "most it may hold: USD 1.00");
+  const fill = kids(row, "tl-hold-fill")[0];
+  assert.equal(fill.attrs?.style ?? fill.style?.width, "width:25%");
+});
+
+test("B1: the filled part is the share of the limit, never over the whole line; with no limit there is no line, only the holding word", () => {
+  assert.equal(kids(parts(V.renderTimeline(ctxFor(st({ mA: 3 }), { inv: 1 }))), "tl-hold-fill")[0].attrs.style, "width:100%");
+  const noLimit = parts(V.renderTimeline(ctxFor(st({ mA: 0.5 }), {})));
+  assert.equal(kids(noLimit, "tl-hold-track").length, 0);
+  assert.equal(kids(noLimit, "tl-hold-max").length, 0);
+  assert.equal(textOf(noLimit), "holding: USD 0.50");
+});
