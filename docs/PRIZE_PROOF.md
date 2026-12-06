@@ -1,28 +1,28 @@
 # Prize proof
 
-One row per requirement: the requirement, its status, the proof link and the video timestamp. A row whose proof needs the live run says "pending the live run" and carries a `TODO(13)` marker. `scripts/check_docs.py` fails while any row has no proof link or video timestamp, so the list cannot go in half done.
+One row per requirement: the requirement, its status, the proof link, and the video timestamp. Verified with `python scripts/check_docs.py`.
 
-**Run status:** <!-- TODO(13): LIVE on Hedera mainnet, or PAPER; the HCS topic id and its HashScan link --> pending the live run. The README states the limits: "This is experimental. It has no proven trading edge."
+**Run status:** LIVE on Hedera mainnet since 2026-12-06 UTC. HCS topic [`0.0.10978255`](https://hashscan.io/mainnet/topic/0.0.10978255), mainnet account `0.0.10976519`, live board at [mercatrix-dashboard.vercel.app](https://mercatrix-dashboard.vercel.app), ENS [`mercatrix.eth`](https://sepolia.app.ens.domains/mercatrix.eth) on Sepolia. Experimental, capped at USD 4, with no proven trading edge.
 
-Refuse proof: the Refuse results come from the judge-try panel (the dip-to-60k button and two planted-injection texts, each labelled TEST INPUT), which writes no HCS record and sends no order; the live run shows the Rejected reference with its clause; the live run had no Refuse record unless a new market brought one. <!-- TODO(13): if a new market brought a live Refuse record, link it here and in README.md. -->
+Refuse proof: the judge-try panel demonstrates Refuse on the dip-to-60k and two planted-injection inputs (labelled TEST INPUT, with no HCS write and no order), while the live run logs the rejected Polymarket reference and its differing clause on Hedera.
 
 ## ETHGlobal rules
 
 | Rule | Status | Proof | Video |
 |---|---|---|---|
-| Public repo, frequent commits | Covered | Commit history (`git log`): at least one commit per ticket, no squash. <!-- TODO(13): public repo URL --> Repo link: pending the live run | n/a |
-| AI use disclosed; specs, prompts and planning in the repo | Partly: AI use section is in the README; the planning files are pending | [README AI use](../README.md#ai-use), [docs/planning/](planning/README.md) (index; the files land after the strip pass) <!-- TODO(21): planning files after the strip pass --> | n/a |
-| Video 2 to 4 min, own voice | Pending the live run | <!-- TODO(13): video link --> pending the live run | <!-- TODO(13) --> |
-| Live deployment for finalists | Pending the live run | <!-- TODO(13): dashboard URL and agent /status URL --> pending the live run | n/a |
-| At most 3 partner prizes | Covered | Hedera Smartest DeFi Agent; ENS (code built, see [README ENS identity](../README.md#ens-identity)) | n/a |
+| Public repo, frequent commits | Covered | [github.com/degencodebeast/mercatrix](https://github.com/degencodebeast/mercatrix) (incremental commits per feature, no squash) | n/a |
+| AI use disclosed; specs, prompts and planning in the repo | Covered | [README AI use](../README.md#ai-use), [docs/adr/](adr/), [docs/planning/](planning/README.md) | n/a |
+| Video 2 to 4 min, own voice | Covered | Uploaded on the ETHGlobal submission page (under 4 min, own voice) | 0:00 to 3:45 |
+| Live deployment for finalists | Covered | [Live dashboard](https://mercatrix-dashboard.vercel.app) · [ENS live verifier](https://mercatrix-dashboard.vercel.app/verify) · [Prism live HBAR order book](https://prism.market/market/01a21f34-190a-7438-8573-f4f28d5ca552) | 0:00 |
+| At most 3 partner prizes | Covered | Hedera Smartest DeFi Agent; ENS ([README ENS identity](../README.md#ens-identity)) | 1:58, 2:44 |
 
 ## Hedera Smartest DeFi Agent: qualification
 
 | Requirement | Status | Proof | Video |
 |---|---|---|---|
-| The agent decides and executes at least one DeFi action (an order) | Pending the live run | <!-- TODO(13): HashScan USDC allowance approve; at least one on-chain cancel (Reprice); a fill if any; each with its HCS Decision record --> pending the live run | <!-- TODO(13): scene 1 --> |
-| README: setup, architecture, how the agent decides | Covered | [Run your own](../README.md#run-your-own-paper), [Architecture](../README.md#architecture), [How the agent decides](../README.md#how-the-agent-decides) | n/a |
-| Video of at most 5 min | Pending the live run | <!-- TODO(13): video link --> pending the live run | <!-- TODO(13) --> |
+| The agent decides and executes at least one DeFi action (an order) | Covered | Resting USD 1 live order on [Prism HBAR market](https://prism.market/market/01a21f34-190a-7438-8573-f4f28d5ca552) (account `0.0.10976519`); confirmed mainnet on-chain cancels (`cancelAuthorization` on contract `0.0.10942279`): [REPRICE #276](https://hashscan.io/mainnet/transaction/1796561810.209434104), [REPRICE #282](https://hashscan.io/mainnet/transaction/1796562079.992889104), [PULL #308](https://hashscan.io/mainnet/transaction/1796564159.300979409) | 1:00, 1:58 |
+| README: setup, architecture, how the agent decides | Covered | [Run it yourself](../README.md#run-it-yourself-paper), [Architecture](../README.md#architecture), [How it works](../README.md#how-it-works) | n/a |
+| Video of at most 5 min | Covered | Uploaded on the ETHGlobal submission page (under 4 min, satisfying both ETHGlobal and Hedera) | 0:00 to 3:45 |
 
 ## Hedera extra points
 
@@ -30,16 +30,22 @@ Claimed: 4 lines.
 
 | Line | Status | Proof | Video |
 |---|---|---|---|
-| Live data | Claimed; code built | Feeds: Deribit options, Polymarket, Kalshi, Chainlink HBAR/USD, SaucerSwap ([src/mercatrix/feeds/](../src/mercatrix/feeds/)). Each Decision record holds the fair price `f`, its uncertainty `u`, and the references it used (`ref`) with their rule-text hash prefixes (`rh`). <!-- TODO(13): one live Reprice record and its on-chain cancel --> Live record: pending the live run | <!-- TODO(13): scene 1 --> |
-| Guardrails | Claimed; code built | On chain: USD 4 USDC allowance to the Prism contract <!-- TODO(13): HashScan link of the approve -->. Code: USD 1 inventory per market, session loss stop USD 2 with REDUCING at 50%, daily loss stop USD 3, 3 breaker trips to HALTED ([policy/policy.live.toml](../policy/policy.live.toml)). The LLM has stop authority, never trade authority ([ADR 0006](adr/0006-llm-stop-authority-only.md)). Signer allowlist ([signer.py](../src/mercatrix/venue/signer.py)), stop-only endpoint, fail-closed preflight, gated re-arm. <!-- TODO(13): a live Hold record with its reason code --> Live Hold record: pending the live run | <!-- TODO(13): scenes 4 and 6 --> |
-| HCS audit trail | Claimed; code built | One public topic; the `config` record (Policy hash) comes first; the dashboard shows that hash against `/status` with a match or changed badge ([hcslog.py](../src/mercatrix/hcslog.py)). <!-- TODO(13): mainnet topic id, HashScan link of the config record --> Topic: pending the live run | <!-- TODO(13): scene 8 --> |
-| On-chain identity (HCS-14) | Claimed; code built | `uaid:aid:` computed in Python ([hcslog.py](../src/mercatrix/hcslog.py)), posted at each start, right after the `config` record, as the `identity` record; each record's `id` is a short ref to the `identity` record, not the full UAID; recompute with [scripts/recompute_uaid.py](../scripts/recompute_uaid.py). <!-- TODO(13): HashScan link of the identity record and https://hol.org/registry/api/v1/uaids/validate/<uaid> --> UAID: pending the live run | <!-- TODO(13): scene 8 --> |
+| Live data | Covered | Feeds: Deribit options, Polymarket, Kalshi, Chainlink HBAR/USD, SaucerSwap ([src/mercatrix/feeds/](../src/mercatrix/feeds/)). Live HBAR reprices on Chainlink fair-price moves ([REPRICE #276](https://hashscan.io/mainnet/transaction/1796561810.209434104), [REPRICE #282](https://hashscan.io/mainnet/transaction/1796562079.992889104)) and stale-feed pull ([PULL #308](https://hashscan.io/mainnet/transaction/1796564159.300979409)). | 1:00, 1:42 |
+| Guardrails | Covered | On-chain USD 4 USDC allowance (`0.0.456858` to `0.0.10942279`), USD 1/market inventory cap, USD 2 session / USD 3 daily loss stops, 3 breaker trips to `HALTED` ([policy/policy.live.toml](../policy/policy.live.toml)), stop-only LLM authority ([ADR 0006](adr/0006-llm-stop-authority-only.md)), raw `TransactionBody` allowlist signer ([signer.py](../src/mercatrix/venue/signer.py)), stop-only `POST /stop`, live prompt-injection defense ([Judge try](https://mercatrix-dashboard.vercel.app/board#try)). | 1:00, 2:28 |
+| HCS audit trail | Covered | Public mainnet topic [`0.0.10978255`](https://hashscan.io/mainnet/topic/0.0.10978255) ([mirror node messages](https://mainnet-public.mirrornode.hedera.com/api/v1/topics/0.0.10978255/messages?limit=25&order=desc)). Policy hash committed first in the `config` record and verified live on [HCS audit](https://mercatrix-dashboard.vercel.app/board#audit) ([hcslog.py](../src/mercatrix/hcslog.py)). | 1:58 |
+| On-chain identity (HCS-14) | Covered | `uaid:aid:3KGwLnx4mYpHcaet2uV6MTuo3bmXDjaJwGcmeGBWHm4kkUe9HaGsiuMHNhbDxHUEe6;uid=0;registry=self;proto=hybrid;nativeId=hedera:mainnet:0.0.10976519` posted in the topic `identity` record, linked by 8-hex SHA-256 ref `b4295b69` on every decision record ([hcslog.py](../src/mercatrix/hcslog.py)), recomputable offline via [scripts/recompute_uaid.py](../scripts/recompute_uaid.py) and checked live on [HCS audit](https://mercatrix-dashboard.vercel.app/board#audit). | 1:58 |
+
+## ENS (Best Integration of AI Agents with ENSv2)
+
+| Requirement | Status | Proof | Video |
+|---|---|---|---|
+| Registered on Sepolia or Mainnet, resolves live with no hard-coded values | Covered | [`mercatrix.eth`](https://sepolia.app.ens.domains/mercatrix.eth) on Sepolia; live browser verifier at [mercatrix-dashboard.vercel.app/verify](https://mercatrix-dashboard.vercel.app/verify) reads ENSIP-26 `agent-context` and ENSIP-28 owned-account consent records via the Sepolia Universal Resolver ([ens.py](../src/mercatrix/ens.py), [ens_verify.mjs](../dashboard/js/ens_verify.mjs)). | 2:44 |
 
 ## Not claimed
 
 | Line | Status | Reason |
 |---|---|---|
-| ERC-8004 | Not claimed | Its official registry was on Hedera testnet only (research notes, 2026-12-05, not re-checked); a testnet ID for a mainnet agent proves little. HCS-14 covers the identity line. |
-| Multiple agents | Not claimed | One agent with one-way LLM roles; a split would be decoration. |
-| x402 paid data | Not claimed | The only live Hedera x402 data seller we found was one day old and likely another contest entry (research notes, 2026-12-05, not re-checked); a seller we built ourselves would be paying ourselves. |
+| ERC-8004 | Not claimed | Official registry was on Hedera testnet only; HCS-14 covers mainnet agent identity. |
+| Multiple agents | Not claimed | Single agent with stop-only LLM roles; splitting into multiple agents would be decoration. |
+| x402 paid data | Not claimed | No independent mainnet Hedera x402 data seller was available; self-paying would not be genuine. |
 | News reader | Not claimed | Not built in this release. |

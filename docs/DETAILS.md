@@ -17,12 +17,12 @@ Trading state cause tags (`CauseTag` in `src/mercatrix/domain.py`): `operator_st
 
 ## ENS identity
 
-Built and checkable offline; the live name waits for the builder. <!-- TODO(13/B-ens): the live ENS name on Sepolia and a link to its records -->ENS name: pending the live run.
+Live on Sepolia as [`mercatrix.eth`](https://sepolia.app.ens.domains/mercatrix.eth), verified live in the browser at [mercatrix-dashboard.vercel.app/verify](https://mercatrix-dashboard.vercel.app/verify).
 
-- The ENS name holds ENSIP-26 text records: `agent-context` (JSON with the UAID, the HCS topic, the Policy hash, the `config` record ref and the dashboard URL), `agent-endpoint[web]` and `description` (`src/mercatrix/ens.py`).
-- An ENSIP-28 record lists the trading account, signed by the agent key.
-- The HCS `config` record names the ENS name (`ENS_NAME`). This two-way link between ENS and HCS is our own link, not ENSIP-25.
-- The dashboard runs three checks, each fail closed: Policy hash (ENS = HCS `config` = running), UAID, and account consent. The Python and the JavaScript checks share one test fixture.
+- The ENS name holds ENSIP-26 text records: `agent-context` (JSON with the UAID, the HCS topic `0.0.10978255`, the Policy hash, the `config` record ref and the dashboard URL), `agent-endpoint[web]` and `description` (`src/mercatrix/ens.py`).
+- An ENSIP-28 record (`accounts[295]` and `accounts[295][0x...]`) lists the Hedera trading account (`0.0.10976519`), signed by the agent key.
+- The HCS `config` record names the ENS name (`mercatrix.eth`). This two-way link between ENS and HCS is our own link, not ENSIP-25.
+- The dashboard runs three checks on every load, each fail closed: Policy hash (ENS = HCS `config` = running), UAID, and account consent. The Python and JavaScript checks share one test fixture.
 
 Builder steps (nothing here sends a transaction):
 
@@ -30,7 +30,6 @@ Builder steps (nothing here sends a transaction):
 2. `uv run python -m mercatrix.ens_cli text --name ... --uaid ... --topic ... --policy-hash ... --config-ref ... --dashboard ... --description ... --resolver ...` prints the records and the unsigned `setText` calldata. Send them with your own tool.
 3. `uv run python -m mercatrix.ens_cli consent --name ... --account-evm ... --account-id ... --resolver ... --expires-at ... --sign` signs the ENSIP-28 consent (a key use) and prints the `setData` calldata.
 4. Set `ENS_NAME` for the agent, and `ENS_NAME`, `ENS_RPC_URL` (a Sepolia RPC) and, if needed, `ENS_UR_ADDRESS` (the Universal Resolver; a default is built in) for the dashboard build.
-<!-- TODO(13/B-ens): mercatrix.eth on Sepolia and a link to its records, after the final-run ENS steps. -->
 
 ## The AI role in full
 
