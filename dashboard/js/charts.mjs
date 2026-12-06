@@ -237,7 +237,7 @@ export function groupMarkers(points) {
 export const codeList = (t) => [...t.codeCount].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]))).map(([c, n]) => `${c || "no code"} x${n}`).join(", ");
 // A big +N is abbreviated ("+1.7k"), so a tile that stands for thousands of records stays narrow.
 export const plusText = (n) => (n >= 1000 ? `+${+(n / 1000).toFixed(1)}k` : `+${n}`);
-const tileWord = (t, extra = 0) => `${t.kind === "state" ? "STATE" : kindWord(t.kind)} ${t.n > 1 ? `x${t.n}` : `#${t.last.seq}`}${extra ? ` ${plusText(extra)}` : ""}`;
+const tileWord = (t, extra = 0) => `${t.kind === "state" ? "STATE" : kindWord(t.kind)} ${t.n > 1 ? `x${t.n}` : `#${t.last.seq}`}${extra ? ` ${plusText(extra)} more` : ""}`; // "+165 more": plain words for a reader
 
 // Pure: tile lanes, at most `maxLanes`. A tile takes the first lane whose last tile ends before it starts; one that fits in no lane merges into the nearest
 // tile that closes its lane, which then reads "... +N" (N records). Returns { placed: [{ tile, cx, w, lane, extra, merged }], lanes }.
@@ -439,7 +439,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     const group = t.n > 1;
     const clock = (q) => utc(q.t);
     const newest = m.merged.length ? m.merged[m.merged.length - 1].last : p; // a click opens the newest record the tile stands for
-    const tail = m.extra ? `, ${plusText(m.extra)} more records (${m.extra}) up to #${newest.seq}` : "";
+    const tail = m.extra ? `, ${plusText(m.extra)} more records (${m.extra} exactly) up to #${newest.seq}` : "";
     const label = group ? `${t.n} holds (${codeList(t)}), ${clock(t.first)} to ${clock(t.last)}, newest #${p.seq}${tail}` : `${p.kind === "state" ? `state to ${p.to}` : kindWord(p.kind)} #${p.seq}${tail}`;
     const sel = selSeq !== null && selSeq >= t.first.seq && selSeq <= newest.seq;
     const edgeColour = hot ? "var(--flap-accent)" : role === "blue" ? "var(--flap-blue)" : "var(--board-edge)";

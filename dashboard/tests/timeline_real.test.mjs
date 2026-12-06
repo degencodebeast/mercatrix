@@ -134,3 +134,16 @@ test("small Hold groups show no span", () => {
   let n = 0; walk(draw(pts), (x) => { if (x.attrs?.class === "tl-span") n++; });
   assert.equal(n, 0);
 });
+
+test("G: a merged tile reads '+165 more' (and '+1.7k more' when big), never a bare '+165'; the exact count is in the hover", () => {
+  const pts = Array.from({ length: 30 }, (_, i) => ({ seq: i + 1, t: new Date(Date.parse("2026-12-05T14:00:00Z") + i * 4000).toISOString(), kind: i % 2 ? "reprice" : "quote", code: "r", f: 40, u: 2, b: 30 + i }));
+  const svg = draw(pts);
+  const words = []; walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) { words.push(textOf(n.children.find((c) => c.tag === "text"))); } });
+  assert.ok(words.some((w) => / \+\d+ more$/.test(w)), words.join("|"));
+  assert.ok(!words.some((w) => /\+\d+$/.test(w)), "no bare +N");
+  const big = [{ seq: 1, t: "2026-12-05T14:00:00Z", kind: "quote", code: "q", f: 40, u: 2 }, ...Array.from({ length: 9000 }, (_, i) => ({ seq: i + 2, t: new Date(Date.parse("2026-12-05T14:00:01Z") + i * 10).toISOString(), kind: i % 2 ? "pull" : "refuse", code: "x" }))];
+  const w2 = []; walk(draw(big), (n) => { if (n.tag === "a" && n.attrs["data-tile"]) w2.push(textOf(n.children.find((c) => c.tag === "text"))); });
+  assert.ok(w2.some((w) => /\+\d+(\.\d)?k more$/.test(w)), w2.join("|"));
+  let title = ""; walk(draw(big), (n) => { if (n.tag === "title" && /exactly/.test(textOf(n))) title = textOf(n); });
+  assert.match(title, /\(\d+ exactly\)/);
+});
