@@ -550,6 +550,36 @@ export function orderCaption(row, points, nowMs) {
   return out;
 }
 
+// The safety check that held a decision, in plain words: [short name, what it did]. Only the checks of pipeline step 4 (the Safety check). null otherwise.
+const CHECK_NAME = { would_cross: "Waiting orders only", outside_tick_band: "Price band", bad_tick: "Price grid", resume_wait: "Wait after a cancel", live_order_cancel: "Legal price" };
+export function heldCheck(rec) {
+  const held = heldOf(rec)[0] ?? null;
+  const code = held?.code ?? (rec?.k === "hold" ? rec.code : null);
+  if (!code || !(code in CHECK_NAME)) return null;
+  const side = held?.side ?? null;
+  return { code, side, name: CHECK_NAME[code], did: side ? `held the ${side}` : "held the order", reason: plainReason({ code }), banner: side ? `A safety check stopped the ${side}` : "A safety check held this decision" };
+}
+
+// Rows of the SAFETY CHECKS column. Limits come from the config record's Policy summary; "now" values come from the NEWEST /status (so they are
+// labelled with its age, never presented as the state at the record's time). A value either source lacks leaves its row's number out. Each row:
+// { mark: "held" | "ok" | "over" | "limit", label, res }.
+export function safetyRows(rec, cfg, status) {
+  const num = (x) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : null);
+  const rows = [];
+  const hc = heldCheck(rec);
+  if (hc) rows.push({ mark: "held", label: hc.name, res: hc.did, title: hc.reason });
+  if (num(cfg?.inv) !== null) rows.push({ mark: "limit", label: "Most it may hold per market", res: `under USD ${usd2(cfg.inv)}` });
+  if (num(cfg?.cap) !== null) {
+    const used = num(status?.capital_used_usd);
+    rows.push({ mark: used === null ? "limit" : used <= cfg.cap ? "ok" : "over", label: "Money in use", res: used === null ? `limit USD ${usd2(cfg.cap)}` : `USD ${usd2(used)} of ${usd2(cfg.cap)}` });
+  }
+  if (num(cfg?.dls) !== null) {
+    const lost = num(status?.loss_today_usd);
+    rows.push({ mark: lost === null ? "limit" : lost < cfg.dls ? "ok" : "over", label: "Loss limit per day", res: lost === null ? `limit USD ${usd2(cfg.dls)}` : `USD ${usd2(lost)} lost of ${usd2(cfg.dls)}` });
+  }
+  return rows;
+}
+
 export function ageText(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s}s`;

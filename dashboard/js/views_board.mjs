@@ -1,7 +1,7 @@
 // The /board main view: board rows, ladder grid, selected strip with the why sentence, receipt, timeline.
 import { h, flap, link, utc } from "./dom.mjs";
 import {
-  shortLine, ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
+  shortLine, heldCheck, safetyRows, ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
   shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps, orderCaption,
 } from "./model.mjs";
 import { ladderView, timelineSvg, groupMarkers } from "./charts.mjs";
@@ -192,6 +192,10 @@ function copyLink(ctx, seq) {
   return h("div", { class: "copy" }, btn, status);
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// "06:48:47 UTC, Dec 6" from the record's own time; the time as stored when it does not parse.
+const recTimeText = (t) => { const ms = Date.parse(t ?? ""); if (!Number.isFinite(ms)) return t ?? ""; const d = new Date(ms); return `${utc(new Date(ms).toISOString())} UTC, ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`; };
+
 export function renderReceipt(ctx, { detailOnly = false } = {}) {
   const d = ctx.selRec;
   const rec = d.rec;
@@ -217,20 +221,32 @@ export function renderReceipt(ctx, { detailOnly = false } = {}) {
     rec.tk ? field("Take target", String(rec.tk.id), `age ${rec.tk.age}s, fair then ${cents(rec.tk.ff)}, price ${cents(rec.tk.p)}`) : [],
     rec.sp !== undefined ? field("Staleness proof", String(rec.sp), rec.sxg !== undefined ? `size times gap USD ${rec.sxg}` : null) : [],
     rec.lat !== undefined ? field("Latency", typeof rec.lat === "object" ? JSON.stringify(rec.lat) : `${rec.lat} ms`) : []);
+  const hc = heldCheck(rec);
+  const cfgSum = ctx.run.config?.rec.cfg ?? null, status = ctx.data?.status ?? null;
+  const at = status ? Date.parse(status.at) : NaN;
+  const nowNote = Number.isFinite(at) ? `Limits are from the config record. "Now" numbers are from the newest status (status ${Math.max(0, Math.round(((ctx.nowMs ?? Date.now()) - at) / 1000))} s old).` : null;
+  const safety = safetyRows(rec, cfgSum, Number.isFinite(at) ? status : null);
+  const MARK = { held: "\u258c", ok: "\u2713", over: "\u2715", limit: "\u00b7" };
+  const head = h("div", { class: "rc-head" },
+    detailOnly ? null : flap(kindWord(rec.k), { size: "m", accent: ACCENT_KINDS.has(rec.k), neutral: NEUTRAL_KINDS.has(rec.k) }),
+    h("div", { class: "meta" }, h("span", { class: "label" }, `Decision receipt \u00b7 ${ctx.cfg.MODE}${hc ? " \u00b7 stopped by a safety check" : ""}`),
+      h("span", { style: "font-size:16px;font-weight:600", title }, row?.title ? shortLine(row.title) : title),
+      hc ? h("span", { class: "rc-pill", title: hc.reason ?? null }, hc.banner) : null),
+    h("div", { class: "right" }, h("div", { class: "seq" }, `Record #${d.seq}${ctx.cfg.MODE === "LIVE" ? " on Hedera" : ""}`), h("div", { class: "sub" }, recTimeText(rec.t)), detailOnly ? null : copyLink(ctx, d.seq)));
   const el = h("article", { class: "receipt", "aria-label": "Decision receipt", id: "receipt" },
-    detailOnly ? null : h("div", { class: "rc-head" }, flap(kindWord(rec.k), { size: "m", accent: ACCENT_KINDS.has(rec.k), neutral: NEUTRAL_KINDS.has(rec.k) }),
-      h("div", { class: "meta" }, h("span", { class: "label" }, `Decision receipt · ${ctx.cfg.MODE}`), h("span", { style: "font-size:16px;font-weight:600" }, title),
-        h("span", { style: "font-size:13px;font-weight:600" }, headline(rec))),
-      h("div", { class: "right" }, h("div", { class: "seq" }, `#${d.seq}`), h("div", { class: "sub" }, `${rec.t ?? ""}`), copyLink(ctx, d.seq))),
+    head,
     detailOnly ? null : h("p", { class: "rc-why" }, whySentence(rec, title, prevRec(ctx, d))),
     h("p", { class: "rc-code" }, `Log code: ${rec.code ?? "none"}. ${rec.why ?? ""}`),
     detailOnly ? null : h("div", { class: "rc-sec" }, pipelineBlock(rec, d.seq, ctx)),
-    h("div", { class: "rc-cols" }, h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Rule and price"), left),
-      h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Order and review"), right)),
+    h("div", { class: "rc-cols" },
+      h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Rules and price"), left, right),
+      h("div", { class: "rc-safety" }, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Safety checks"),
+        safety.length ? safety.map((r) => h("div", { class: `chk chk-${r.mark}`, title: r.title ?? null }, h("span", { class: "chk-mark" }, MARK[r.mark]), h("span", {}, r.label), h("span", { class: "chk-res" }, r.res))) : h("p", { class: "small" }, "No limits in the config record."),
+        nowNote ? h("p", { class: "small" }, nowNote) : null)),
     h("div", { class: "rc-sec" }, h("div", { class: "label" }, h("span", {}, ctx.cfg.MODE === "LIVE" ? "On Hedera and Prism" : "Recorded locally")),
-      h("div", {}, h("span", { class: "m-hcs" }), url ? link(url, `HCS record #${d.seq}, HashScan`) : `${ctx.cfg.MODE === "LIVE" ? "HCS record" : "PAPER log line"} #${d.seq}`,
-        url ? null : h("span", { class: "small" }, ctx.cfg.MODE === "LIVE" ? "" : "  This is a local PAPER log. It is not on Hedera.")),
-      rec.tx ? h("div", {}, h("span", { class: "m-on" }), link(hashscanTx(ctx, rec.tx), "on-chain transaction, HashScan")) : h("div", { class: "small" }, "No on-chain transaction for this decision.")),
+        h("div", {}, h("span", { class: "m-hcs" }), url ? link(url, `HCS record #${d.seq}, HashScan`) : `${ctx.cfg.MODE === "LIVE" ? "HCS record" : "PAPER log line"} #${d.seq}`,
+          url ? null : h("span", { class: "small" }, ctx.cfg.MODE === "LIVE" ? "" : "  This is a local PAPER log. It is not on Hedera.")),
+        rec.tx ? h("div", {}, h("span", { class: "m-on" }), link(hashscanTx(ctx, rec.tx), "on-chain transaction, HashScan")) : h("div", { class: "small" }, "No on-chain transaction for this decision.")),
     h("div", { class: "rc-foot" }, h("span", {}, `consensus/log time ${rec.t ?? ""}`), h("span", {}, "ri ", h("span", { class: "mono" }, rec.ri ?? "")), h("span", {}, "id ", h("span", { class: "mono" }, rec.id ?? "")),
       h("span", { style: "margin-left:auto" }, `${ctx.cfg.MODE} data`)));
   return el;

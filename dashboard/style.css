@@ -379,3 +379,11 @@ table.t .flap { vertical-align: middle; }
   .scroll table.t td:not(.whycell) { white-space: nowrap; }
   .scroll table.t td.whycell { overflow-wrap: anywhere; }
 }
+
+/* M10 receipt: two columns (rules and price | safety checks) and the recorded section below, as the design, the held-by-a-check pill, check rows with a mark */
+.rc-pill { align-self: flex-start; font-size: 13px; font-weight: 600; color: var(--flap-ch); border: 1px solid var(--flap-sub); padding: 1px 6px; }
+.chk { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 8px; padding: 4px 0; font-size: 13px; align-items: start; }
+.chk-res { color: var(--ink2); text-align: right; }
+.chk-held .chk-mark, .chk-held .chk-res { color: var(--ink); font-weight: 700; }
+.chk-over .chk-mark, .chk-over .chk-res { color: var(--accent); font-weight: 700; }
+.rc-safety .small { margin: 6px 0 0; color: var(--ink2); }
