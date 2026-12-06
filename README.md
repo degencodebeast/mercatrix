@@ -169,7 +169,7 @@ export POLICY_PATH=run/policy.toml STORE_PATH=run/store.db JSONL_PATH=run/record
 export HEDERA_NETWORK=testnet MIRROR_BASE_URL=https://testnet.mirrornode.hedera.com
 export HEDERA_ACCOUNT_ID=0.0.1 EVM_ADDRESS=0x0000000000000000000000000000000000000000
 uv run python -m mercatrix.kit start      # preflight, then the tick loop; Ctrl-C to end
-uv run python -m mercatrix.kit status     # in a second shell with the same env: the newest status
+uv run python -m mercatrix.kit status     # in a second shell with the same env: a short summary (add --json for the raw event)
 uv run python -m mercatrix.kit stop       # one stop request; the agent applies it
 ```
 

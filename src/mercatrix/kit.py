@@ -110,10 +110,72 @@ def _check_key_parser() -> None:
     print("operator key: parses")
 
 
-def status_cli() -> int:
-    """Print the newest `status` Store event (the agent writes one each tick, R113). 1 when there is none."""
+def _usd(x: object) -> str | None:
+    return f"USD {x:.2f}" if isinstance(x, int | float) and not isinstance(x, bool) else None
+
+
+def _clean(text: object, limit: int = 40) -> str:
+    """Venue text is data: printable characters only, cut short."""
+    return "".join(c for c in str(text) if c.isprintable())[:limit]
+
+
+def human_status(at: datetime, data: dict[str, object], now: datetime, color: bool = False) -> str:
+    """A short human summary of one `status` event. A missing field is left out, never invented. Prices in the event
+    are fractions (fair) and micros (our orders); the summary shows cents like the record lines."""
+    from mercatrix.whytext import cents
+
+    def cents_of(x: object, scale: float) -> str | None:
+        return cents(x * scale) if isinstance(x, int | float) and not isinstance(x, bool) else None
+
+    state = data.get("trading_state")
+    state_text = str(state) if state is not None else None
+    if state_text and color and state_text != "ACTIVE":
+        state_text = f"\x1b[31m{state_text}\x1b[0m"
+    age = max(0, round((now - at).total_seconds()))
+    head = "  ".join(x for x in (str(data["mode"]) if data.get("mode") else None, state_text) if x)
+    lines = [f"Mercatrix  {head}  (status {age}s old, {at.astimezone(UTC):%H:%M:%S} UTC)"]
+    used, cap = _usd(data.get("capital_used_usd")), _usd(data.get("capital_cap_usd"))
+    if used and cap:
+        lines.append(f"money in use: {used} of {cap} cap")
+    elif used:
+        lines.append(f"money in use: {used}")
+    if (loss := _usd(data.get("loss_today_usd"))) is not None:
+        lines.append(f"loss today: {loss}")
+    stops = [f"cause {_clean(data['cause'])}"] if data.get("cause") else []
+    if isinstance(data.get("breaker_trips"), int):
+        stops.append(f"breaker trips {data['breaker_trips']}")
+    if state is not None or stops:
+        lines.append("safety stops: " + (", ".join(stops) if stops else "none"))
+    if isinstance(data.get("open_orders"), int):
+        lines.append(f"open orders: {data['open_orders']}")
+    markets = data.get("markets")
+    if isinstance(markets, list) and markets:
+        lines.append("markets:")
+        for m in markets:
+            if not isinstance(m, dict):
+                continue
+            parts = [_clean(str(m.get("market", ""))[-8:], 8)]
+            if m.get("title"):
+                parts.append(_clean(m["title"]))
+            if (fair := cents_of(m.get("fair"), 100)) is not None:
+                u = cents_of(m.get("u"), 100)
+                parts.append(f"fair {fair}" + (f" \u00b1{u}" if u is not None else ""))
+            ours = [f"{w} {c}" for w, k in (("bid", "our_bid"), ("ask", "our_ask")) if (c := cents_of(m.get(k), 1 / 10_000)) is not None]
+            parts.append("our orders: " + (", ".join(ours) if ours else "none"))
+            if m.get("last_kind"):
+                parts.append(f"last: {m['last_kind']}" + (f" ({m['last_code']})" if m.get("last_code") else "") + f", {age}s ago")
+            if m.get("pulled"):
+                parts.append("PULLED")
+            lines.append("  " + "  ".join(parts))
+    return "\n".join(lines)
+
+
+def status_cli(as_json: bool = False) -> int:
+    """Print the newest `status` Store event (the agent writes one each tick, R113). 1 when there is none.
+    `--json` prints the raw event (unchanged bytes); the default is a short human summary."""
     from mercatrix.runtime import load_runtime
     from mercatrix.store import make_store
+    from mercatrix.termlog import color_enabled
 
     store = make_store(load_runtime("kit"))
     try:
@@ -124,7 +186,10 @@ def status_cli() -> int:
         print("no status yet: the agent has not completed a tick", file=sys.stderr)
         return 1
     last = events[-1]
-    print(json.dumps({"at": last.at.isoformat(), **last.data}, indent=2, sort_keys=True, default=str))
+    if as_json:
+        print(json.dumps({"at": last.at.isoformat(), **last.data}, indent=2, sort_keys=True, default=str))
+    else:
+        print(human_status(last.at, dict(last.data), datetime.now(UTC), color_enabled(sys.stdout)))
     return 0
 
 
@@ -144,7 +209,8 @@ def _parser() -> argparse.ArgumentParser:
     i.add_argument("--dir", default=".", help="where policy.toml goes (default: here)")
     s = sub.add_parser("start", help="run the agent (preflight, then the tick loop)")
     s.add_argument("--commit-policy", action="store_true", help="write a new config record for an edited Policy")
-    sub.add_parser("status", help="print the newest status")
+    ss = sub.add_parser("status", help="print a short summary of the newest status")
+    ss.add_argument("--json", action="store_true", help="print the raw status event as JSON")
     st = sub.add_parser("stop", help="ask the agent to stop (one stop_request)")
     st.add_argument("--reason", default="kit stop")
     r = sub.add_parser("rearm", help="ask the agent to re-arm after a runtime halt (one rearm_request)")
@@ -165,7 +231,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.cmd == "start":
             return start_cli(args.commit_policy)
         if args.cmd == "status":
-            return status_cli()
+            return status_cli(args.json)
         if args.cmd == "stop":
             print(f"stop requested: {stop_cli(args.reason)}")
         elif args.cmd == "rearm":

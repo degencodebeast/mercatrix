@@ -128,7 +128,8 @@ def test_kit_module_runs() -> None:
 
 
 def test_status_prints_last_status_event(kit_env: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert kit.main(["status"]) == 1  # no status yet
+    assert kit.main(["status", "--json"]) == 1  # no status yet
+    assert kit.main(["status"]) == 1  # the human form too
     from datetime import UTC, datetime
 
     from mercatrix.store import StoreEvent
@@ -137,12 +138,12 @@ def test_status_prints_last_status_event(kit_env: Path, capsys: pytest.CaptureFi
     s.append(StoreEvent("status", datetime.now(UTC), {"trading_state": "ACTIVE", "run_id": "r1"}))
     s.close()
     capsys.readouterr()
-    assert kit.main(["status"]) == 0
+    assert kit.main(["status", "--json"]) == 0
     assert '"trading_state": "ACTIVE"' in capsys.readouterr().out
 
 
 def test_status_json_golden(kit_env: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """Ticket 27: the machine output of `kit status` is pinned byte for byte (it becomes `status --json`)."""
+    """Ticket 27: the machine output of `kit status` is pinned byte for byte (`status --json`)."""
     from datetime import UTC, datetime
 
     from mercatrix.store import StoreEvent
@@ -152,7 +153,7 @@ def test_status_json_golden(kit_env: Path, capsys: pytest.CaptureFixture[str]) -
     s.append(StoreEvent("status", at, {"trading_state": "ACTIVE", "run_id": "r1", "markets": [{"id": "m1", "fair": 0.33}]}))
     s.close()
     capsys.readouterr()
-    assert kit.main(["status"]) == 0
+    assert kit.main(["status", "--json"]) == 0
     assert capsys.readouterr().out == (
         '{\n  "at": "2026-12-06T03:23:48+00:00",\n  "markets": [\n    {\n      "fair": 0.33,\n      "id": "m1"\n    }\n  ],\n'
         '  "run_id": "r1",\n  "trading_state": "ACTIVE"\n}\n'
@@ -199,3 +200,43 @@ def test_init_prints_the_approve_command_through_uv(tmp_path: Path, kit_env: Pat
     out = capsys.readouterr().out
     assert "uv run python -m mercatrix.ops approve --usd" in out
     assert " python -m mercatrix.ops approve" not in out.replace("uv run python -m", "")
+
+
+def test_status_human_summary(kit_env: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Ticket 27: plain `kit status` is a short summary: no JSON, no ANSI when not a TTY, a missing field left out."""
+    from datetime import UTC, datetime
+
+    from mercatrix.store import StoreEvent
+
+    s = SqliteStore(str(kit_env))
+    at = datetime(2026, 12, 6, 3, 23, 48, tzinfo=UTC)
+    s.append(StoreEvent("status", at, {
+        "mode": "PAPER", "trading_state": "HALTED", "cause": "daily_loss", "breaker_trips": 2,
+        "capital_used_usd": 1.5, "capital_cap_usd": 4.0, "loss_today_usd": 0.75, "open_orders": 2,
+        "markets": [{"market": "0.0.12345678", "title": "HBAR above 30c", "last_kind": "reprice",
+                     "last_code": "quote", "fair": 0.335, "u": 0.05, "our_bid": 280_000, "our_ask": None, "pulled": False},
+                    {"market": "0.0.99999999"}]}))
+    s.close()
+    capsys.readouterr()
+    assert kit.main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "{" not in out and "\x1b" not in out
+    lines = out.splitlines()
+    assert lines[0].startswith("Mercatrix  PAPER  HALTED  (status ") and lines[0].endswith("03:23:48 UTC)")
+    assert "money in use: USD 1.50 of USD 4.00 cap" in lines
+    assert "loss today: USD 0.75" in lines
+    assert "safety stops: cause daily_loss, breaker trips 2" in lines
+    assert "open orders: 2" in lines
+    row = next(x for x in lines if x.strip().startswith("12345678"))
+    assert "HBAR above 30c" in row and "fair 33.5c \u00b15c" in row and "our orders: bid 28c" in row
+    assert "last: reprice (quote)" in row
+    bare = next(x for x in lines if x.strip().startswith("99999999"))
+    assert "fair" not in bare and "last:" not in bare  # nothing invented
+
+
+def test_status_human_colour_only_when_asked() -> None:
+    from datetime import UTC, datetime
+
+    at = datetime(2026, 12, 6, 3, 0, 0, tzinfo=UTC)
+    assert "\x1b[31m" in kit.human_status(at, {"trading_state": "HALTED"}, at, color=True)
+    assert "\x1b" not in kit.human_status(at, {"trading_state": "HALTED"}, at, color=False)
