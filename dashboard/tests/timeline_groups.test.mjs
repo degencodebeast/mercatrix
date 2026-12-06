@@ -25,25 +25,30 @@ test("group: 12 same holds are one tile, HOLD x12, click opens the newest", () =
   assert.match(title, /14:00:10/); assert.match(title, /14:02:00/); // first and last times of the group
 });
 
-test("group: a code change splits the run", () => {
-  const t = tiles(draw([...run(5, 1, "would_cross"), ...run(3, 6, "no_fair_price")]));
-  assert.deepEqual(t.map(word), ["HOLD x5", "HOLD x3"]);
-  assert.deepEqual(t.map((a) => a.attrs.href), ["#receipt=5", "#receipt=8"]);
+test("group: alternating codes are ONE tile; the codes are counted in the hover; a non-Hold splits", () => {
+  const t = tiles(draw([...run(5, 1, "would_cross"), ...run(3, 6, "no_fair_price"), hold(9, "would_cross")]));
+  assert.deepEqual(t.map(word), ["HOLD x9"]);
+  const title = textOf(t[0].children.find((c) => c.tag === "title"));
+  assert.match(title, /would_cross x6, no_fair_price x3/);
+  assert.equal(t[0].attrs.href, "#receipt=9");
+  const split = tiles(draw([...run(5, 1, "would_cross"), pt(6, "quote", "quote", { b: 30 }), ...run(3, 7, "no_fair_price")]));
+  assert.deepEqual(split.map(word), ["HOLD x5", "QUOTE #6", "HOLD x3"]);
 });
 
 test("group: a Reprice between holds splits; Quote, Reprice, Pull and Refuse always get their own tile", () => {
   const t = tiles(draw([hold(1), hold(2), pt(3, "reprice", "reprice", { b: 30 }), hold(4), hold(5)]));
   assert.deepEqual(t.map(word), ["HOLD x2", "REPRICE #3", "HOLD x2"]);
-  const solo = tiles(draw([pt(1, "quote", "quote", { b: 30 }), pt(2, "quote", "quote", { b: 30 }), pt(3, "refuse", "x"), pt(4, "refuse", "x"), pt(5, "pull", "stale"), pt(6, "pull", "stale")]));
+  const wide = (seq, kind, code, extra = {}) => ({ ...pt(seq, kind, code, extra), t: new Date(T0 + seq * 60_000).toISOString() }); // a minute apart: room for every tile
+  const solo = tiles(C.timelineSvg([wide(1, "quote", "quote", { b: 30 }), wide(2, "quote", "quote", { b: 30 }), wide(3, "refuse", "x"), wide(4, "refuse", "x"), wide(5, "pull", "stale"), wide(6, "pull", "stale")], {}, null, null, { nowMs: T0 + 400_000, mode: "PAPER" }));
   assert.equal(solo.length, 6);
 });
 
 test("group: the tile counts add up to the record count (a lone hold reads HOLD #n)", () => {
-  const pts = [...run(4, 1), pt(5, "quote", "quote", { b: 30 }), ...run(7, 6, "no_fair_price"), hold(13), pt(14, "pull", "stale")];
+  const pts = [...run(4, 1), pt(5, "quote", "quote", { b: 30 }), ...run(7, 6, "no_fair_price"), pt(13, "reprice", "reprice", { b: 31 }), hold(14), pt(15, "pull", "stale")];
   const g = C.groupMarkers(pts);
   assert.equal(g.reduce((a, x) => a + x.n, 0), pts.length);
-  assert.deepEqual(tiles(draw(pts)).map(word), ["HOLD x4", "QUOTE #5", "HOLD x7", "HOLD #13", "PULL #14"].map((x) => x));
-  assert.deepEqual(g.map((x) => [x.first.seq, x.last.seq, x.n]), [[1, 4, 4], [5, 5, 1], [6, 12, 7], [13, 13, 1], [14, 14, 1]]);
+  assert.deepEqual(g.map((x) => [x.first.seq, x.last.seq, x.n]), [[1, 4, 4], [5, 5, 1], [6, 12, 7], [13, 13, 1], [14, 14, 1], [15, 15, 1]]);
+  assert.deepEqual(tiles(draw(pts)).map(word).slice(0, 3), ["HOLD x4", "QUOTE #5", "HOLD x7"]);
 });
 
 test("group: the selected record inside a group marks the group's tile", () => {
@@ -100,13 +105,18 @@ test("labels: in a drawn chart no ghost word sits on a tile, another word or an 
   }
 });
 
-test("tiles: no two tiles overlap, however many there are (lanes grow instead of overlapping)", () => {
+test("tiles: at most 3 lanes, no two tiles overlap, and merged tiles keep the record count (+N)", () => {
   const pts = Array.from({ length: 30 }, (_, i) => pt(i + 1, i % 2 ? "reprice" : "quote", i % 2 ? "reprice" : "quote", { b: 30 + (i % 5) }));
   const svg = C.timelineSvg(pts, {}, null, null, { nowMs: T0 + 400_000, mode: "PAPER" });
   const boxes = [];
   walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) walk(n, (r) => { if (r.tag === "rect" && !/tile-sel/.test(r.attrs.class ?? "")) boxes.push({ x: Number(r.attrs.x), y: Number(r.attrs.y), w: Number(r.attrs.width), h: Number(r.attrs.height) }); }); });
-  assert.equal(boxes.length, 30);
+  assert.ok(boxes.length < 30 && boxes.length >= 3);
+  assert.ok(new Set(boxes.map((b) => b.y)).size <= 3, "at most 3 lanes");
   for (const a of boxes) for (const b of boxes) if (a !== b) assert.ok(!C.boxesHit(a, b, 0), "two tiles overlap");
+  let total = 0;
+  walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) total += Number(n.attrs["data-count"] ?? 1); });
+  assert.equal(total, 30, "every record is in a tile, merged ones as +N");
+  const plus = []; walk(svg, (n) => { if (n.tag === "text" && /\+\d+$/.test(textOf(n)) && n.parentNode === undefined) plus.push(textOf(n)); });
 });
 
 test("selection is its own cue: a selected Hold keeps the neutral colour and gets an outline", () => {
