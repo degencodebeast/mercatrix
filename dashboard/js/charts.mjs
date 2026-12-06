@@ -46,8 +46,8 @@ const orderWord = (price, row) => {
 };
 
 // What the ladder draws, from the row alone: { lo, hi, marks, labels }. Mark kinds: band, fair, ours, held, cancelled, ring.
-function ladderMarks(row, [lo, hi]) {
-  const x = (c) => PAD + ((Math.max(lo, Math.min(hi, c)) - lo) / (hi - lo)) * (LW - 2 * PAD);
+function ladderMarks(row, [lo, hi], W = LW) {
+  const x = (c) => PAD + ((Math.max(lo, Math.min(hi, c)) - lo) / (hi - lo)) * (W - 2 * PAD);
   const marks = [], labels = [];
   const add = (kind, price, text, extra = {}) => { marks.push({ kind, x: x(price), ...extra }); if (text) labels.push({ id: labels.length, x: x(price), text, cls: kind }); };
   if (typeof row.fair === "number") {
@@ -68,10 +68,13 @@ function ladderMarks(row, [lo, hi]) {
 
 const tickStep = (range) => [1, 2, 5, 10, 20, 25].find((st) => range / st <= 7) ?? 25;
 
-export function ladderSvg(row, { auto = false } = {}) {
+// `wide` draws on a 1100-unit axis for a card that spans the page; the text keeps its size, so the marks spread out.
+export const LADDER_W = 480, LADDER_W_WIDE = 1100;
+export function ladderSvg(row, { auto = false, wide = false } = {}) {
+  const LW = wide ? LADDER_W_WIDE : LADDER_W;
   const [lo, hi] = ladderRange(row, auto);
-  const { marks, labels, x } = ladderMarks(row, [lo, hi]);
-  const { placed, lanes } = layoutLabels(labels);
+  const { marks, labels, x } = ladderMarks(row, [lo, hi], LW);
+  const { placed, lanes } = layoutLabels(labels, { width: LW });
   const top = 6 + Math.max(1, lanes) * LANE_H, axisY = top + 40, H = axisY + 26;
   const g = [];
   for (const m of marks.filter((k) => k.kind === "band")) g.push(s("rect", { class: "ld-band", x: m.x, y: top, width: Math.max(1, m.x2 - m.x), height: axisY - top }));
@@ -88,11 +91,10 @@ export function ladderSvg(row, { auto = false } = {}) {
     else if (m.kind === "cancelled") g.push(s("line", { class: "ld-cx", x1: m.x, x2: m.x, y1: axisY - 18, y2: axisY }), s("line", { class: "ld-cx", x1: m.x - 5, x2: m.x + 5, y1: axisY - 17, y2: axisY - 7 }), s("line", { class: "ld-cx", x1: m.x - 5, x2: m.x + 5, y1: axisY - 7, y2: axisY - 17 }));
     else if (m.kind === "ring") g.push(s("circle", { class: m.seed ? "ld-ring seed" : "ld-ring", cx: m.x, cy: axisY - 12, r: 6 }, s("title", {}, `${m.seed ? "Seed order" : "other order"}, USD ${m.usd}`)));
   }
-  for (const p of placed) {
-    const y = 6 + (Math.max(1, lanes) - 1 - p.lane) * LANE_H + 13;
-    g.push(s("line", { class: "ld-lead", x1: p.x, x2: p.x, y1: y + 3, y2: top + 8 }));
-    g.push(s("text", { class: `ld-l ${p.cls}`, x: p.left, y }, p.text));
-  }
+  // all leader lines first, then the texts with a page-colour halo: a leader that runs behind another label is cut by the halo
+  const yOf = (p) => 6 + (Math.max(1, lanes) - 1 - p.lane) * LANE_H + 13;
+  for (const p of placed) g.push(s("line", { class: "ld-lead", x1: p.x, x2: p.x, y1: yOf(p) + 3, y2: top + 8 }));
+  for (const p of placed) g.push(s("text", { class: `ld-l ${p.cls}`, x: p.left, y: yOf(p) }, p.text));
   const lastKind = row.last?.rec.k;
   const prices = [row.fair != null ? `fair ${cents(row.fair)}` : null, row.ourBid != null ? `our bid ${cents(row.ourBid)}` : null, row.ourAsk != null ? `our ask ${cents(row.ourAsk)}` : null].filter(Boolean);
   const label = `Ladder for ${row.title ?? row.market}: ${lastKind ? kindWord(lastKind) : "no decision yet"}${prices.length ? `. ${prices.join(", ")}` : ""}`;
@@ -110,8 +112,9 @@ export function ladderLine(row, auto) {
   return parts.join(" \u00b7 ");
 }
 
+const withClass = (el, c) => { el.setAttribute("class", c); return el; };
 const LEGEND = [["fair", "fair price"], ["band", "give or take"], ["ours", "our order"], ["held", "held back"], ["cancelled", "cancelled"], ["ring seed", "Seed order (Prism\u2019s own)"]];
-export function ladderView(row, { auto = false } = {}) {
+export function ladderView(row, { auto = false, wide = false } = {}) {
   const notes = (row.held ?? []).map((hd) => {
     const why = plainReason({ code: hd.code });
     return why ? h("p", { class: "ld-note" }, `${hd.side ? `${hd.side} ` : ""}held: ${why}`) : null;
@@ -119,7 +122,7 @@ export function ladderView(row, { auto = false } = {}) {
   const legend = [...LEGEND, ...((row.foreign ?? []).some((o) => !o.seed) ? [["ring", "another trader\u2019s order"]] : [])];
   return h("div", { class: "ld" },
     h("p", { class: "ld-line small" }, ladderLine(row, auto)),
-    ladderSvg(row, { auto }),
+    ...(wide ? [withClass(ladderSvg(row, { auto, wide: true }), "ld-wide"), withClass(ladderSvg(row, { auto }), "ld-narrow")] : [ladderSvg(row, { auto })]),
     notes,
     h("ul", { class: "ld-legend" }, legend.map(([k, t]) => h("li", {}, h("span", { class: `sw ${k}` }), t))));
 }

@@ -76,3 +76,23 @@ test("4d-1: one label that fits takes lane 0", () => {
   assert.equal(lanes, 1);
   assert.equal(placed[0].lane, 0);
 });
+
+test("4d-1b: layout holds at 1100 and 360 wide: no label overlap, nothing outside", () => {
+  for (const width of [1100, 480, 360]) {
+    const xs = [5, 20, 22, 24, 40, 41, 300, 302, 600, 1090, 358, 359].filter((x) => x <= width);
+    const items = xs.map((x, i) => ({ id: i, x, text: i % 2 ? "give or take 3c" : "our bid 28c" }));
+    const { placed } = C.layoutLabels(items, { width, charW: 8.2, gap: 8 });
+    for (const p of placed) assert.ok(p.left >= 0 && p.right <= width, `${width}: ${p.text} inside`);
+    for (const a of placed) for (const b of placed) {
+      if (a === b) continue;
+      if (a.lane === b.lane) assert.ok(a.right + 8 <= b.left || b.right + 8 <= a.left, `${width}: overlap`);
+    }
+  }
+});
+
+test("4d-1b: the board ladder carries a wide and a narrow drawing; the wide one spans 1100 units", () => {
+  const svgs = [];
+  walk(view(rowOf(), { auto: true, wide: true }), (n) => { if (n.tag === "svg") svgs.push(n); });
+  assert.deepEqual(svgs.map((n) => n.attrs.class).sort(), ["ld-narrow", "ld-wide"]);
+  assert.match(svgs.find((n) => n.attrs.class === "ld-wide").attrs.viewBox, /^0 0 1100 /);
+});

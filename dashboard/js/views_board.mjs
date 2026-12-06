@@ -158,7 +158,7 @@ export function renderLadder(ctx) {
   if (!row) return h("div", {});
   return h("section", { class: "sec", "aria-label": "Decision ladder" },
     h("div", { class: "sec-head" }, h("h2", {}, `Now: ${ticker(row.title, row.market)} order ladder`)),
-    h("div", { class: "ladders" }, ladderCard(ctx, row, true)));
+    h("div", { class: "ladders wide" }, ladderCard(ctx, row, true)));
 }
 
 function field(k, v, sub, linkEl) {
@@ -322,7 +322,7 @@ function ladderCard(ctx, row, auto) {
       r.last ? h("span", { class: ACCENT_KINDS.has(r.last.rec.k) ? "accent" : "" }, kindWord(r.last.rec.k)) : null),
     r.stale ? h("p", { class: "small accent" }, `As of ${r.asOf ?? "unknown time"} UTC, not current`) : null,
     past ? h("p", { class: "small accent" }, `At record #${sel.seq}, ${fmtTime(sel.rec.t)} UTC. Other orders were not recorded.`) : null,
-    r.hasStatus || r.fair !== null ? ladderView(r, { auto }) : h("p", { class: "small" }, "No price data for this market yet."));
+    r.hasStatus || r.fair !== null ? ladderView(r, { auto, wide: auto }) : h("p", { class: "small" }, "No price data for this market yet."));
 }
 
 // One card per market: what the venue and we quote, the fair price, the rule read with its references, the last decision.

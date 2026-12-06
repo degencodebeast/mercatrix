@@ -101,6 +101,9 @@ h1, h2, h3, p { margin: 0; }
 .why { font-size: 25px; line-height: 1.18; font-weight: 500; max-width: 1100px; text-wrap: pretty; margin: 22px 0 6px; }
 @media (max-width: 639px) { .why { font-size: 24px; } }
 .ladders { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 560px)); gap: 22px 26px; }
+.ld-narrow { display: none !important; }
+@media (max-width: 639px) { .ld-wide { display: none !important; } .ld-narrow { display: block !important; } }
+.ladders.wide { grid-template-columns: minmax(0, 1fr); }
 .ladder h3 { font-size: 15px; font-weight: 700; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
 .ladder svg { width: 100%; height: auto; display: block; }
 .ld-line { margin: 2px 0 4px; color: var(--ink2); }
@@ -117,7 +120,7 @@ svg .ld-held { fill: none; stroke: var(--ours); stroke-width: 2; stroke-dasharra
 svg .ld-cx { stroke: var(--ink2); stroke-width: 2; fill: none; }
 svg .ld-ring { fill: var(--paper); stroke: var(--book); stroke-width: 2.2; } svg .ld-ring.seed { fill: var(--fair-band); }
 svg .ld-lead { stroke: var(--ink2); stroke-opacity: 0.35; stroke-width: 1; }
-svg .ld-l { font-size: 14px; font-weight: 600; fill: var(--ink); } svg .ld-l.fair { fill: var(--fair); } svg .ld-l.ours, svg .ld-l.held { fill: var(--ours); }
+svg .ld-l { font-size: 14px; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--page); stroke-width: 4px; stroke-linejoin: round; } svg .ld-l.fair { fill: var(--fair); } svg .ld-l.ours, svg .ld-l.held { fill: var(--ours); }
 svg .ld-l.cancelled, svg .ld-l.band { fill: var(--ink2); font-weight: 500; } svg .ld-l.ring { fill: var(--book); }
 svg .ld-tl { font-size: 12px; }
 .pulled-badge { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--accent); border: 1px solid var(--accent); padding: 1px 6px; }
