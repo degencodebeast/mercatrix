@@ -263,7 +263,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     }
     if (sd.standing) {
       const st = sd.standing, age = nowMs - st.sinceMs;
-      grp.append(s("title", {}, `our ${name} ${cents(st.price)}: standing ${Math.round(age / 60000)} min · repriced ${st.repriced}× · HCS #${st.seq}`));
+      grp.append(s("title", {}, `our ${name} ${cents(st.price)}: standing ${Math.round(age / 60000)} min · repriced ${st.repriced}× · ${opts.mode === "LIVE" ? "HCS" : "record"} #${st.seq}`));
       edge.push({ y: y(st.price) + 4, text: `OUR ${name.toUpperCase()} ${cents(st.price)} · ${ageText(age)}`, style: `fill:${INK};font-weight:600` });
     }
     g.push(grp);

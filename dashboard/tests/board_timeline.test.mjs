@@ -92,5 +92,9 @@ test("25-i2: hover on our order says how long it stood, how often it was reprice
   walk(svgOf(), (n) => { if (n.tag === "g" && n.attrs["data-order"] === "bid") walk(n, (m) => { if (m.tag === "title") title = textOf(m); }); });
   assert.match(title, /standing 9 min/);
   assert.match(title, /repriced 1×/);
-  assert.match(title, /HCS #3/);
+  assert.match(title, /record #3/);
+  assert.doesNotMatch(title, /HCS/);
+  let live = null;
+  walk(svgOf({ mode: "LIVE" }), (n) => { if (n.tag === "g" && n.attrs["data-order"] === "bid") walk(n, (m) => { if (m.tag === "title") live = textOf(m); }); });
+  assert.match(live, /HCS #3/);
 });

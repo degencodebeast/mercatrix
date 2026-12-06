@@ -36,7 +36,7 @@ function view(data) {
     checkStep = h("li", {}, h("b", {}, "Check it on Hedera. "), live ? "No decision record yet." : "Not available in PAPER mode: this log is local and not on Hedera.");
   }
   const halted = data.status?.trading_state === "HALTED" && !staleness(data.status, Date.now()).stale;
-  const pipe = pick ? pipelineFor(pick.rec, pick.seq, cfg.MODE) : PIPELINE.map(([step, tag]) => ({ step, tag, status: "skipped", result: "" }));
+  const pipe = pick ? pipelineFor(pick.rec, pick.seq, cfg.MODE) : PIPELINE.map(([step, tag], i) => ({ step: i === 6 && !live ? "Record" : step, tag, status: "skipped", result: "" }));
   return h("div", { class: "wrap" },
     h("header", { class: "hdr home-hdr" }, h("div", { class: "hdr-row r1" }, h("div", { class: "line" },
       h("span", { class: "wordmark" }, "MERCATRIX"), h("span", { class: `tag ${live ? "solid" : "dashed"}` }, live ? "LIVE" : "PAPER"),

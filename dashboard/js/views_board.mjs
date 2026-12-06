@@ -75,8 +75,8 @@ function boardRow(ctx, row, selected) {
 export function renderBoard(ctx) {
   const root = h("div", {});
   root.append(h("div", { class: "key", "aria-label": "Key" },
-    h("span", {}, h("span", { class: "m-on" }), "on Hedera (HashScan link)"),
-    h("span", {}, h("span", { class: "m-off" }), "order (signed, not on Hedera)"),
+    h("span", {}, h("span", { class: "m-on" }), ctx.cfg.MODE === "LIVE" ? "on Hedera (HashScan link)" : "transaction link (LIVE only)"),
+    h("span", {}, h("span", { class: "m-off" }), ctx.cfg.MODE === "LIVE" ? "order (signed, not on Hedera)" : "order (signed)"),
     h("span", {}, h("span", { class: "m-hcs" }), ctx.cfg.MODE === "LIVE" ? "record on Hedera" : "record in the PAPER log"),
     h("span", {}, "marks are shapes, not colours")));
   if (ctx.stale.stale && ctx.data.status) {
@@ -88,7 +88,7 @@ export function renderBoard(ctx) {
   if (ctx.recMissing) root.append(h("p", { class: "banner", role: "status" }, "no such record"));
   const selRow = ctx.selRec ? ctx.selRec.rec.m : ctx.rows[0]?.market;
   const board = h("div", { class: "board", "aria-label": "Markets" },
-    h("div", { class: "board-head" }, ...["MARKET", "BEST BUY OFFER", "FAIR PRICE", "OUR ORDERS", "DECISION", "TIME UTC", "RECORD", "HEDERA TX"].map((t) => h("span", {}, t))));
+    h("div", { class: "board-head" }, ...["MARKET", "BEST BUY OFFER", "FAIR PRICE", "OUR ORDERS", "DECISION", "TIME UTC", "RECORD", ctx.cfg.MODE === "LIVE" ? "HEDERA TX" : "TX"].map((t) => h("span", {}, t))));
   if (ctx.rows.length === 0) board.append(h("div", { class: "board-row", style: "cursor:default" }, h("span", { class: "nodata" }, "No market and no decision record yet.")));
   for (const row of ctx.rows) board.append(boardRow(ctx, row, row.market === selRow));
   root.append(board);
@@ -213,7 +213,7 @@ export function renderReceipt(ctx, { detailOnly = false } = {}) {
     detailOnly ? null : h("div", { class: "rc-sec" }, pipelineBlock(rec, d.seq, ctx)),
     h("div", { class: "rc-cols" }, h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Rule and price"), left),
       h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Order and review"), right)),
-    h("div", { class: "rc-sec" }, h("div", { class: "label" }, h("span", {}, "On Hedera and Prism")),
+    h("div", { class: "rc-sec" }, h("div", { class: "label" }, h("span", {}, ctx.cfg.MODE === "LIVE" ? "On Hedera and Prism" : "Record and Prism")),
       h("div", {}, h("span", { class: "m-hcs" }), url ? link(url, `HCS record #${d.seq}, HashScan`) : `${ctx.cfg.MODE === "LIVE" ? "HCS record" : "PAPER log line"} #${d.seq}`,
         url ? null : h("span", { class: "small" }, ctx.cfg.MODE === "LIVE" ? "" : "  This is a local PAPER log. It is not on Hedera.")),
       rec.tx ? h("div", {}, h("span", { class: "m-on" }), link(hashscanTx(ctx, rec.tx), "on-chain transaction, HashScan")) : h("div", { class: "small" }, "No on-chain transaction for this decision.")),
@@ -262,7 +262,7 @@ export function renderTimeline(ctx) {
     h("div", { class: "sec-head" }, h("h2", {}, `Timeline: ${row?.title ? ticker(row.title, rec.m) : shortMarket(rec.m)}`),
       h("span", { class: "small" }, "fair price and band, our orders with their age, one marker per decision of this market")),
     h("div", { class: "scroll" }, timelineSvg(pts, row, null, ctx.selRec.seq, {
-      nowMs: ctx.nowMs ?? Date.now(), txUrl: (tx) => hashscanTx(ctx, tx), live: row?.hasStatus ? { bid: row.ourBid, ask: row.ourAsk } : {},
+      mode: ctx.cfg.MODE, nowMs: ctx.nowMs ?? Date.now(), txUrl: (tx) => hashscanTx(ctx, tx), live: row?.hasStatus ? { bid: row.ourBid, ask: row.ourAsk } : {},
       depth: st.data ?? null, crosshairMemo: xhMemo })),
     liveNote(st),
     h("p", { class: "note" }, "The time axis is to scale. The right edge is now. Markers are only this market's decisions."));
