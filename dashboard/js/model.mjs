@@ -11,6 +11,9 @@ export const ROLE_SENTENCE =
 
 // Live USD for display: rounded to 2 decimals, so a float sum such as 0.1 + 0.2 reads "0.30", never "0.30000000000000004".
 export const usd2 = (v) => Number(v).toFixed(2);
+// The venue's price band, in cents: Prism accepts orders only from TICK_BAND[0] to TICK_BAND[1]. The agent states it in its outside_tick_band records
+// (strategy.py BAND_LO and BAND_HI); a test keeps this constant equal to them. Used by the ladder's shaded zone only.
+export const TICK_BAND = [5, 95];
 export const cents = (x) => (x === null || x === undefined ? "none" : `${+Number(x).toFixed(1)}c`);
 export const microsToCents = (m) => (m === null || m === undefined ? null : Math.round(m / 100) / 100);
 export const probToCents = (p) => (p === null || p === undefined ? null : Math.round(p * 1000) / 10);

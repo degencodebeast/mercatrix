@@ -392,3 +392,7 @@ table.t .flap { vertical-align: middle; }
 svg .ld-chip { fill: var(--fair); }
 svg .ld-l.chip { fill: #fff; stroke: none; paint-order: normal; font-weight: 700; }
 @media (prefers-color-scheme: dark) { svg .ld-l.chip { fill: #0F1012; } }
+
+/* M8 zone: prices outside the venue's band are shaded; the legend says why */
+svg .ld-zone { fill: var(--zone); }
+.sw.zone { background: var(--zone); width: 14px; height: 10px; }

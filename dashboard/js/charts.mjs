@@ -1,6 +1,6 @@
 // SVG ladder (1.4 #1) and timeline (1.4 #2). Drawn from rows built by model.mjs; all text via text nodes.
 import { h, s } from "./dom.mjs";
-import { cents, kindWord, ACCENT_KINDS, orderLines, ageText, probToCents, plainReason } from "./model.mjs";
+import { TICK_BAND, cents, kindWord, ACCENT_KINDS, orderLines, ageText, probToCents, plainReason } from "./model.mjs";
 import { utc } from "./dom.mjs";
 import { crosshairLayer, wireCrosshair, marksOf } from "./crosshair.mjs";
 
@@ -133,6 +133,15 @@ function otherShape(m, axisY) {
   return s("circle", { class: cls, cx: m.x, cy: axisY - 12, r: m.seed ? 3 : 7 }, tip); // the Seed is a small filled dot: it sits inside a ring of other bids at the same price, never hidden by it
 }
 
+// The prices outside the venue's band that the axis shows: [[from, to], ...] in cents (below the low edge, above the high edge).
+export function ladderZones(lo, hi) {
+  const zones = [];
+  if (lo < TICK_BAND[0]) zones.push([lo, Math.min(hi, TICK_BAND[0])]);
+  if (hi > TICK_BAND[1]) zones.push([Math.max(lo, TICK_BAND[1]), hi]);
+  return zones;
+}
+export const ZONE_TEXT = `Prism accepts orders only from ${TICK_BAND[0]}c to ${TICK_BAND[1]}c`;
+
 const tickStep = (range) => [1, 2, 5, 10, 20, 25].find((st) => range / st <= 7) ?? 25;
 
 // `wide` draws on a 1100-unit axis for a card that spans the page; the text keeps its size, so the marks spread out.
@@ -145,6 +154,7 @@ export function ladderSvg(row, { auto = false, wide = false, nowMs = Date.now() 
   const top = 6 + Math.max(1, lanes) * LANE_H, axisY = top + 40, H = axisY + 26;
   const g = [];
   for (const m of marks.filter((k) => k.kind === "band")) g.push(s("rect", { class: "ld-band", x: m.x, y: top, width: Math.max(1, m.x2 - m.x), height: axisY - top }));
+  for (const [a, b] of ladderZones(lo, hi)) g.push(s("rect", { class: "ld-zone", x: x(a), y: top, width: Math.max(1, x(b) - x(a)), height: axisY - top }, s("title", {}, ZONE_TEXT)));
   g.push(s("line", { class: "ld-axis", x1: PAD, x2: LW - PAD, y1: axisY, y2: axisY }));
   const st = tickStep(hi - lo);
   for (let t = Math.ceil(lo / st) * st; t <= hi; t += st) {
@@ -191,7 +201,8 @@ export function ladderView(row, { auto = false, wide = false, nowMs = Date.now()
   });
   const others = otherMarks(row);
   const has = (side, seed) => others.shown.some((g) => g.side === side && g.seed === seed);
-  const legend = [...LEGEND, ...(has("bid", false) ? [["ring", "other traders\u2019 bids (ring)"]] : []), ...(has("ask", false) ? [["diamond", "other traders\u2019 asks (diamond)"]] : []), ...(others.shown.some((g) => g.side === "order" && !g.seed) ? [["square", "other traders\u2019 orders, side unknown (square)"]] : [])];
+  const [zlo, zhi] = ladderRange(row, auto, nowMs);
+  const legend = [...LEGEND, ...(ladderZones(zlo, zhi).length ? [["zone", ZONE_TEXT]] : []), ...(has("bid", false) ? [["ring", "other traders\u2019 bids (ring)"]] : []), ...(has("ask", false) ? [["diamond", "other traders\u2019 asks (diamond)"]] : []), ...(others.shown.some((g) => g.side === "order" && !g.seed) ? [["square", "other traders\u2019 orders, side unknown (square)"]] : [])];
   const more = others.hiddenN ? h("p", { class: "ld-note" }, `+${others.hiddenN} more orders of other traders (not ours), farther from the fair price (USD ${usdText(others.hiddenUsd)})`) : null;
   return h("div", { class: "ld" },
     h("p", { class: "ld-line small" }, ladderLine(row, auto, nowMs)),
