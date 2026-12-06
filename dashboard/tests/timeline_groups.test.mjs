@@ -122,7 +122,7 @@ test("tiles: at most 3 lanes, no two tiles overlap, and merged tiles keep the re
 test("selection is its own cue: a selected Hold keeps the neutral colour and gets an outline", () => {
   const svg = draw(run(4), 2);
   let tileRect = null, sel = null, selLine = null;
-  walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) walk(n, (r) => { if (r.tag === "rect" && r.attrs.class === "tile-sel") sel = r; else if (r.tag === "rect") tileRect = r; if (r.tag === "line" && r.attrs.class === "tile-sel-line") selLine = r; }); });
+  walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) walk(n, (r) => { if (r.tag === "rect" && r.attrs.class === "tile-sel") sel = r; else if (r.tag === "rect") tileRect = r; }); if (n.tag === "line" && n.attrs.class === "tile-sel-line") selLine = n; });
   assert.ok(sel && selLine, "outline and solid drop line");
   assert.ok(!/flap-accent|var\(--accent\)/.test(tileRect.attrs.style), "the Hold tile is not accent-coloured");
   assert.ok(!/flap-accent|var\(--accent\)/.test(sel.attrs.style + selLine.attrs.style), "the selection cue is not the Pull/Refuse colour");

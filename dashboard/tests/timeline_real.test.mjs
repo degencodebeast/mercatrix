@@ -147,3 +147,18 @@ test("G: a merged tile reads '+165 more' (and '+1.7k more' when big), never a ba
   let title = ""; walk(draw(big), (n) => { if (n.tag === "title" && /exactly/.test(textOf(n))) title = textOf(n); });
   assert.match(title, /\(\d+ exactly\)/);
 });
+
+test("drop lines are drawn BEHIND every tile and span (the selected line never cuts a tile word)", () => {
+  for (const narrow of [false, true]) {
+    const big = markets.map((m) => M.timelinePoints(run.decisions, run.states, m)).sort((a, b) => b.length - a.length)[1]; // the 841-record market: several lanes
+    const sel = big.find((p) => p.kind === "reprice") ?? big[0];
+    const svg = C.timelineSvg(big, {}, null, sel.seq, { nowMs: Date.parse(big[big.length - 1].t) + 5000, mode: "PAPER", narrow });
+    const order = svg.children.map((c) => (c.attrs?.class === "tile-drop" || c.attrs?.class === "tile-sel-line" ? "line" : c.tag === "a" && c.attrs?.["data-tile"] ? "tile" : c.attrs?.class === "tl-span" ? "span" : "other"));
+    const lastLine = order.lastIndexOf("line"), firstTile = order.indexOf("tile"), firstSpan = order.indexOf("span");
+    assert.ok(lastLine >= 0 && firstTile > lastLine, `every drop line precedes every tile (${narrow ? "narrow" : "wide"})`);
+    if (firstSpan >= 0) assert.ok(firstSpan > order.lastIndexOf("tile"), "spans after the tiles");
+    assert.ok(order.includes("line") && svg.children.some((c) => c.attrs?.class === "tile-sel-line"), "the selected solid line exists");
+    // a line sits in no tile anchor, so a click on a tile never lands on a line
+    for (const t of svg.children.filter((c) => c.tag === "a")) walk(t, (n) => assert.ok(n.attrs?.class !== "tile-sel-line" && n.attrs?.class !== "tile-drop"));
+  }
+});

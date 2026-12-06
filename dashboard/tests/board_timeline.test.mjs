@@ -46,7 +46,7 @@ test("25-i2: a side that status says is gone does not stand to NOW", () => {
 
 const pts3 = [pt(2, 0, "quote", { f: 40, u: 2, b: 38, a: 42 }), pt(3, 60, "reprice", { f: 45, u: 2, b: 43, a: 47, tx: "0.0.1@9.9", ref: ["deribit:X"], rj: ["polymarket:Y"] }), pt(4, 540, "hold", { f: 45, u: 2 })];
 const svgOf = (extra = {}) => C.timelineSvg(pts3, { venueBid: 30, venueAsk: 60 }, null, 3, { nowMs: T0 + 600_000, txUrl: (t) => `https://h/${t}`, ...extra });
-const markerX = (svg, seq) => { let x = null; walk(svg, (n) => { if (n.tag === "a" && n.attrs["aria-label"]?.includes(`#${seq}`)) walk(n, (m) => { if (x === null && m.tag === "line") x = Number(m.attrs.x1); }); }); return x; };
+const markerX = (svg, seq) => { let x = null; walk(svg, (n) => { if (n.tag === "a" && n.attrs["aria-label"]?.includes(`#${seq}`) && x === null) x = Number(n.attrs["data-cx"]); }); return x; }; // the tile's time position (its drop line lies behind the tiles, outside the anchor)
 
 test("25-i2: markers are spaced by time, up to a NOW edge", () => {
   const svg = svgOf();

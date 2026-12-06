@@ -432,6 +432,8 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   // the NOW edge
   g.push(s("line", { "data-now": "1", x1: R, x2: R, y1: TOP - 6, y2: B + 8, "stroke-width": 2, style: `stroke:${INK}` }));
 
+  // Drop lines go in first and tiles and spans after them, so a line (the selected one is solid) runs BEHIND every tile and span and never cuts a tile word.
+  const dropLines = [], tileEls = [], spanEls = [];
   for (const m of mk) {
     const p = m.p, t = m.t;
     const role = tileRole(t), hot = role === "hot";
@@ -445,19 +447,20 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     const edgeColour = hot ? "var(--flap-accent)" : role === "blue" ? "var(--flap-blue)" : "var(--board-edge)";
     const textColour = hot ? "var(--flap-accent)" : role === "blue" ? "var(--flap-blue)" : "var(--flap-ch)";
     const rx = tileX(m), ry = tileY(m);
-    const a = s("a", { href: `#receipt=${newest.seq}`, "data-tile": String(newest.seq), ...(group || m.extra ? { "data-count": String(t.n + m.extra) } : {}), "aria-label": label, ...(sel ? { "aria-current": "true" } : {}), style: "cursor:pointer" },
+    const a = s("a", { href: `#receipt=${newest.seq}`, "data-tile": String(newest.seq), "data-cx": String(+m.cx.toFixed(2)), ...(group || m.extra ? { "data-count": String(t.n + m.extra) } : {}), "aria-label": label, ...(sel ? { "aria-current": "true" } : {}), style: "cursor:pointer" },
       s("title", {}, group ? label : `${label}${p.code ? `, ${p.code}` : ""}`),
-      s("line", { x1: m.cx, x2: m.cx, y1: ry + 18, y2: B, "stroke-dasharray": "2 3", style: `stroke:${INK2};stroke-opacity:0.5` }),
       // the selected tile keeps its kind colour (a Hold stays neutral): selection is its own cue, an outline round the tile and a solid drop line
-      sel ? s("line", { class: "tile-sel-line", x1: m.cx, x2: m.cx, y1: ry + 18, y2: B, "stroke-width": 2, style: "stroke:var(--ink)" }) : null,
       sel ? s("rect", { class: "tile-sel", x: rx - 3, y: ry - 3, width: m.w + 6, height: 24, "stroke-width": 2, style: "fill:none;stroke:var(--ink)" }) : null,
       s("rect", { x: rx, y: ry, width: m.w, height: 18, "stroke-width": 1, style: `fill:var(--board);stroke:${edgeColour}` }),
       s("text", { x: rx + m.w / 2, y: ry + 13, "text-anchor": "middle", style: `fill:${textColour};font-weight:700` }, word));
     if (onPick) a.addEventListener("click", () => onPick(newest.seq));
-    g.push(a);
+    dropLines.push(s("line", { class: "tile-drop", x1: m.cx, x2: m.cx, y1: ry + 18, y2: B, "stroke-dasharray": "2 3", style: `stroke:${INK2};stroke-opacity:0.5` }));
+    if (sel) dropLines.push(s("line", { class: "tile-sel-line", x1: m.cx, x2: m.cx, y1: ry + 18, y2: B, "stroke-width": 2, style: "stroke:var(--ink)" }));
+    tileEls.push(a);
     const span = spanOf(m);
-    if (span) g.push(s("text", { class: "tl-span", x: rx + m.w / 2, y: ry + 28, "text-anchor": "middle", style: "font-size:10px" }, span));
+    if (span) spanEls.push(s("text", { class: "tl-span", x: rx + m.w / 2, y: ry + 28, "text-anchor": "middle", style: "font-size:10px" }, span));
   }
+  g.push(...dropLines, ...tileEls, ...spanEls);
 
   // time axis: five ticks spaced by time, then NOW
   const ticks = narrow ? 4 : 5; // the narrow drawing keeps one tick fewer so the NOW label never meets the last tick
