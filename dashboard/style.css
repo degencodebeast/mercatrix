@@ -348,3 +348,4 @@ table.t .flap { vertical-align: middle; }
 .tl .tl-edgerow { font-size: 12px; fill: var(--ink2); }
 .policy .pollive { color: var(--ink2); font-weight: 600; }
 .board-row .sub.ocap { white-space: normal; overflow: visible; text-overflow: clip; } /* the order caption may wrap: it carries a plain reason */
+.tl .tl-span { fill: var(--ink2); paint-order: stroke; stroke: var(--page); stroke-width: 3px; stroke-linejoin: round; } /* a halo: dotted leader lines pass behind the span, never through it */
