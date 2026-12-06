@@ -44,7 +44,7 @@ test("1c: the Seed order is never merged into a non-Seed sum, even at the same p
   assert.equal(seed.usd, 2.1); assert.equal(seed.n, 1);
   assert.equal(other.usd, 7); assert.equal(other.n, 1);
   const l = labels(C.ladderView(row(), { auto: true }));
-  assert.ok(l.includes("best bid 64c (Seed)"), "the Seed is the best bid: it carries the one label");
+  assert.ok(l.includes("Seed bid 64c"), "the Seed carries the one label at that price");
   assert.ok(!l.some((x) => /1 bid 64c/.test(x)), "the other trader's bid at that price has no label");
   const tt = titles(C.ladderView(row(), { auto: true }));
   assert.ok(tt.includes("Seed order (Prism\u2019s own): 1 bid at 64c, USD 2.1") && tt.includes("other traders: 1 bid at 64c, USD 7"), "both in their hovers, never one sum");
@@ -92,8 +92,7 @@ test("1c: a Seed dot and another trader's ring at one price are both visible (ri
   const at64 = circles.filter((n) => Math.abs(Number(n.attrs.cx) - Number(circles.find((c) => /seed/.test(c.attrs.class)).attrs.cx)) < 0.01);
   assert.equal(at64.length, 2);
   const seed = at64.find((n) => /seed/.test(n.attrs.class)), ring = at64.find((n) => !/seed/.test(n.attrs.class));
-  assert.equal(seed.attrs.cy, ring.attrs.cy);
-  assert.ok(Number(ring.attrs.r) - Number(seed.attrs.r) >= 3, "the ring clears the dot by at least 3 units");
+  assert.ok(Number(seed.attrs.cy) - Number(ring.attrs.cy) >= Number(seed.attrs.r), "the Seed ring is on the axis, the other trader's ring sits above it: neither hides the other");
 });
 
 test("1c review S1: a far Seed is never hidden and never in the hidden count or USD", () => {
@@ -131,25 +130,23 @@ test("1c review N2: the cancelled mark shows its age from the cancel record's ow
 });
 
 // ---- M8: labels only for our orders, the best bid and ask and the fair chip; everything else is a dot with a hover ----
-test("M8: only our orders, the held and cancelled marks, the best bid and the best ask and the FAIR chip carry labels; every other order is a dot", () => {
+test("M8/A2: labels only for our orders, the held and cancelled marks, the fair price and the Seed; every other order is a dot", () => {
   const l = labels(C.ladderView(row(), { auto: true }));
-  assert.ok(l.every((x) => /^(FAIR |our |best |ask .* held|bid .* held|\d{2}c$|\d+c$|\+|YES)/.test(x) || /cancelled|held/.test(x)), JSON.stringify(l));
-  assert.ok(!l.some((x) => /Seed (bid|ask)|^\d+ (bid|ask)s? \d/.test(x)), "no stacked Seed or other-trader labels");
-  assert.ok(l.includes("FAIR 55c ± 3c"), l.join("|"));
-  assert.ok(!l.some((x) => /give or take/.test(x)), "the band has no floating label: the chip carries it");
-  assert.ok(l.some((x) => /^best bid 64c \(Seed\)$/.test(x)) && l.some((x) => /^best ask 66c · USD 8\.4$/.test(x)));
-  // dots: one per shown group, each with its hover
+  assert.ok(l.every((x) => /^(fair price |our |Seed |ask .* held|bid .* held|\d+c$|\+|YES)/.test(x) || /cancelled|held/.test(x)), JSON.stringify(l));
+  assert.ok(!l.some((x) => /^\d+ (bid|ask)s? \d|best (bid|ask)/.test(x)), "no stacked other-trader labels and no best-offer label (the header says it)");
+  assert.ok(l.includes("fair price 55c, give or take 3c"), l.join("|"));
+  assert.ok(l.includes("Seed bid 64c"));
+  // dots: one per shown group, each with its hover (the 0 to 100 axis shows them all)
   let dots = 0; walk(C.ladderView(row(), { auto: false }), (n) => { if (/ld-ring/.test(n.attrs?.class ?? "")) dots++; });
   assert.ok(dots >= 8, `dots ${dots}`);
-  assert.equal(labels(C.ladderView(row(), { auto: true })).filter((x) => /best (bid|ask)/.test(x)).length, 2);
 });
 
-test("M8: the FAIR chip is a blue rect behind the text, fair and band on the price scale, and the +N more line stays", () => {
+test("A2: the fair line and band are on the price scale and the +N more line stays; no chip", () => {
   const svg = C.ladderSvg(row(), { auto: true });
   let chip = null, fairLine = null; walk(svg, (n) => { if (n.attrs?.class === "ld-chip") chip = n; if (n.attrs?.class === "ld-fair") fairLine = n; });
-  assert.ok(chip && fairLine);
+  assert.ok(!chip && fairLine);
   assert.ok(textOf(C.ladderView(row(), { auto: true })).includes("more orders of other traders (not ours)"), "the +N more line is kept");
-  assert.match(readFileSync(new URL("../style.css", import.meta.url), "utf8"), /svg \.ld-chip \{ fill: var\(--fair\); \}/);
+  assert.ok(!/ld-chip/.test(readFileSync(new URL("../style.css", import.meta.url), "utf8")), "no chip rule is left");
 });
 
 test("M8: the best bid and best ask are never hidden by the cap", () => {

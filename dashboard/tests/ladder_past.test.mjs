@@ -22,10 +22,10 @@ const ctxFor = (seq) => { const run = M.splitRun(rows); return { cfg: { MODE: "P
 const ladder = (seq) => V.renderLadder(ctxFor(seq));
 const labelsOf = (el) => { const out = []; walk(el, (n) => { if (n.tag === "text") out.push(textOf(n)); }); return out; };
 
-test("M8: a selected Hold shows our orders as the records show them standing then, with the record's fair price chip", () => {
+test("M8: a selected Hold shows our orders as the records show them standing then, with the record's fair price", () => {
   const l = labelsOf(ladder(3));
   assert.ok(l.includes("our bid 38c") && l.includes("our ask 42c"), l.join("|"));
-  assert.ok(l.includes("FAIR 41c ± 3c"), "fair and give or take from that record, not today's");
+  assert.ok(l.includes("fair price 41c, give or take 3c"), "fair and give or take from that record, not today's");
   assert.ok(!l.some((x) => /^best (bid|ask)/.test(x)), "no live book labels on an old record");
 });
 

@@ -117,15 +117,15 @@ h1, h2, h3, p { margin: 0; }
 .sw.fair { height: 0; border-top: 2px dashed var(--fair); } .sw.band { background: var(--fair-band); } .sw.ours { background: var(--ours); width: 6px; }
 .sw.held { border: 2px dashed var(--ours); } .sw.cancelled { height: 0; border-top: 2px solid var(--ink2); }
 .sw.diamond { width: 9px; height: 9px; border: 2px solid var(--book); transform: rotate(45deg); } .sw.square { width: 10px; height: 10px; border: 2px solid var(--book); }
-.sw.ring, .sw.ring.seed { width: 11px; height: 11px; border: 2px solid var(--book); border-radius: 50%; } .sw.ring.seed { background: var(--book); }
+.sw.ring, .sw.ring.seed { width: 11px; height: 11px; border: 2px solid var(--book); border-radius: 50%; } .sw.ring.seed { border-width: 3px; }
 svg .ld-band { fill: var(--fair-band); } svg .ld-axis { stroke: var(--ink); stroke-width: 1.5; } svg .ld-tick { stroke: var(--ink2); }
 svg .ld-fair { stroke: var(--fair); stroke-width: 2; stroke-dasharray: 5 4; } svg .ld-ours { fill: var(--ours); }
 svg .ld-held { fill: none; stroke: var(--ours); stroke-width: 2; stroke-dasharray: 4 3; }
-svg .ld-cx { stroke: var(--ink2); stroke-width: 2; fill: none; }
-svg .ld-ring { fill: var(--paper); stroke: var(--book); stroke-width: 2.2; } svg .ld-ring.seed { fill: var(--book); stroke: none; }
-svg .ld-lead { stroke: var(--ink2); stroke-opacity: 0.35; stroke-width: 1; }
-svg .ld-l { font-size: 14px; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--page); stroke-width: 4px; stroke-linejoin: round; } svg .ld-l.fair { fill: var(--fair); } svg .ld-l.ours, svg .ld-l.held { fill: var(--ours); }
-svg .ld-l.cancelled, svg .ld-l.band { fill: var(--ink2); font-weight: 500; } svg .ld-l.ring { fill: var(--book); }
+svg .ld-cx { stroke: var(--ink2); stroke-width: 3; fill: none; }
+svg .ld-ring { fill: var(--paper); stroke: var(--book); stroke-width: 2.2; } svg .ld-ring.seed { fill: var(--paper); stroke: var(--book); stroke-width: 4; }
+svg .ld-lead { stroke: var(--ink2); stroke-width: 1; } svg .ld-box { fill: var(--page); }
+svg .ld-l { font-size: 14px; font-weight: 700; fill: var(--ink); } svg .ld-l.ring { font-weight: 500; fill: var(--ink2); }
+svg .ld-l.cancelled { fill: var(--ink2); font-weight: 500; text-decoration: line-through; }
 svg .ld-tl { font-size: 12px; }
 .pulled-badge { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--accent); border: 1px solid var(--accent); padding: 1px 6px; }
 svg text { font-family: var(--font); fill: var(--ink2); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -391,9 +391,6 @@ table.t .flap { vertical-align: middle; }
 .rc-safety .small { margin: 6px 0 0; color: var(--ink2); }
 
 /* M8 ladder: the fair price and its give or take are ONE blue chip; other traders and the Seed are dots without labels */
-svg .ld-chip { fill: var(--fair); }
-svg .ld-l.chip { fill: #fff; stroke: none; paint-order: normal; font-weight: 700; }
-@media (prefers-color-scheme: dark) { svg .ld-l.chip { fill: #0F1012; } }
 
 /* M8 zone: prices outside the venue's band are shaded; the legend says why */
 svg .ld-zone { fill: var(--zone); }

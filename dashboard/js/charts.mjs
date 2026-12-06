@@ -26,6 +26,29 @@ export function layoutLabels(items, { width = LW, charW = CHAR_W, gap = LD_GAP }
   return { placed, lanes: placed.reduce((m, p) => Math.max(m, p.lane + 1), 0) };
 }
 
+// Pure: labels as the design draws them. Each label is a box that starts at its mark's x and is joined to the mark by a stem running down. Lane 0 is the
+// lowest. A label takes the lowest lane where its box meets no other box, no stem of a label in a higher lane passes through it and its own stem
+// meets no box of a lower lane. Boxes stay inside 0..width (a box pushed left still holds its stem). items: [{ id, x, text }].
+const STEM_PAD = 3;
+export function layoutStems(items, { width = LW, charW = CHAR_W, gap = 6 } = {}) {
+  const placed = [];
+  for (const it of [...items].sort((a, b) => a.x - b.x)) {
+    const w = it.text.length * charW + 2 * STEM_PAD;
+    const spots = [Math.max(0, Math.min(it.x - STEM_PAD, width - w)), Math.max(0, Math.min(it.x - w + STEM_PAD, width - w))]; // stem at the left end, else at the right end
+    const tries = [];
+    for (let lane = 0; lane < 10; lane++) for (const boxLeft of spots) tries.push({ lane, boxLeft, strict: true });
+    for (let lane = 0; lane < 40; lane++) tries.push({ lane, boxLeft: spots[0], strict: false }); // never a loop without end: a crowded set takes a stem that crosses a box
+    const ok = ({ lane, boxLeft, strict }) => {
+      const boxRight = Math.min(width, boxLeft + w);
+      if (it.x < boxLeft - 1 || it.x > boxRight + 1) return false;
+      return !placed.some((p) => (p.lane === lane ? boxLeft < p.boxRight + gap && p.boxLeft < boxRight + gap : !strict ? false : p.lane > lane ? p.x >= boxLeft - 1 && p.x <= boxRight + 1 : it.x >= p.boxLeft - 1 && it.x <= p.boxRight + 1));
+    };
+    const pick = tries.find(ok) ?? tries[tries.length - 1];
+    placed.push({ ...it, boxLeft: pick.boxLeft, boxRight: Math.min(width, pick.boxLeft + w), left: pick.boxLeft + STEM_PAD, lane: pick.lane });
+  }
+  return { placed, lanes: placed.reduce((m, p) => Math.max(m, p.lane + 1), 0) };
+}
+
 // The axis range: today's auto logic (fair with its band, our orders, other orders, never narrower than 10c); 0 to 100 otherwise.
 // Our last cancelled order: shown with its age from the cancel record's own time, hidden after 30 minutes. A past record has no "now", so no age and no hiding.
 const CANCEL_MAX_MS = 30 * 60_000;
@@ -112,41 +135,42 @@ const groupText = (g) => (g.seed
   ? `${g.n > 1 ? `${g.n} Seed ${sideWord(g.side, g.n)}` : `Seed ${g.side}`} ${cents(g.price)}${g.n > 1 ? ` · USD ${usdText(g.usd)}` : ""}`
   : `${g.n} ${sideWord(g.side, g.n)} ${cents(g.price)} · USD ${usdText(g.usd)}`);
 
-// What the ladder draws, from the row alone: { lo, hi, marks, labels }. Mark kinds: band, fair, ours, held, cancelled, ring.
-function ladderMarks(row, [lo, hi], W = LW, nowMs = Date.now()) {
+// What the ladder draws, from the row alone: { marks, labels, x }. Mark kinds: band, fair, ours, held, cancelled, ring. `short` words a held label without its
+// reason (the narrow drawing has no room; the reason is in the note under it).
+function ladderMarks(row, [lo, hi], W = LW, nowMs = Date.now(), short = false) {
   const x = (c) => PAD + ((Math.max(lo, Math.min(hi, c)) - lo) / (hi - lo)) * (W - 2 * PAD);
   const marks = [], labels = [];
-  const add = (kind, price, text, extra = {}) => { marks.push({ kind, x: x(price), ...extra }); if (text) labels.push({ id: labels.length, x: x(price), text: extra.chip ? text : text, cls: kind, chip: Boolean(extra.chip) }); };
+  const add = (kind, price, text, extra = {}) => { marks.push({ kind, x: x(price), ...extra }); if (text) labels.push({ id: labels.length, x: x(price), text, cls: kind }); };
   if (typeof row.fair === "number") {
     const u = row.u ?? 0;
     if (u) marks.push({ kind: "band", x: x(row.fair - u), x2: x(row.fair + u) });
-    add("fair", row.fair, `FAIR ${cents(row.fair)}${u ? ` \u00b1 ${cents(u)}` : ""}`, { chip: true }); // one blue chip says the fair price and its give or take
+    add("fair", row.fair, `fair price ${cents(row.fair)}${u ? `, give or take ${cents(u)}` : ""}`);
   }
   if (typeof row.ourBid === "number") add("ours", row.ourBid, `our bid ${cents(row.ourBid)}`);
   if (typeof row.ourAsk === "number") add("ours", row.ourAsk, `our ask ${cents(row.ourAsk)}`);
-  for (const hd of row.held ?? []) if (typeof hd.price === "number") add("held", hd.price, `${hd.side ?? "order"} ${cents(hd.price)} held`);
+  for (const hd of row.held ?? []) {
+    if (typeof hd.price !== "number") continue;
+    const why = plainReason({ code: hd.code });
+    add("held", hd.price, why ? `${hd.side ?? "order"} held${short ? "" : `: ${why}`}` : `${hd.side ?? "order"} ${cents(hd.price)} held`);
+  }
   const cm = cancelledMark(row, nowMs);
   if (cm) add("cancelled", cm.price, `${cm.side} ${cents(cm.price)} cancelled${cm.age ? ` ${cm.age}` : ""}`);
-  // Other traders' orders and the Seed are dots without labels (their detail is in the hover). Only the best bid and the best ask carry a label.
+  // The Seed is a ring on the axis with a label; other traders' orders are dots without labels (thousands of records: the sum is in the hover, the best offer in the header).
   const shown = otherMarks(row).shown.filter((g) => g.price >= lo && g.price <= hi); // an order outside the axis is counted in the note, not drawn on the edge
-  const labelled = new Set();
-  for (const side of ["bid", "ask"]) {
-    const bestPrice = side === "bid" ? row.venueBid : row.venueAsk;
-    const at = shown.filter((g) => g.side === side && g.price === bestPrice);
-    const pick = at.find((g) => g.seed) ?? at[0];
-    if (pick) labelled.add(pick);
-  }
-  for (const g of shown) add("ring", g.price, labelled.has(g) ? bestText(g) : null, { seed: g.seed, usd: g.usd, side: g.side, n: g.n, price: g.price });
+  for (const g of shown) add("ring", g.price, g.seed ? groupText(g) : null, { seed: g.seed, usd: g.usd, side: g.side, n: g.n, price: g.price });
   return { marks, labels, x };
 }
 
-// Bid: ring on the lower row. Ask: diamond on the upper row. Side unknown: square. Seed marks are filled. Shape carries the side; colour does not.
+// Other traders: bid ring on the lower row, ask diamond on the upper row, side unknown square; shape carries the side, colour does not.
+// The Seed is a thick purple ring (or diamond, square) centred ON the axis, so it never sits under another trader's mark at the same price.
+const SEED_R = 7;
 function otherShape(m, axisY) {
   const cls = `ld-ring${m.seed ? " seed" : ""}`;
   const tip = s("title", {}, `${m.seed ? "Seed order (Prism\u2019s own)" : "other traders"}: ${m.n} ${sideWord(m.side, m.n)} at ${cents(m.price)}, USD ${usdText(m.usd)}`);
-  if (m.side === "ask") { const cy = axisY - 26, r = m.seed ? 3.5 : 7; return s("polygon", { class: `${cls} ld-diamond`, points: `${m.x},${cy - r} ${m.x + r},${cy} ${m.x},${cy + r} ${m.x - r},${cy}` }, tip); }
-  if (m.side === "order") return s("rect", { class: `${cls} ld-square`, x: m.x - (m.seed ? 3 : 5.5), y: axisY - (m.seed ? 15 : 17.5), width: m.seed ? 6 : 11, height: m.seed ? 6 : 11 }, tip);
-  return s("circle", { class: cls, cx: m.x, cy: axisY - 12, r: m.seed ? 3 : 7 }, tip); // the Seed is a small filled dot: it sits inside a ring of other bids at the same price, never hidden by it
+  const cy = m.seed ? axisY : m.side === "ask" ? axisY - 30 : axisY - 18, r = m.seed ? SEED_R : 7;
+  if (m.side === "ask") return s("polygon", { class: `${cls} ld-diamond`, points: `${m.x},${cy - r} ${m.x + r},${cy} ${m.x},${cy + r} ${m.x - r},${cy}` }, tip);
+  if (m.side === "order") return s("rect", { class: `${cls} ld-square`, x: m.x - (m.seed ? 6 : 5.5), y: m.seed ? axisY - 6 : axisY - 24, width: m.seed ? 12 : 11, height: m.seed ? 12 : 11 }, tip);
+  return s("circle", { class: cls, cx: m.x, cy, r }, tip);
 }
 
 // The prices outside the venue's band that the axis shows: [[from, to], ...] in cents (below the low edge, above the high edge).
@@ -165,31 +189,31 @@ export const LADDER_W = 480, LADDER_W_WIDE = 1100;
 export function ladderSvg(row, { auto = false, wide = false, nowMs = Date.now() } = {}) {
   const LW = wide ? LADDER_W_WIDE : LADDER_W;
   const [lo, hi] = ladderRange(row, auto, nowMs);
-  const { marks, labels, x } = ladderMarks(row, [lo, hi], LW, nowMs);
-  const { placed, lanes } = layoutLabels(labels, { width: LW });
-  const top = 6 + Math.max(1, lanes) * LANE_H, axisY = top + 40, H = axisY + 26;
+  const { marks, labels, x } = ladderMarks(row, [lo, hi], LW, nowMs, !wide);
+  const { placed, lanes } = layoutStems(labels, { width: LW });
+  const top = 6, axisY = top + Math.max(1, lanes) * LANE_H + 46, H = axisY + 26;
   const g = [];
   for (const m of marks.filter((k) => k.kind === "band")) g.push(s("rect", { class: "ld-band", x: m.x, y: top, width: Math.max(1, m.x2 - m.x), height: axisY - top }));
   for (const [a, b] of ladderZones(lo, hi)) g.push(s("rect", { class: "ld-zone", x: x(a), y: top, width: Math.max(1, x(b) - x(a)), height: axisY - top }, s("title", {}, ZONE_TEXT)));
+  for (const m of marks.filter((k) => k.kind === "fair")) g.push(s("line", { class: "ld-fair", x1: m.x, x2: m.x, y1: top, y2: axisY }));
   g.push(s("line", { class: "ld-axis", x1: PAD, x2: LW - PAD, y1: axisY, y2: axisY }));
   const st = tickStep(hi - lo, wide ? 14 : 7);
   for (let t = Math.ceil(lo / st) * st; t <= hi; t += st) {
     g.push(s("line", { class: "ld-tick", x1: x(t), x2: x(t), y1: axisY, y2: axisY + 5 }));
     g.push(s("text", { class: "ld-tl", x: x(t), y: axisY + 20, "text-anchor": "middle" }, `${t}c`));
   }
+  // stems first (a stem runs from its label box down to the axis), then the marks, then the boxes and texts on top
+  const boxY = (p) => axisY - 40 - (p.lane + 1) * LANE_H + 4;
+  for (const p of placed) g.push(s("line", { class: "ld-lead", x1: p.x, x2: p.x, y1: boxY(p) + 20, y2: axisY }));
   for (const m of [...marks].sort((a, b) => Number(Boolean(a.seed)) - Number(Boolean(b.seed)))) { // Seed marks draw last, on top
-    if (m.kind === "fair") g.push(s("line", { class: "ld-fair", x1: m.x, x2: m.x, y1: top, y2: axisY }));
-    else if (m.kind === "ours") g.push(s("rect", { class: "ld-ours", x: m.x - 3, y: top + 8, width: 6, height: axisY - top - 8 }));
-    else if (m.kind === "held") g.push(s("rect", { class: "ld-held", x: m.x - 8, y: top + 8, width: 16, height: axisY - top - 8 }));
-    else if (m.kind === "cancelled") g.push(s("line", { class: "ld-cx", x1: m.x, x2: m.x, y1: axisY - 18, y2: axisY }), s("line", { class: "ld-cx", x1: m.x - 5, x2: m.x + 5, y1: axisY - 17, y2: axisY - 7 }), s("line", { class: "ld-cx", x1: m.x - 5, x2: m.x + 5, y1: axisY - 7, y2: axisY - 17 }));
+    if (m.kind === "ours") g.push(s("rect", { class: "ld-ours", x: m.x - 3.5, y: axisY - 14, width: 7, height: 28 }));
+    else if (m.kind === "held") g.push(s("rect", { class: "ld-held", x: m.x - 6, y: axisY - 14, width: 12, height: 28 }));
+    else if (m.kind === "cancelled") g.push(s("line", { class: "ld-cx", x1: m.x, x2: m.x, y1: axisY - 14, y2: axisY + 14 }));
     else if (m.kind === "ring") g.push(otherShape(m, axisY));
   }
-  // all leader lines first, then the texts with a page-colour halo: a leader that runs behind another label is cut by the halo
-  const yOf = (p) => 6 + (Math.max(1, lanes) - 1 - p.lane) * LANE_H + 13;
-  for (const p of placed) g.push(s("line", { class: "ld-lead", x1: p.x, x2: p.x, y1: yOf(p) + 3, y2: top + 8 }));
   for (const p of placed) {
-    if (p.chip) g.push(s("rect", { class: "ld-chip", x: p.boxLeft, y: yOf(p) - 13, width: p.boxRight - p.boxLeft, height: 18, rx: 2 }));
-    g.push(s("text", { class: `ld-l ${p.cls}${p.chip ? " chip" : ""}`, x: p.left, y: yOf(p) }, p.text));
+    g.push(s("rect", { class: "ld-box", x: p.boxLeft, y: boxY(p), width: p.boxRight - p.boxLeft, height: 20, rx: 1 }));
+    g.push(s("text", { class: `ld-l ${p.cls}`, x: p.left, y: boxY(p) + 15 }, p.text));
   }
   const lastKind = row.last?.rec.k;
   const prices = [row.fair != null ? `fair ${cents(row.fair)}` : null, row.ourBid != null ? `our bid ${cents(row.ourBid)}` : null, row.ourAsk != null ? `our ask ${cents(row.ourAsk)}` : null].filter(Boolean);
@@ -209,11 +233,11 @@ export function ladderLine(row, auto, nowMs = Date.now()) {
 }
 
 const withClass = (el, c) => { el.setAttribute("class", c); return el; };
-const LEGEND = [["fair", "fair price"], ["band", "give or take"], ["ours", "our order"], ["held", "held back"], ["cancelled", "cancelled"], ["ring seed", "Seed order (Prism\u2019s own)"]];
+const legendBase = (u) => [["fair", "fair price"], ...(u ? [["band", `give or take ${cents(u)}`]] : []), ["ours", "our order"], ["held", "held back"], ["cancelled", "cancelled"], ["ring seed", "Seed order (Prism\u2019s own)"]];
 export function ladderView(row, { auto = false, wide = false, nowMs = Date.now() } = {}) {
   const notes = (row.held ?? []).map((hd) => {
     const why = plainReason({ code: hd.code });
-    return why ? h("p", { class: "ld-note" }, `${hd.side ? `${hd.side} ` : ""}held: ${why}`) : null;
+    return why ? h("p", { class: `ld-note${wide ? " ld-narrow" : ""}` }, `${hd.side ? `${hd.side} ` : ""}held: ${why}`) : null;
   });
   const [zlo, zhi] = ladderRange(row, auto, nowMs);
   const others = otherMarks(row);
@@ -221,7 +245,7 @@ export function ladderView(row, { auto = false, wide = false, nowMs = Date.now()
   others.shown = others.shown.filter((g) => !outside.includes(g));
   const outN = outside.reduce((a, g) => a + g.n, 0), outUsd = r2(outside.reduce((a, g) => a + g.usd, 0));
   const has = (side, seed) => others.shown.some((g) => g.side === side && g.seed === seed);
-  const legend = [...LEGEND, ...(ladderZones(zlo, zhi).length ? [["zone", ZONE_TEXT]] : []), ...(has("bid", false) ? [["ring", "other traders\u2019 bids (ring)"]] : []), ...(has("ask", false) ? [["diamond", "other traders\u2019 asks (diamond)"]] : []), ...(others.shown.some((g) => g.side === "order" && !g.seed) ? [["square", "other traders\u2019 orders, side unknown (square)"]] : [])];
+  const legend = [...legendBase(row.u), ...(ladderZones(zlo, zhi).length ? [["zone", ZONE_TEXT]] : []), ...(has("bid", false) ? [["ring", "other traders\u2019 bids (ring)"]] : []), ...(has("ask", false) ? [["diamond", "other traders\u2019 asks (diamond)"]] : []), ...(others.shown.some((g) => g.side === "order" && !g.seed) ? [["square", "other traders\u2019 orders, side unknown (square)"]] : [])];
   const moreN = others.hiddenN + outN, moreUsd = r2(others.hiddenUsd + outUsd);
   const why = outN && others.hiddenN ? "outside this price range or farther from the fair price" : outN ? "outside this price range" : "farther from the fair price";
   const more = moreN ? h("p", { class: "ld-note" }, `+${moreN} more orders of other traders (not ours), ${why} (USD ${usdText(moreUsd)})`) : null;

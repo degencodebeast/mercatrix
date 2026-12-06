@@ -22,7 +22,7 @@ const labels = (el) => { const out = []; walk(el, (n) => { if (n.tag === "text")
 test("4d-1: labels read from the record and the live book", () => {
   const el = view(rowOf(), { auto: true });
   const all = labels(el);
-  for (const want of ["our bid 28c", "ask 9.5c held", "bid 25c cancelled 4 min ago", "best bid 64c (Seed)", "FAIR 40c \u00b1 3c"]) assert.ok(all.includes(want), `${want} in ${JSON.stringify(all)}`);
+  for (const want of ["our bid 28c", "ask held", "bid 25c cancelled 4 min ago", "Seed bid 64c", "fair price 40c, give or take 3c"]) assert.ok(all.includes(want), `${want} in ${JSON.stringify(all)}`);
   const text = textOf(el);
   assert.match(text, /YES price \d+c to \d+c · best buy offer 64c \(Seed\) · no sell offers/);
   assert.ok(text.includes(M.plainReason({ code: "would_cross" })), "hold reason from the existing why template");
