@@ -40,15 +40,20 @@ function cancelledMark(row, nowMs) {
   return { ...c, age: ms < 60_000 ? "just now" : `${Math.floor(ms / 60_000)} min ago` };
 }
 
-function ladderRange(row, auto, nowMs = Date.now()) {
+// The axis zooms to the prices in use (design: "YES price 15c to 70c"): the fair price with its give or take, our orders, the cancelled and held prices,
+// the best bid and ask of the live book and the Seed orders. Other traders' orders do not stretch it. Rounded outwards to 5c with one step of room.
+export const RANGE_STEP = 5;
+export function ladderRange(row, auto, nowMs = Date.now()) {
   if (!auto) return [0, 100];
   const vals = [];
   if (typeof row.fair === "number") vals.push(row.fair + (row.u ?? 0), row.fair - (row.u ?? 0));
-  for (const v of [row.ourBid, row.ourAsk, cancelledMark(row, nowMs)?.price, ...(row.held ?? []).map((x) => x.price), ...otherMarks(row).shown.map((o) => o.price)]) if (typeof v === "number") vals.push(v);
+  const book = row.hasBook ? [row.venueBid, row.venueAsk] : [];
+  const seeds = otherMarks(row).shown.filter((o) => o.seed).map((o) => o.price);
+  for (const v of [row.ourBid, row.ourAsk, cancelledMark(row, nowMs)?.price, ...(row.held ?? []).map((x) => x.price), ...book, ...seeds]) if (typeof v === "number") vals.push(v);
   if (!vals.length) return [0, 100];
-  let lo = Math.max(0, Math.floor(Math.min(...vals) - 3));
-  let hi = Math.min(100, Math.ceil(Math.max(...vals) + 3));
-  if (hi - lo < 10) { const mid = (hi + lo) / 2; lo = Math.max(0, Math.round(mid - 5)); hi = Math.min(100, lo + 10); lo = Math.max(0, hi - 10); }
+  let lo = Math.max(0, Math.floor((Math.min(...vals) - RANGE_STEP) / RANGE_STEP) * RANGE_STEP);
+  let hi = Math.min(100, Math.ceil((Math.max(...vals) + RANGE_STEP) / RANGE_STEP) * RANGE_STEP);
+  if (hi - lo < 10) { hi = Math.min(100, lo + 10); lo = Math.max(0, hi - 10); }
   return [lo, hi];
 }
 
@@ -123,7 +128,7 @@ function ladderMarks(row, [lo, hi], W = LW, nowMs = Date.now()) {
   const cm = cancelledMark(row, nowMs);
   if (cm) add("cancelled", cm.price, `${cm.side} ${cents(cm.price)} cancelled${cm.age ? ` ${cm.age}` : ""}`);
   // Other traders' orders and the Seed are dots without labels (their detail is in the hover). Only the best bid and the best ask carry a label.
-  const shown = otherMarks(row).shown;
+  const shown = otherMarks(row).shown.filter((g) => g.price >= lo && g.price <= hi); // an order outside the axis is counted in the note, not drawn on the edge
   const labelled = new Set();
   for (const side of ["bid", "ask"]) {
     const bestPrice = side === "bid" ? row.venueBid : row.venueAsk;
@@ -153,7 +158,7 @@ export function ladderZones(lo, hi) {
 }
 export const ZONE_TEXT = `Prism accepts orders only from ${TICK_BAND[0]}c to ${TICK_BAND[1]}c`;
 
-const tickStep = (range) => [1, 2, 5, 10, 20, 25].find((st) => range / st <= 7) ?? 25;
+const tickStep = (range, most = 7) => [1, 2, 5, 10, 20, 25].find((st) => range / st <= most) ?? 25; // the wide drawing has room for a tick every 5c
 
 // `wide` draws on a 1100-unit axis for a card that spans the page; the text keeps its size, so the marks spread out.
 export const LADDER_W = 480, LADDER_W_WIDE = 1100;
@@ -167,7 +172,7 @@ export function ladderSvg(row, { auto = false, wide = false, nowMs = Date.now() 
   for (const m of marks.filter((k) => k.kind === "band")) g.push(s("rect", { class: "ld-band", x: m.x, y: top, width: Math.max(1, m.x2 - m.x), height: axisY - top }));
   for (const [a, b] of ladderZones(lo, hi)) g.push(s("rect", { class: "ld-zone", x: x(a), y: top, width: Math.max(1, x(b) - x(a)), height: axisY - top }, s("title", {}, ZONE_TEXT)));
   g.push(s("line", { class: "ld-axis", x1: PAD, x2: LW - PAD, y1: axisY, y2: axisY }));
-  const st = tickStep(hi - lo);
+  const st = tickStep(hi - lo, wide ? 14 : 7);
   for (let t = Math.ceil(lo / st) * st; t <= hi; t += st) {
     g.push(s("line", { class: "ld-tick", x1: x(t), x2: x(t), y1: axisY, y2: axisY + 5 }));
     g.push(s("text", { class: "ld-tl", x: x(t), y: axisY + 20, "text-anchor": "middle" }, `${t}c`));
@@ -210,11 +215,16 @@ export function ladderView(row, { auto = false, wide = false, nowMs = Date.now()
     const why = plainReason({ code: hd.code });
     return why ? h("p", { class: "ld-note" }, `${hd.side ? `${hd.side} ` : ""}held: ${why}`) : null;
   });
-  const others = otherMarks(row);
-  const has = (side, seed) => others.shown.some((g) => g.side === side && g.seed === seed);
   const [zlo, zhi] = ladderRange(row, auto, nowMs);
+  const others = otherMarks(row);
+  const outside = others.shown.filter((g) => g.price < zlo || g.price > zhi);
+  others.shown = others.shown.filter((g) => !outside.includes(g));
+  const outN = outside.reduce((a, g) => a + g.n, 0), outUsd = r2(outside.reduce((a, g) => a + g.usd, 0));
+  const has = (side, seed) => others.shown.some((g) => g.side === side && g.seed === seed);
   const legend = [...LEGEND, ...(ladderZones(zlo, zhi).length ? [["zone", ZONE_TEXT]] : []), ...(has("bid", false) ? [["ring", "other traders\u2019 bids (ring)"]] : []), ...(has("ask", false) ? [["diamond", "other traders\u2019 asks (diamond)"]] : []), ...(others.shown.some((g) => g.side === "order" && !g.seed) ? [["square", "other traders\u2019 orders, side unknown (square)"]] : [])];
-  const more = others.hiddenN ? h("p", { class: "ld-note" }, `+${others.hiddenN} more orders of other traders (not ours), farther from the fair price (USD ${usdText(others.hiddenUsd)})`) : null;
+  const moreN = others.hiddenN + outN, moreUsd = r2(others.hiddenUsd + outUsd);
+  const why = outN && others.hiddenN ? "outside this price range or farther from the fair price" : outN ? "outside this price range" : "farther from the fair price";
+  const more = moreN ? h("p", { class: "ld-note" }, `+${moreN} more orders of other traders (not ours), ${why} (USD ${usdText(moreUsd)})`) : null;
   return h("div", { class: "ld" },
     h("p", { class: "ld-line small" }, ladderLine(row, auto, nowMs)),
     ...(wide ? [withClass(ladderSvg(row, { auto, wide: true, nowMs }), "ld-wide"), withClass(ladderSvg(row, { auto, nowMs }), "ld-narrow")] : [ladderSvg(row, { auto, nowMs })]),

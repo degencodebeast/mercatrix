@@ -33,7 +33,7 @@ test("1c: other traders' orders at one price and side sum into one mark: count a
   for (const g of r.shown) assert.equal(g.usd, usdOf(foreign, Math.round(g.price * 10000), g.seed), `${g.side} ${g.price}`);
   // M8: another trader's orders carry no label; the sum is in the dot's hover
   assert.ok(!labels(C.ladderView(row(), { auto: true })).some((l) => /3 bids/.test(l)));
-  assert.ok(titles(C.ladderView(row(), { auto: true })).includes("other traders: 3 bids at 41c, USD 12"));
+  assert.ok(titles(C.ladderView(row(), { auto: false })).includes("other traders: 3 bids at 41c, USD 12"));
 });
 
 test("1c: the Seed order is never merged into a non-Seed sum, even at the same price", () => {
@@ -64,7 +64,7 @@ test("1c: a cap keeps the marks nearest the fair price and says +N more as text"
   const far = Math.min(...r.hiddenDist ?? [Infinity]);
   const near = Math.max(...r.shown.map((g) => Math.abs(g.price - 55)));
   assert.ok(near <= far, "every shown mark is at least as near the fair price as every hidden one");
-  const text = textOf(C.ladderView(row(), { auto: true }));
+  const text = textOf(C.ladderView(row(), { auto: false }));
   assert.match(text, new RegExp(`\\+${r.hiddenN} more`));
   const mine = textOf(C.ladderView({ ...row(), foreign: foreign.slice(0, 3) }, { auto: true }));
   assert.ok(!/\+\d+ more/.test(mine), "no +N more when nothing is hidden");
@@ -139,7 +139,7 @@ test("M8: only our orders, the held and cancelled marks, the best bid and the be
   assert.ok(!l.some((x) => /give or take/.test(x)), "the band has no floating label: the chip carries it");
   assert.ok(l.some((x) => /^best bid 64c \(Seed\)$/.test(x)) && l.some((x) => /^best ask 66c · USD 8\.4$/.test(x)));
   // dots: one per shown group, each with its hover
-  let dots = 0; walk(C.ladderView(row(), { auto: true }), (n) => { if (/ld-ring/.test(n.attrs?.class ?? "")) dots++; });
+  let dots = 0; walk(C.ladderView(row(), { auto: false }), (n) => { if (/ld-ring/.test(n.attrs?.class ?? "")) dots++; });
   assert.ok(dots >= 8, `dots ${dots}`);
   assert.equal(labels(C.ladderView(row(), { auto: true })).filter((x) => /best (bid|ask)/.test(x)).length, 2);
 });
