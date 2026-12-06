@@ -608,6 +608,16 @@ export function holdingLine(status, cfgSummary, market) {
   return `holding: USD ${usd2(x)}${y === null ? "" : ` \u00b7 most it may hold: USD ${usd2(y)}`}`;
 }
 
+// The Hedera trading account an HCS-14 UAID names in its nativeId ("...;nativeId=hedera:mainnet:0.0.123"): { network, account }, or null.
+// A PAPER id ("uaid:paper:<run>") names no account, so it gives null.
+export function accountOfUaid(uaid) {
+  const m = /;nativeId=hedera:(mainnet|testnet):(\d+\.\d+\.\d+)(?:;|$)/.exec(String(uaid ?? ""));
+  return m ? { network: m[1], account: m[2] } : null;
+}
+
+// The network a mirror node URL names ("mainnet" or "testnet"); null when it names neither (an empty or custom URL): a default is not data.
+export const networkOfMirror = (url) => (/mainnet/i.test(url ?? "") ? "mainnet" : /testnet/i.test(url ?? "") ? "testnet" : null);
+
 export function ageText(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s}s`;

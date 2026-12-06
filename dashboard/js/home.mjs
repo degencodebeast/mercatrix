@@ -63,7 +63,7 @@ function view(data) {
             h("small", {}, `${i + 1} ${c.tag}`), c.step, c.result ? h("small", {}, `${MARK[c.status]} ${c.result}`) : null))))),
       renderRunPanel({ repoUrl: cfg.REPO_URL }),
       data.errors?.length ? h("p", { class: "small", style: "margin-top:14px" }, `Read problem: ${data.errors[0]}`) : null),
-    renderFooter({ cfg, run }));
+    renderFooter({ cfg, run, status: data.status }));
 }
 
 const app = document.getElementById("app");

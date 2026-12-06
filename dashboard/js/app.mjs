@@ -80,7 +80,7 @@ async function render() {
   else if (view === "receipts" && cardSeq !== null) content = ctx.selRec ? h("div", {}, h("p", { class: "small" }, link("#receipts", "All receipts")), renderReceipt(ctx, { detailOnly: false })) : h("p", { class: "banner", role: "status" }, "no such record");
   else if (view === "receipts") content = renderReceiptsList(ctx);
   else content = h("div", {}, renderBoard(ctx), renderAsk(ctx));
-  body.append(content, renderFooter({ cfg, run: ctx.run }));
+  body.append(content, renderFooter({ cfg, run: ctx.run, status: data.status }));
   const hdr = h("div", { class: "wrap" }, headerEl(ctx));
   lastKey = redrawKey(view, data, ctx.stale.stale);
   const sameView = drawnView === view;
