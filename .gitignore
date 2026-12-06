@@ -7,3 +7,6 @@ __pycache__/
 .hypothesis/
 .omc/
 *.conf
+.env
+.env.*
+!.env.example

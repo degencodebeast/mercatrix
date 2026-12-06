@@ -76,7 +76,8 @@ uv run python -m mercatrix.kit stop       # one stop request; the agent applies 
 ```
 
 - `kit init` writes `run/policy.toml` read-only (mode 0444) from the PAPER template. It never signs and never touches the chain.
-- Set `ANTHROPIC_API_KEY` to let the LLM read rules. Without it, every market is refused (fail closed).
+- Set `ANTHROPIC_API_KEY` to let the LLM read rules. Without it, every market is refused (fail closed). This is the safe setting, so a PAPER run without a key looks idle.
+- Every setting is listed in `.env.example`. Copy it to `.env` and fill it in. Git ignores `.env`, so never commit it.
 - `tests/test_kit_paper_smoke.py` runs `init` then `start` for 3 ticks with recorded feeds. The `init`, `status` and `stop` lines above were also run as written in a clean copy of the repository. `start` reads live public feeds, so it was not run in that dry run.
 - Docker route: `uv run python scripts/paper_smoke.py --port 8090` builds the image, starts both services, waits for 3 ticks and checks `GET /records`.
 
