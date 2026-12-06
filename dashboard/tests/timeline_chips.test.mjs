@@ -82,9 +82,9 @@ test("A4: the chip says SEED BID 64c for the Seed's order, BEST BID 64c for anot
 });
 
 test("A4: the old grey venue line and its edge text are gone from the wide drawing (they touched the rings); the narrow rows keep the words", () => {
-  assert.ok(!all(drawV(), (n) => n.tag === "text").map(textOf).some((t) => /^venue best bid/.test(t)));
+  assert.ok(!all(drawV(), (n) => n.tag === "text").map(textOf).some((t) => /^Prism best buy offer/.test(t)));
   const narrow = all(drawV({ narrow: true }), (n) => n.tag === "text").map(textOf);
-  assert.ok(narrow.some((t) => /^venue best bid 64c \(seed\)/.test(t)));
+  assert.ok(narrow.some((t) => /^Prism best buy offer: 64c \(Seed\)/.test(t)));
 });
 
 test("A4: no ring or chip covers any text", () => {

@@ -565,7 +565,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     obst.push({ x: ox, y: cy, w: R - 4 - ox, h: CHIP_H });
   }
   if (typeof venue?.venueBid === "number") {
-    const venueWord = `venue best bid ${cents(venue.venueBid)}${venue.seed ? " (seed)" : ""}${venue.stale ? ` as of ${venue.asOf}` : ""}`;
+    const venueWord = `Prism best buy offer: ${cents(venue.venueBid)}${venue.seed ? " (Seed)" : ""}${venue.stale ? ` as of ${venue.asOf}` : ""}`;
     const series = (opts.venueSeries ?? [{ ms: nowMs, price: venue.venueBid, seed: venue.seed }]).filter((q) => q.ms >= t0 && q.ms <= nowMs);
     if (narrow || !series.length) edge.push({ y: y(venue.venueBid) + 4, text: venueWord });
     else {
@@ -585,7 +585,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
       obst.push({ x: R - 12 - ow, y: y(own[own.length - 1].price) - 22, w: ow, h: 12 });
     }
   }
-  edge.push({ y: B - 2, text: `venue best ask: ${typeof venue?.venueAsk === "number" ? cents(venue.venueAsk) : "none"}` });
+  edge.push({ y: B - 2, text: `Prism best sell offer: ${typeof venue?.venueAsk === "number" ? cents(venue.venueAsk) : "none"}` });
   if (lastF) edge.push({ y: y(lastF.f) + 4, text: `FAIR ${cents(lastF.f)}${lastF.u !== undefined ? ` ± ${cents(lastF.u)}` : ""}`, style: "fill:var(--fair);font-weight:700", chip: true });
   // marks under the axis: "start" and "you opened the page", in lanes so their words never meet
   const axMarks = axisMarks({ t0, nowMs, openedMs: opts.openedMs, startMs: opts.startMs });

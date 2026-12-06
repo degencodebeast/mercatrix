@@ -171,7 +171,7 @@ test("390: a narrow drawing fits the width, with the edge facts under the axis; 
   assert.match(nar.attrs.viewBox, /^0 0 440 /);
   assert.match(wideSvg.attrs.viewBox, /^0 0 1000 /);
   const rows = []; walk(nar, (n) => { if (n.tag === "text" && n.attrs.class === "tl-edgerow") rows.push(textOf(n)); });
-  assert.ok(rows.some((r) => /^FAIR /.test(r)) || rows.some((r) => /venue best/.test(r)), rows.join("|"));
+  assert.ok(rows.some((r) => /^FAIR /.test(r)) || rows.some((r) => /Prism best/.test(r)), rows.join("|"));
 });
 
 test("height: the drawing is trimmed to its content (the reading no longer needs a line under the axis)", () => {

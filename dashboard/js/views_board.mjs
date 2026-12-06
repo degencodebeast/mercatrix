@@ -13,7 +13,9 @@ export function ticker(title, id) {
   const t = String(title ?? "");
   for (const k of TICKERS) if (new RegExp(`\\b${k}\\b`, "i").test(t)) return k;
   if (/bitcoin/i.test(t)) return "BTC";
-  return shortMarket(id).slice(0, 4).toUpperCase();
+  if (/federal reserve|fomc/i.test(t)) return "FED";
+  const word = /\b[A-Z][A-Za-z]{2,}\b/.exec(t.replace(/^Will (the )?/i, ""));
+  return word ? word[0].slice(0, 5).toUpperCase() : shortMarket(id).slice(0, 4).toUpperCase();
 }
 
 // The record of the decision before `d` in the same market, to tell how a reprice moved.
