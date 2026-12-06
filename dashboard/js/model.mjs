@@ -574,7 +574,21 @@ export function safetyRows(rec, cfg, status) {
   const num = (x) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : null);
   const rows = [];
   const hc = heldCheck(rec);
-  if (hc) rows.push({ mark: "held", label: hc.name, res: hc.did, title: hc.reason });
+  const held = heldOf(rec)[0] ?? null;
+  // a check of step 4 other than the two below that held this decision
+  if (hc && hc.code !== "would_cross" && hc.code !== "outside_tick_band") rows.push({ mark: "held", label: hc.name, res: hc.did, title: hc.reason });
+  // "Must not be taken at once": passed unless the record is a would_cross hold; the held price is the record's own, when it carries one
+  const wc = hc?.code === "would_cross";
+  rows.push({ mark: wc ? "held" : "ok", label: "Must not be taken at once",
+    res: wc ? `held: ${held?.side ?? hc.side ?? "order"}${typeof held?.price === "number" ? ` ${cents(held.price)}` : ""}` : "passed", ...(wc ? { title: hc.reason } : {}) });
+  // "Prices Prism allows, 5c to 95c": the venue's band (the ladder's constant); passed unless the record is an outside_tick_band hold. Numbers are the record's own.
+  const tb = hc?.code === "outside_tick_band";
+  const own = [["bid", rec?.b], ["ask", rec?.a]].filter(([, v]) => typeof v === "number");
+  const inBand = (v) => v >= TICK_BAND[0] && v <= TICK_BAND[1];
+  const outside = !tb && own.some(([, v]) => !inBand(v));
+  rows.push({ mark: tb ? "held" : outside ? "over" : "ok", label: `Prices Prism allows, ${TICK_BAND[0]}c to ${TICK_BAND[1]}c`,
+    res: tb ? (typeof rec?.f === "number" ? `held: fair ${cents(rec.f)} is outside` : "held") : outside ? `outside: ${own.filter(([, v]) => !inBand(v)).map(([s, v]) => `${s} ${cents(v)}`).join(", ")}`
+      : own.length ? `${own.map(([s, v]) => `${s} ${cents(v)}`).join(", ")} inside` : "passed", ...(tb ? { title: hc.reason } : {}) });
   if (num(cfg?.inv) !== null) rows.push({ mark: "limit", label: "Most it may hold per market", res: `under USD ${usd2(cfg.inv)}` });
   if (num(cfg?.cap) !== null) {
     const used = num(status?.capital_used_usd);

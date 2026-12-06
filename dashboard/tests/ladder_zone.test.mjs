@@ -16,10 +16,14 @@ test("the dashboard's price band equals the agent's (strategy.py BAND_LO and BAN
   assert.deepEqual(M.TICK_BAND, [Math.round(Number(lo[1]) * 100), Math.round(Number(hi[1]) * 100)]);
 });
 
-test("the band constant is used by the ladder only: no Policy row and no receipt row names it", () => {
-  for (const f of ["views_panels.mjs", "views_verify.mjs", "header.mjs", "home.mjs"]) assert.ok(!/TICK_BAND|5c to 95c/.test(readFileSync(new URL(`../js/${f}`, import.meta.url), "utf8")), f);
+test("the band constant is shared by the ladder and the receipt's safety rows (model.mjs); the Policy, verify, header and home views do not use it", () => {
+  for (const f of ["views_panels.mjs", "views_verify.mjs", "header.mjs", "home.mjs", "footer.mjs"]) assert.ok(!/TICK_BAND|5c to 95c/.test(readFileSync(new URL(`../js/${f}`, import.meta.url), "utf8")), f);
   const vb = readFileSync(new URL("../js/views_board.mjs", import.meta.url), "utf8");
-  assert.ok(!/TICK_BAND/.test(vb));
+  assert.ok(!/TICK_BAND/.test(vb), "the receipt reads it through model.mjs safetyRows, not by itself");
+  assert.ok(/TICK_BAND/.test(readFileSync(new URL("../js/charts.mjs", import.meta.url), "utf8")));
+  assert.ok(/TICK_BAND\[0\]/.test(readFileSync(new URL("../js/model.mjs", import.meta.url), "utf8")));
+  // the Policy view lists no row for the band (it is the venue's rule, not a Policy setting)
+  assert.ok(!/outside_tick_band|tick band/i.test(readFileSync(new URL("../js/views_panels.mjs", import.meta.url), "utf8").split("POLICY_ROWS")[1] ?? ""));
 });
 
 const row = (fair, over = {}) => ({ market: "mA", title: "T", fair, u: 1, ourBid: null, ourAsk: null, foreign: [], held: [], hasBook: true, venueBid: null, venueAsk: null, ...over });

@@ -42,7 +42,8 @@ test("M10: Rules and price | Safety checks, then Recorded locally (PAPER) or On 
 
 test("M10: safety rows come from the config record and the newest status, rounded and labelled with the status age", () => {
   const t = textOf(receipt(2));
-  assert.match(t, /Waiting orders only\s*held the ask/);
+  assert.match(t, /Must not be taken at once\s*held: ask/);
+  assert.match(t, /Prices Prism allows, 5c to 95c\s*bid 39c inside/);
   assert.match(t, /Most it may hold per market\s*under USD 1\.00/);
   assert.match(t, /Money in use\s*USD 2\.50 of 4\.00/);
   assert.match(t, /Loss limit per day\s*USD 0\.75 lost of 3\.00/);
@@ -50,19 +51,18 @@ test("M10: safety rows come from the config record and the newest status, rounde
   const other = textOf(receipt(2, { st: status({ capital_used_usd: 0.1 + 0.2, loss_today_usd: 1 / 3 }), cfg: { ...CFG, cap: 9, inv: 2.5, dls: 7 } }));
   for (const w of ["USD 0.30 of 9.00", "USD 0.33 lost of 7.00", "under USD 2.50"]) assert.ok(other.includes(w), w);
   const rowsOf = M.safetyRows({ k: "hold", code: "would_cross" }, CFG, status());
-  assert.deepEqual(rowsOf.map((r) => r.mark), ["held", "limit", "ok", "ok"]);
+  assert.deepEqual(rowsOf.map((r) => r.mark), ["held", "ok", "limit", "ok", "ok"]);
   assert.equal(M.safetyRows({ k: "quote" }, CFG, status({ capital_used_usd: 5 })).find((r) => r.label === "Money in use").mark, "over");
 });
 
-test("M10: a value the sources lack leaves its number out (no status, a negative, a missing config limit); no tick-band row", () => {
+test("M10: a value the sources lack leaves its number out (no status, a negative, a missing config limit); the band row is the venue's own rule", () => {
   const none = textOf(receipt(4, { st: null }));
   assert.match(none, /Money in use\s*limit USD 4\.00/);
   assert.ok(!/status \d+ s old/.test(none) && !/lost of/.test(none));
   const neg = M.safetyRows({ k: "quote" }, CFG, status({ capital_used_usd: -1, loss_today_usd: -2 }));
-  assert.ok(neg.every((r) => r.mark === "limit" || r.label === "Most it may hold per market"));
-  assert.deepEqual(M.safetyRows({ k: "quote" }, { mode: "PAPER" }, status()), []);
+  assert.deepEqual(neg.filter((r) => /Money|Loss/.test(r.label)).map((r) => r.mark), ["limit", "limit"], "a negative amount leaves the number out");
+  assert.deepEqual(M.safetyRows({ k: "quote" }, { mode: "PAPER" }, status()).map((r) => r.label), ["Must not be taken at once", "Prices Prism allows, 5c to 95c"], "the two record checks need no config limit");
   assert.match(textOf(receipt(4, { cfg: { mode: "PAPER" } })), /No limits in the config record/);
-  assert.ok(!/5c to 95c|Prices Prism allows/.test(textOf(receipt(2))), "the price band is a code constant, not read from data");
 });
 
 test("M10: the safety-check row of a held decision is the check named in plain words; other holds name none", () => {
@@ -150,4 +150,35 @@ test("standalone: #receipts=<seq> and /receipts/<seq> open one receipt; #receipt
   assert.equal(M.parseLocation("/receipts", "").card, undefined);
   const vercel = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
   assert.ok(vercel.rewrites.some((w) => w.source === "/receipts/:seq" && w.destination === "/board"));
+});
+
+test("M10 rows: 'Must not be taken at once' passes unless the record is a would_cross hold, with the record's own price; values only from the record", () => {
+  const row = (rec) => M.safetyRows(rec, CFG, status()).find((r) => r.label === "Must not be taken at once");
+  assert.deepEqual([row({ k: "quote", b: 38, code: "quote" }).mark, row({ k: "quote", b: 38, code: "quote" }).res], ["ok", "passed"]);
+  const wc = row({ k: "hold", code: "would_cross", a: 9.5, why: "x; ask held: would_cross" });
+  assert.deepEqual([wc.mark, wc.res], ["held", "held: ask 9.5c"]);
+  assert.equal(row({ k: "hold", code: "would_cross" }).res, "held: order", "a whole-pair hold with no side and no price says only that");
+  assert.equal(row({ k: "quote", b: 39, code: "one_sided_would_cross", why: "x; ask held: would_cross" }).res, "held: ask", "the held side's price is not on the record: none is invented");
+  assert.equal(row({ k: "hold", code: "bad_tick" }).mark, "ok", "another check held it: this one passed");
+});
+
+test("M10 rows: 'Prices Prism allows, 5c to 95c' uses the shared constant; held only for outside_tick_band; numbers are the record's", () => {
+  const row = (rec) => M.safetyRows(rec, CFG, status()).find((r) => /^Prices Prism allows/.test(r.label));
+  assert.equal(row({ k: "quote" }).label, `Prices Prism allows, ${M.TICK_BAND[0]}c to ${M.TICK_BAND[1]}c`);
+  assert.deepEqual([row({ k: "quote", b: 38, a: 42 }).mark, row({ k: "quote", b: 38, a: 42 }).res], ["ok", "bid 38c, ask 42c inside"]);
+  assert.equal(row({ k: "quote", a: 9.5 }).res, "ask 9.5c inside");
+  assert.equal(row({ k: "hold", code: "no_fair_price" }).res, "passed", "no price on the record: only 'passed'");
+  const held = row({ k: "hold", code: "outside_tick_band", f: 3, why: "x; bid held: outside_tick_band" });
+  assert.deepEqual([held.mark, held.res], ["held", "held: fair 3c is outside"]);
+  assert.equal(row({ k: "hold", code: "outside_tick_band" }).res, "held");
+  const bad = row({ k: "quote", b: 2, code: "quote" });
+  assert.deepEqual([bad.mark, bad.res], ["over", "outside: bid 2c"], "a price outside the band on a record that was not held is shown as outside, not passed");
+  assert.equal(M.safetyRows({ k: "hold", code: "would_cross" }, CFG, status()).filter((r) => r.mark === "held").length, 1, "one held row, not two");
+  assert.equal(M.safetyRows({ k: "hold", code: "bad_tick" }, CFG, status())[0].label, "Price grid", "another step-4 check keeps its own held row");
+});
+
+test("M10 rows: in the receipt the five rows read in the design's order", () => {
+  const t = textOf(receipt(2));
+  const order = ["Must not be taken at once", "Prices Prism allows, 5c to 95c", "Most it may hold per market", "Money in use", "Loss limit per day"].map((k) => t.indexOf(k));
+  assert.ok(order.every((i) => i >= 0) && order.every((i, k) => k === 0 || i > order[k - 1]), order.join(","));
 });
