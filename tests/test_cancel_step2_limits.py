@@ -237,3 +237,22 @@ def test_canary_stops_on_the_sixth_not_yet(tmp_path: Path, no_network: None) -> 
                    out=lines.append, now=NOW, sleep=lambda s: None)
     text = "\n".join(lines)
     assert len(fake.cancels) == 6 and "cancel stopped:" in text and "not confirmed on-chain after 6 sends" in text
+
+
+def test_a_hard_ceiling_of_twelve_step2_sends_for_any_status_then_one_halt(no_network: None) -> None:
+    from mercatrix.venue.prism_orders import STEP2_SEND_MAX
+
+    assert STEP2_SEND_MAX == 12
+    fake, orders, x = _placed(FakeChain())
+    fake.fail_next[w.CANCEL_INTENT] = [503] * 40  # UNKNOWN every time: no other rule ever stops it
+    for _ in range(STEP2_SEND_MAX):
+        assert orders.cancel(x).status == "UNKNOWN" and orders.take_halts() == []
+    assert fake.requests.count(w.CANCEL_INTENT) == 12
+    last = orders.cancel(x)  # the 13th is not sent
+    assert last.reason == STEP2_REFUSED and fake.requests.count(w.CANCEL_INTENT) == 12
+    (halt,) = orders.take_halts()
+    assert "12 sends" in halt[1]
+    for _ in range(3):
+        orders.cancel(x)
+        assert orders.finish_cancel(x) is None
+    assert fake.requests.count(w.CANCEL_INTENT) == 12 and orders.take_halts() == []  # one HALT in all

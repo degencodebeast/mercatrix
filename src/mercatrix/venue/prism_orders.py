@@ -68,6 +68,7 @@ STEP2_REFUSED = "stopped: cancel step 2 was refused; not re-sent"
 STEP1_LIMIT = "stopped: cancel step 1 was sent twice; not sent again"
 MIRROR_MIN_GAP_S = 5.0  # the tick poll reads the mirror for one intent at most this often
 STEP2_NOTYET_MAX = 6  # step-2 sends per intent while Prism answers NOT-YET, then a HALT
+STEP2_SEND_MAX = 12  # a hard ceiling of step-2 sends per intent, whatever the replies were
 STEP1_MAX = 2  # step-1 sends per intent (one re-send after an UNKNOWN, mirror checked first)
 
 
@@ -317,7 +318,10 @@ class PrismOrdersClient:
         return self._step2(intent, m)
 
     def _stop(self, intent: IntentId, reason: str, detail: str) -> SubmitResult:
-        """No further cancel send for this intent; the executor turns the detail into HALT reconcile_mismatch."""
+        """No further cancel send for this intent; the executor turns the detail into HALT reconcile_mismatch
+        (once per intent)."""
+        if intent in self._stopped:
+            return SubmitResult(intent=intent, tx=None, status="UNKNOWN", reason=self._stopped[intent])
         self._stopped[intent] = reason
         self._awaiting.pop(intent, None)
         self._notyet.pop(intent, None)
@@ -360,6 +364,9 @@ class PrismOrdersClient:
         on-chain"): re-sent by the tick poll, at most one per tick and STEP2_NOTYET_MAX in all, then a HALT. Any
         other refusal (an HTTP 4xx or a gRPC reject; not a std error such as "unknown order"): never re-sent, a HALT. 403 and 429 are the venue_refused
         flag's business (no second HALT here)."""
+        if self._step2_sends.get(intent, 0) >= STEP2_SEND_MAX:
+            return self._stop(intent, STEP2_REFUSED, f"cancel step 2 of {intent}: {STEP2_SEND_MAX} sends and the "
+                                                     "order has not left; not sent again")
         self._awaiting.pop(intent, None)
         self._notyet.pop(intent, None)
         n = self._step2_sends[intent] = self._step2_sends.get(intent, 0) + 1
