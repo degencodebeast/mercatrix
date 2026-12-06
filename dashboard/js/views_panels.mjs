@@ -246,7 +246,7 @@ const usd = (v) => `USD ${v}`;
 const secs = (v) => `${v} s`;
 const SOURCE_NAMES = { chainlink: "Chainlink", deribit: "Deribit", polymarket: "Polymarket", saucerswap: "SaucerSwap" };
 const parts = (o, names, fmt = String) => Object.entries(o).map(([k, v]) => `${names[k] ?? k} ${fmt(v, k)}`).join(" \u00b7 ");
-const POLICY_ROWS = [
+export const POLICY_ROWS = [
   ["mode", "Mode", (v) => String(v), "PAPER: simulated own orders. LIVE: real orders."],
   ["cap", "Money limit", usd, "The most it may use across all markets."],
   ["unit", "Order size", usd, "The size of one order."],

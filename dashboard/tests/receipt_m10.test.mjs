@@ -167,7 +167,8 @@ test("M10 rows: 'Prices Prism allows, 5c to 95c' uses the shared constant; held 
   assert.equal(row({ k: "quote" }).label, `Prices Prism allows, ${M.TICK_BAND[0]}c to ${M.TICK_BAND[1]}c`);
   assert.deepEqual([row({ k: "quote", b: 38, a: 42 }).mark, row({ k: "quote", b: 38, a: 42 }).res], ["ok", "bid 38c, ask 42c inside"]);
   assert.equal(row({ k: "quote", a: 9.5 }).res, "ask 9.5c inside");
-  assert.equal(row({ k: "hold", code: "no_fair_price" }).res, "passed", "no price on the record: only 'passed'");
+  assert.equal(row({ k: "hold", code: "resting" }).res, "no price in this record", "reached step 4, a record with no price: it says so, not a bare passed");
+  assert.equal(row({ k: "hold", code: "no_fair_price" }).res, "not reached", "stopped before the safety step");
   const held = row({ k: "hold", code: "outside_tick_band", f: 3, why: "x; bid held: outside_tick_band" });
   assert.deepEqual([held.mark, held.res], ["held", "held: fair 3c is outside"]);
   assert.equal(row({ k: "hold", code: "outside_tick_band" }).res, "held");
@@ -181,4 +182,32 @@ test("M10 rows: in the receipt the five rows read in the design's order", () => 
   const t = textOf(receipt(2));
   const order = ["Must not be taken at once", "Prices Prism allows, 5c to 95c", "Most it may hold per market", "Money in use", "Loss limit per day"].map((k) => t.indexOf(k));
   assert.ok(order.every((i) => i >= 0) && order.every((i, k) => k === 0 || i > order[k - 1]), order.join(","));
+});
+
+test("M10 rows: a decision that stopped before the safety step says 'not reached' on both check rows, as the Steps panel says for step 4", () => {
+  const two = (rec) => M.safetyRows(rec, CFG, status()).filter((r) => r.label === "Must not be taken at once" || /^Prices Prism allows/.test(r.label));
+  const cases = {
+    "a Seed hold": { k: "hold", code: "venue_seed" },
+    "no fair price": { k: "hold", code: "no_fair_price" },
+    "a Refuse": { k: "refuse", mc: "DIFFERENT" },
+    "a Pull": { k: "pull", code: "stale_reference" },
+    "a veto at the AI check": { k: "hold", code: "veto_hold" },
+  };
+  for (const [name, rec] of Object.entries(cases)) {
+    const status4 = M.pipelineFor(rec, 1)[3].status;
+    const rows = two(rec);
+    assert.equal(rows.length, 2, name);
+    if (status4 === "notreached") {
+      for (const r of rows) assert.deepEqual([r.mark, r.res], ["limit", "not reached"], `${name}: ${r.label}`);
+    } else {
+      for (const r of rows) assert.notEqual(r.res, "not reached", `${name} reached step 4 in the Steps panel, so the row is not 'not reached'`);
+    }
+  }
+  assert.equal(M.pipelineFor(cases["a Seed hold"], 1)[3].status, "notreached", "the case list really covers stops before step 4");
+  assert.equal(M.pipelineFor(cases["a Refuse"], 1)[3].status, "notreached");
+  assert.equal(M.pipelineFor(cases["a Pull"], 1)[3].status, "tripped", "a Pull trips the safety step itself: its rows are not 'not reached'");
+  // a decision that reached the step keeps its passed or held rows
+  assert.deepEqual(two({ k: "quote", b: 38, code: "quote" }).map((r) => r.mark), ["ok", "ok"]);
+  assert.deepEqual(two({ k: "hold", code: "would_cross" }).map((r) => r.mark), ["held", "ok"]);
+  assert.match(textOf(V.renderReceipt(ctxFor(3), { detailOnly: true })), /Must not be taken at once\s*held/);
 });

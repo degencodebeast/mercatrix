@@ -578,17 +578,21 @@ export function safetyRows(rec, cfg, status) {
   // a check of step 4 other than the two below that held this decision
   if (hc && hc.code !== "would_cross" && hc.code !== "outside_tick_band") rows.push({ mark: "held", label: hc.name, res: hc.did, title: hc.reason });
   // "Must not be taken at once": passed unless the record is a would_cross hold; the held price is the record's own, when it carries one
+  // A decision that stopped BEFORE the safety step (a Seed hold, a Refuse, a Pull, no fair price) never reached these two checks: the same step-4 status
+  // as the Steps panel decides, so the rows say "not reached" and not "passed".
+  const reached = pipelineFor(rec ?? {}, 0)[3].status !== "notreached";
   const wc = hc?.code === "would_cross";
-  rows.push({ mark: wc ? "held" : "ok", label: "Must not be taken at once",
+  rows.push(!reached ? { mark: "limit", label: "Must not be taken at once", res: "not reached" } : { mark: wc ? "held" : "ok", label: "Must not be taken at once",
     res: wc ? `held: ${held?.side ?? hc.side ?? "order"}${typeof held?.price === "number" ? ` ${cents(held.price)}` : ""}` : "passed", ...(wc ? { title: hc.reason } : {}) });
   // "Prices Prism allows, 5c to 95c": the venue's band (the ladder's constant); passed unless the record is an outside_tick_band hold. Numbers are the record's own.
   const tb = hc?.code === "outside_tick_band";
   const own = [["bid", rec?.b], ["ask", rec?.a]].filter(([, v]) => typeof v === "number");
   const inBand = (v) => v >= TICK_BAND[0] && v <= TICK_BAND[1];
   const outside = !tb && own.some(([, v]) => !inBand(v));
-  rows.push({ mark: tb ? "held" : outside ? "over" : "ok", label: `Prices Prism allows, ${TICK_BAND[0]}c to ${TICK_BAND[1]}c`,
+  const bandLabel = `Prices Prism allows, ${TICK_BAND[0]}c to ${TICK_BAND[1]}c`;
+  rows.push(!reached ? { mark: "limit", label: bandLabel, res: "not reached" } : { mark: tb ? "held" : outside ? "over" : "ok", label: bandLabel,
     res: tb ? (typeof rec?.f === "number" ? `held: fair ${cents(rec.f)} is outside` : "held") : outside ? `outside: ${own.filter(([, v]) => !inBand(v)).map(([s, v]) => `${s} ${cents(v)}`).join(", ")}`
-      : own.length ? `${own.map(([s, v]) => `${s} ${cents(v)}`).join(", ")} inside` : "passed", ...(tb ? { title: hc.reason } : {}) });
+        : own.length ? `${own.map(([s, v]) => `${s} ${cents(v)}`).join(", ")} inside` : "no price in this record", ...(tb ? { title: hc.reason } : {}) });
   if (num(cfg?.inv) !== null) rows.push({ mark: "limit", label: "Most it may hold per market", res: `under USD ${usd2(cfg.inv)}` });
   if (num(cfg?.cap) !== null) {
     const used = num(status?.capital_used_usd);
