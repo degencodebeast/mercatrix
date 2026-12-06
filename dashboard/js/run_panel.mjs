@@ -28,9 +28,12 @@ function row({ cmd, note, warn }, copyText) {
     warn ? h("p", { class: "small run-warn" }, note) : null);
 }
 
-export function renderRunPanel({ copyText = defaultCopy } = {}) {
-  return h("section", { class: "run-panel", "aria-label": "Run your own agent" },
-    h("div", { class: "label" }, "Run your own agent"),
-    h("p", { class: "small run-intro" }, "PAPER mode: live market books, simulated own orders, a local log, no key. Same commands as the README."),
+// A foldable panel (details, closed at first, no script). The README link shows only when the build names a repo.
+export function renderRunPanel({ copyText = defaultCopy, repoUrl = "" } = {}) {
+  const base = String(repoUrl ?? "").replace(/\/+$/, "");
+  return h("details", { class: "run-panel", "aria-label": "Run your own agent" },
+    h("summary", { class: "label" }, "Run your own agent"),
+    h("p", { class: "small run-intro" }, "Mercatrix is an open-source market maker for Prism. PAPER mode: live market books, simulated own orders, a local log, no key. Same commands as the README."),
+    base ? h("p", { class: "small run-readme" }, h("a", { href: `${base}#run-your-own-paper`, rel: "noopener" }, "README: Run your own (PAPER)")) : null,
     h("ol", { class: "run-list" }, COMMANDS.map((c) => row(c, copyText))));
 }

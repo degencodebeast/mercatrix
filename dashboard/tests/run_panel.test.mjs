@@ -94,3 +94,23 @@ test("the approve warning shows at every width: own line, not in the .run-note c
   assert.doesNotMatch(css, /\.run-warn[^{]*\{[^}]*max-width/);
   assert.match(css, /\.run-warn\s*\{[^}]*flex:\s*0 0 100%/);
 });
+
+test("31: the panel folds (details, closed by default), says what Mercatrix is, keeps the 6 commands", () => {
+  const el = P.renderRunPanel({ copyText: async () => {} });
+  assert.equal(el.tag, "details");
+  assert.equal(el.attrs.open, undefined, "closed by default");
+  const kids = el.children.map((c) => c.tag);
+  assert.equal(kids[0], "summary");
+  const text = textOf(el);
+  assert.ok(text.includes("an open-source market maker for Prism"));
+  assert.ok(!text.includes("Prism's"));
+  for (const sub of ["kit init", "kit start", "kit status", "kit stop", "ops approve", "ops canary"]) assert.ok(P.COMMANDS.some((c) => c.cmd.includes(sub)), sub);
+  assert.equal(P.COMMANDS.length, 11);
+});
+
+test("31: the README link shows with a repo URL and is hidden without one", () => {
+  const links = (el) => { const out = []; walk(el, (n) => { if (n.tag === "a") out.push(n.attrs.href); }); return out; };
+  assert.deepEqual(links(P.renderRunPanel({ repoUrl: "https://example.test/org/repo/" })), ["https://example.test/org/repo#run-your-own-paper"]);
+  assert.deepEqual(links(P.renderRunPanel({ repoUrl: "" })), []);
+  assert.deepEqual(links(P.renderRunPanel({})), []);
+});

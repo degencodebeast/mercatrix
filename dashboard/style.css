@@ -258,6 +258,9 @@ table.t td.mono, table.t td.nw { white-space: nowrap; overflow-wrap: normal; }
 .rc-head .copy { display: flex; flex-direction: column; align-items: flex-end; }
 .home .cta { margin-bottom: 16px; }
 .run-panel { margin-top: 12px; border-top: 2px solid var(--ink); padding-top: 8px; }
+.run-panel > summary { cursor: pointer; }
+.run-panel > summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.run-readme { margin: 0 0 6px; }
 .run-intro { margin: 4px 0 6px; color: var(--ink2); }
 .run-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 28px; }
 .run-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding: 2px 0; border-bottom: 1px solid var(--rule); }
