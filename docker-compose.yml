@@ -30,8 +30,8 @@ services:
     pids_limit: 128
     environment:
       POLICY_PATH: ${POLICY_PATH:-/app/policy/policy.paper.toml}
-      STORE_PATH: /data/store.db
-      JSONL_PATH: /data/records.jsonl
+      STORE_PATH: ${STORE_PATH:-/data/store.db}
+      JSONL_PATH: ${JSONL_PATH:-/data/records.jsonl}
       HEDERA_NETWORK: ${HEDERA_NETWORK:-testnet}
       MIRROR_BASE_URL: ${MIRROR_BASE_URL:-https://testnet.mirrornode.hedera.com}
       HEDERA_ACCOUNT_ID: ${HEDERA_ACCOUNT_ID:?set HEDERA_ACCOUNT_ID}
@@ -54,8 +54,8 @@ services:
       - agent
     environment:
       POLICY_PATH: ${POLICY_PATH:-/app/policy/policy.paper.toml}
-      STORE_PATH: /data/store.db
-      JSONL_PATH: /data/records.jsonl
+      STORE_PATH: ${STORE_PATH:-/data/store.db}
+      JSONL_PATH: ${JSONL_PATH:-/data/records.jsonl}
       HEDERA_NETWORK: ${HEDERA_NETWORK:-testnet}
       MIRROR_BASE_URL: ${MIRROR_BASE_URL:-https://testnet.mirrornode.hedera.com}
       CORS_ORIGIN: ${CORS_ORIGIN:?set CORS_ORIGIN to the dashboard origin}

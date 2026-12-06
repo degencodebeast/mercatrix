@@ -89,3 +89,20 @@ def test_operator_key_marked_live_only() -> None:
 def test_agent_passes_ens_name_with_empty_default() -> None:
     assert re.search(r"ENS_NAME:\s*\$\{ENS_NAME:-\}", _service("agent"))  # optional: PAPER and LIVE start without it
     assert "ENS_NAME" not in _service("web")  # chain role only (runtime.py)
+
+
+def test_store_and_jsonl_paths_come_from_env_with_todays_defaults() -> None:
+    """Ticket 33: both services read STORE_PATH and JSONL_PATH from the environment (a fresh log for a new run needs
+    no file edit); with no variable set the values are the ones the file held before."""
+    forms = {"STORE_PATH": "${STORE_PATH:-/data/store.db}", "JSONL_PATH": "${JSONL_PATH:-/data/records.jsonl}"}
+    for name in ("agent", "web"):
+        s = _service(name)
+        for key, form in forms.items():
+            assert re.findall(rf"^\s+{key}: (.+)$", s, re.MULTILINE) == [form], (name, key)
+    for key, form in forms.items():
+        assert COMPOSE.count(f"{key}: {form}") == 2  # exactly the two services, no other path line
+        default = re.fullmatch(r"\$\{(\w+):-(.+)\}", form)
+        assert default is not None and default.group(1) == key
+    # no variable set: the defaults equal the former hard-coded values
+    assert re.findall(r"^\s+(?:STORE|JSONL)_PATH: .*:-(.+)\}$", COMPOSE, re.MULTILINE) == (
+        ["/data/store.db", "/data/records.jsonl"] * 2)
