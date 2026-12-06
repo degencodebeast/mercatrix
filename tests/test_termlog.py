@@ -113,3 +113,55 @@ def test_closed_stdout_does_not_stop_the_agent(tmp_path: Path, no_network: None,
     closed.close()
     with pytest.raises(ValueError):
         TermPrinter(closed, True, False)(b'{"k":"hold"}', 0)  # the agent guard catches this one
+
+
+def _count_last_sequence(tmp_path: Path, printer: Any) -> tuple[int, list[int], list[Any]]:
+    from datetime import timedelta
+
+    tmp_path.mkdir(exist_ok=True)
+    got: list[int] = []
+    with pytest.MonkeyPatch.context() as mp:
+        ag = _agent(tmp_path, mp, [_hold("would_cross")], _SpyEx())
+        ag.log._gate._every = timedelta(hours=1)  # type: ignore[attr-defined]  # the R50 Hold filter on
+        calls: list[int] = []
+        real = ag.log.last_sequence
+
+        def counted() -> int | None:
+            calls.append(1)
+            return real()
+
+        ag.log.last_sequence = counted  # type: ignore[method-assign]
+        ag.line_printer = printer(got) if printer else None
+        out = [ag.tick(NOW), ag.tick(NOW)]  # the second Hold is filtered: SUCCESS, same sequence
+    return len(calls), got, out
+
+
+def test_print_makes_no_extra_log_call_and_filtered_hold_prints_nothing(tmp_path: Path, no_network: None) -> None:
+    """The print path reads only the receipt: the same `last_sequence` calls as with no printer (LIVE reads the
+    mirror when it is unset), the same decisions, and the filtered Hold prints nothing."""
+    base_calls, _, base_out = _count_last_sequence(tmp_path / "a", None)
+    calls, got, out = _count_last_sequence(tmp_path / "b", lambda got: lambda raw, seq: got.append(seq))
+    assert calls == base_calls
+    assert out == base_out
+    assert len(got) == 1
+
+
+@pytest.mark.parametrize("make", ["hcs", "jsonl"])
+def test_filtered_hold_returns_success_with_the_last_written_sequence(make: str, tmp_path: Path) -> None:
+    """Pins what the print guard relies on: a Hold the R50 filter drops returns SUCCESS and the sequence of the last
+    written record, so the guard (same sequence as the last print) prints nothing."""
+    from datetime import UTC, datetime, timedelta
+
+    from test_hcslog import TOPIC, UAID, _hold
+
+    from mercatrix.hcslog import HcsLog, JsonlLog
+    from mercatrix.venue.fake import FakeChain
+
+    every = timedelta(minutes=15)
+    log = (HcsLog(TOPIC, FakeChain(), UAID, hold_every=every) if make == "hcs"
+           else JsonlLog(str(tmp_path / "j.jsonl"), UAID, hold_every=every))
+    t0 = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
+    first = log.submit(_hold("a", 0.410, t0), 1.0)
+    skipped = log.submit(_hold("a", 0.411, t0 + timedelta(seconds=10)), 1.0)
+    assert (first.status, first.sequence) == ("SUCCESS", 1)
+    assert (skipped.status, skipped.sequence) == ("SUCCESS", 1)

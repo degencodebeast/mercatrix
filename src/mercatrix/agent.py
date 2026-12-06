@@ -169,6 +169,7 @@ class Agent:
         self.log = log
         self.line_printer: Callable[[bytes, int], None] | None = None  # ticket 27: one terminal line per written record
         self._print_warned = False
+        self._last_printed_seq: int | None = None
         self.store = store
         self.chain = chain
         self.signer = signer
@@ -460,10 +461,8 @@ class Agent:
                 raw = self._encode(sent_d, extras) or raw
                 d = sent_d
             if raw is not None:
-                before = self.log.last_sequence() or 0
                 receipt = self.log.submit(raw, self.policy.net_timeout_s)
-                if receipt.status == "SUCCESS" and receipt.sequence != before:  # a filtered Hold writes nothing
-                    self._emit_line(raw, receipt.sequence)
+                self._emit_line(raw, receipt)
             self._last[d.market] = d
 
         status = self._status(now, markets, books, self.ledger.view())
@@ -559,13 +558,19 @@ class Agent:
         if raw is not None:
             self.log.submit(raw, self.policy.net_timeout_s)
 
-    def _emit_line(self, raw: bytes, sequence: int) -> None:
-        """Ticket 27: print one line AFTER the record is written. Catch everything, warn once, never fail a tick."""
+    def _emit_line(self, raw: bytes, receipt: Any) -> None:
+        """Ticket 27: print one line AFTER the record is written. Catch everything, warn once, never fail a tick.
+        It reads only the receipt: no new log call. A Hold the R50 filter dropped returns SUCCESS with the sequence of
+        the last written record, which is the one printed last, so the same sequence prints nothing."""
         printer = self.line_printer
         if printer is None:
             return
         try:
-            printer(raw, sequence)
+            seq = receipt.sequence
+            if receipt.status != "SUCCESS" or not seq or seq == self._last_printed_seq:
+                return
+            printer(raw, seq)
+            self._last_printed_seq = seq
         except Exception as e:  # noqa: BLE001 - a print must never change a tick (a closed stdout included)
             if not self._print_warned:
                 self._print_warned = True
