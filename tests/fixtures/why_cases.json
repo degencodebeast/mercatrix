@@ -1,0 +1,235 @@
+[
+ {
+  "name": "quote both sides",
+  "rec": {
+   "k": "quote",
+   "m": "0.0.12345678",
+   "f": 33.5,
+   "u": 5,
+   "b": 28,
+   "a": 34
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We quoted “HBAR”: bid 28c, ask 34c. Fair 33.5c give or take 5c."
+ },
+ {
+  "name": "quote no title",
+  "rec": {
+   "k": "quote",
+   "m": "0.0.12345678",
+   "f": 33,
+   "u": 5,
+   "b": 28
+  },
+  "title": null,
+  "prev": null,
+  "sentence": "We quoted market 12345678: bid 28c. Fair 33c give or take 5c."
+ },
+ {
+  "name": "quote no fair",
+  "rec": {
+   "k": "quote",
+   "m": "m1",
+   "b": 28,
+   "a": 34
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We quoted “HBAR”: bid 28c, ask 34c. No fair price."
+ },
+ {
+  "name": "reprice story rose",
+  "rec": {
+   "k": "reprice",
+   "m": "m1",
+   "f": 33,
+   "u": 2,
+   "b": 28,
+   "a": 31,
+   "rph": "place"
+  },
+  "title": "HBAR",
+  "prev": {
+   "k": "quote",
+   "m": "m1",
+   "f": 30,
+   "u": 2,
+   "b": 25,
+   "a": 31
+  },
+  "sentence": "The fair price rose from 30c to 33c, so we raised our bid from 25c to 28c."
+ },
+ {
+  "name": "reprice both lowered",
+  "rec": {
+   "k": "reprice",
+   "m": "m1",
+   "f": 30,
+   "u": 2,
+   "b": 25,
+   "a": 31,
+   "rph": "place"
+  },
+  "title": "HBAR",
+  "prev": {
+   "k": "quote",
+   "m": "m1",
+   "f": 33,
+   "u": 2,
+   "b": 28,
+   "a": 34
+  },
+  "sentence": "The fair price fell from 33c to 30c, so we lowered our bid from 28c to 25c and our ask from 34c to 31c."
+ },
+ {
+  "name": "reprice one side missing",
+  "rec": {
+   "k": "reprice",
+   "m": "m1",
+   "f": 33,
+   "u": 2,
+   "b": 28,
+   "rph": "place",
+   "code": "would_cross"
+  },
+  "title": "HBAR",
+  "prev": {
+   "k": "quote",
+   "m": "m1",
+   "f": 30,
+   "u": 2,
+   "b": 25,
+   "a": 31
+  },
+  "sentence": "The fair price rose from 30c to 33c, so we raised our bid from 25c to 28c. We did not place the ask. Our price would cross an order that already rests on the venue. We hold it back and send no order."
+ },
+ {
+  "name": "reprice no prev",
+  "rec": {
+   "k": "reprice",
+   "m": "m1",
+   "f": 33,
+   "u": 2,
+   "b": 28,
+   "a": 34,
+   "rph": "place"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We moved our quote on “HBAR”: bid 28c, ask 34c. Fair 33c give or take 2c."
+ },
+ {
+  "name": "reprice cancel step",
+  "rec": {
+   "k": "reprice",
+   "m": "m1",
+   "f": 33,
+   "u": 2,
+   "rph": "cancel",
+   "why": "cancelled bid 5.5c"
+  },
+  "title": "HBAR",
+  "prev": {
+   "k": "quote",
+   "m": "m1",
+   "f": 30,
+   "u": 2,
+   "b": 25,
+   "a": 31
+  },
+  "sentence": "We cancelled our quote on “HBAR” to move it. Fair 33c give or take 2c."
+ },
+ {
+  "name": "take",
+  "rec": {
+   "k": "take",
+   "m": "m1",
+   "f": 40,
+   "u": 3,
+   "tk": {
+    "p": 36.25
+   }
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We took a stale order on “HBAR” at 36.3c. Fair was 40c."
+ },
+ {
+  "name": "pull with reason",
+  "rec": {
+   "k": "pull",
+   "m": "m1",
+   "code": "resting"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We pulled our orders on “HBAR”. Our quote still rests at the right price. Nothing to change."
+ },
+ {
+  "name": "pull raw why",
+  "rec": {
+   "k": "pull",
+   "m": "m1",
+   "why": "daily loss stop"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We pulled our orders on “HBAR”. daily loss stop"
+ },
+ {
+  "name": "refuse",
+  "rec": {
+   "k": "refuse",
+   "m": "m1",
+   "mc": "different_event"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We refused to quote “HBAR”: its rules do not settle on the same event (different_event)."
+ },
+ {
+  "name": "refuse no class",
+  "rec": {
+   "k": "refuse",
+   "m": "m1"
+  },
+  "title": null,
+  "prev": null,
+  "sentence": "We refused to quote market m1: its rules do not settle on the same event (no class)."
+ },
+ {
+  "name": "hold seed with gap",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "venue_seed",
+   "sxg": 12.5
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. A resting order from the venue's own seed account sits far from our fair price. We never take a seed order. Size times gap: USD 12.5."
+ },
+ {
+  "name": "hold unknown code",
+  "rec": {
+   "k": "hold",
+   "m": "m1",
+   "code": "zzz",
+   "why": "odd case"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”. odd case"
+ },
+ {
+  "name": "hold nothing",
+  "rec": {
+   "k": "hold",
+   "m": "m1"
+  },
+  "title": "HBAR",
+  "prev": null,
+  "sentence": "We held on “HBAR”."
+ }
+]
