@@ -19,7 +19,7 @@ export function ticker(title, id) {
 // The record of the decision before `d` in the same market, to tell how a reprice moved.
 const prevRec = (ctx, d) => previousDecision(ctx.run.decisions, d.seq, d.rec.m, hasPrices)?.rec ?? null;
 
-const flapOf = (txt, size = "s", accent = false, key = null, neutral = false) => flap(txt, { size, accent, key, neutral });
+const flapOf = (txt, size = "s", accent = false, key = null, neutral = false, tone = null) => flap(txt, { size, accent, key, neutral, blue: tone === "blue", ours: tone === "ours", book: tone === "book" });
 const fmtTime = (t) => (t ? utc(t) : "");
 
 // A record's HashScan page is its transaction, by the consensus time the mirror node gave it (the topic/message form is a dead page). PAPER or a row
@@ -48,7 +48,7 @@ function boardRow(ctx, row, selected) {
   const kind = rec ? kindWord(rec.k) : "NONE YET";
   const noData = h("span", { class: "nodata" }, "no data yet");
   const ours = row.pulled ? flapOf("WITHDRAWN", "s", true, `r:${row.market}:o`)
-    : row.ourBid !== null || row.ourAsk !== null ? flapOf(`${row.ourBid !== null ? row.ourBid : row.ourAsk}c`, "s", false, `r:${row.market}:o`) // one price, as the design: the bid; with only an ask live, the ask
+    : row.ourBid !== null || row.ourAsk !== null ? flapOf(`${row.ourBid !== null ? row.ourBid : row.ourAsk}c`, "s", false, `r:${row.market}:o`, false, "ours") // one price, as the design: the bid; with only an ask live, the ask
     : row.hasStatus ? h("span", { class: "nodata" }, "no order") : noData;
   const more = ctx.run.decisions.filter((x) => x.rec.m === row.market).length - 1;
   const nowMs = ctx.nowMs ?? Date.now();
@@ -63,10 +63,10 @@ function boardRow(ctx, row, selected) {
   },
     h("div", { class: "cell" }, flapOf(ticker(row.title, row.market), "s", false, `r:${row.market}:t`), h("span", { class: "sub", title: name }, name)),
     h("div", { class: "cell" },
-      row.venueBid !== null ? live(h("span", {}, flapOf(`${row.venueBid}c`, "s", false, `r:${row.market}:vb`), row.seed ? h("span", { class: "seedtag", title: "Seed order: Prism\u2019s own" }, "Seed") : null)) : (row.hasStatus ? h("span", { class: "nodata" }, "no buy offers") : noData),
+      row.venueBid !== null ? live(h("span", {}, flapOf(`${row.venueBid}c`, "s", false, `r:${row.market}:vb`, false, row.seed ? "book" : null), row.seed ? h("span", { class: "seedtag", title: "Seed order: Prism\u2019s own" }, "Seed") : null)) : (row.hasStatus ? h("span", { class: "nodata" }, "no buy offers") : noData),
       h("span", { class: "sub" }, row.hasStatus ? `${row.venueAsk !== null ? `best sell offer ${row.venueAsk}c` : "no sell offers"}${asOfTxt}` : "")),
     h("div", { class: "cell" },
-      row.fair !== null ? live(flapOf(`${row.fair}c`, "s", false, `r:${row.market}:f`)) : h("span", { class: "nodata" }, "no fair price"),
+      row.fair !== null ? live(flapOf(`${row.fair}c`, "s", false, `r:${row.market}:f`, false, "blue")) : h("span", { class: "nodata" }, "no fair price"),
       h("span", { class: "sub" }, row.fair !== null && row.u !== null ? `give or take ${cents(row.u)}${asOfTxt}` : "")),
     h("div", { class: "cell" }, live(ours),
       h("span", { class: "sub ocap" }, caption.length ? [...caption.flatMap((c, i) => [i ? " \u00b7 " : null, h("span", { class: c.held ? "m-held" : "m-off", ...(c.title ? { title: c.title } : {}) }), c.held ? h("span", { title: c.title ?? null }, c.text) : c.text]), asOfTxt] : "")),

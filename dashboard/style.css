@@ -4,7 +4,7 @@
   --page: #ECECE8; --paper: #FAFAF7; --ink: #15171A; --ink2: #4A4F55; --rule: #C4C6C1;
   --board: #17191C; --board-edge: #17191C; --board-rule: #2E3135; --board-sel: #2F3337; --tile: #2A2D31; --tile-edge: #2A2D31;
   --hinge: #0B0C0D; --flap-ch: #F3F2EC; --flap-accent: #FF9248; --flap-sub: #B9BDC2; --flap-dim: #959BA1;
-  --flap-book: #C4A7FF; --flap-blue: #8CB8FF; --fair: #1D5FCC; --fair-band: rgba(29,95,204,0.13); --ours: #B26B00; --book: #7445C4;
+  --flap-ours: #F4B740; --flap-book: #C4A7FF; --flap-blue: #8CB8FF; --fair: #1D5FCC; --fair-band: rgba(29,95,204,0.13); --ours: #B26B00; --book: #7445C4;
   --accent: #A33F0A; --band: rgba(21,23,26,0.09); --zone: rgba(21,23,26,0.16); --diff: rgba(163,63,10,0.12);
   --focus: #15171A; --focus-in: #FFFFFF;
   --font: "Archivo", "Helvetica Neue", Arial, system-ui, sans-serif;
@@ -427,3 +427,4 @@ svg .day-sel { fill: none; stroke: var(--ink); stroke-width: 2; }
 .flap.blue .tile { color: var(--flap-blue); }
 .tile-flap { display: flex; align-items: center; gap: 6px; height: 18px; white-space: nowrap; font-size: 12px; font-weight: 700; color: var(--ink); } .tile-flap .tile-rest { font-weight: 600; }
 .tile-fo { overflow: visible; }
+.flap.ours .tile { color: var(--flap-ours); } .flap.book .tile { color: var(--flap-book); } /* Batch 6 A7: the board row as the design: ours amber, fair blue, a Seed best offer purple */
