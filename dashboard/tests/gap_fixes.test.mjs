@@ -57,11 +57,11 @@ const answer = (match, diffMatch, would) => ({
 });
 const paras = (el) => { const out = []; walk(el, (n) => { if (n.tag === "p") out.push(textOf(n)); }); return out; };
 
-test("25-3: the verdict and the diff line never both claim a different Match class", () => {
+test("25-3: the verdict and the diff line never both claim a different Rule match", () => {
   const cases = [["SAME", "SAME"], ["ADJUSTABLE", "ADJUSTABLE"], ["DIFFERENT", "DIFFERENT"], ["ADJUSTABLE", "DIFFERENT"], ["SAME", "DIFFERENT"]];
   for (const [m, dm] of cases) {
     const lines = paras(renderAnswer(answer(m, dm, m === "DIFFERENT" ? "refuse" : "quote"), [], false));
-    const claims = lines.flatMap((l) => [...l.matchAll(/(?<!Rejected reference, )[Mm]atch class:? (SAME|ADJUSTABLE|DIFFERENT)/g)].map((x) => x[1]));
+    const claims = lines.flatMap((l) => [...l.matchAll(/(?<!Rejected reference, )[Rr]ule match:? (SAME|ADJUSTABLE|DIFFERENT)/g)].map((x) => x[1]));
     assert.equal(new Set(claims).size, 1, `${m}/${dm}: ${claims.join(",")}`);
     assert.equal(claims[0], m);
   }
@@ -73,9 +73,9 @@ test("25-3: the verdict and the diff line never both claim a different Match cla
   assert.match(paras(renderAnswer(named, [], false)).join(" | "), /Rejected reference: Polymarket Will Bitcoin dip to \$60,000 in December\? \(DIFFERENT\)/);
 });
 
-test("25-3: an unread answer (no match) shows no Match class at all", () => {
+test("25-3: an unread answer (no match) shows no Rule match at all", () => {
   const lines = paras(renderAnswer({ match: null, would: "refuse", fair: null, reasons: ["no_llm_key"], cached: false, label: "PAPER", diff: null }, [], false));
-  assert.ok(lines.every((l) => !/Match class (SAME|ADJUSTABLE|DIFFERENT)/.test(l)));
+  assert.ok(lines.every((l) => !/Rule match (SAME|ADJUSTABLE|DIFFERENT)/.test(l)));
 });
 
 // 25: at 390 px the timeline scrolls inside its box; after a draw it shows the NOW edge (the right end).

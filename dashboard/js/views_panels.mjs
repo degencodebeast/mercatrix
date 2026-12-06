@@ -1,6 +1,6 @@
 // Judge-try (1.4 #10), rule diff (1.4 #5) and the HCS audit page (1.4 #9).
 import { h, link } from "./dom.mjs";
-import { shortId, policyBadge, shortMarket, cents, kindWord, refHeading, VENUE_NAMES, usd2 } from "./model.mjs";
+import { reasonWord, shortId, policyBadge, shortMarket, cents, kindWord, refHeading, VENUE_NAMES, usd2 } from "./model.mjs";
 import { ticker, hashscanRecord } from "./views_board.mjs";
 import { topicCount } from "./data.mjs";
 import { hashscanBase } from "./model.mjs";
@@ -36,7 +36,7 @@ export function renderDiff({ venueText, refText, clause, clauseKind, match, inje
   const venueSpans = clause ? [VENUE_DEADLINE.exec(venueText ?? "")].filter(Boolean).map((m) => [m[0], "clause"]) : [];
   return h("div", {},
     h("p", { class: "small" },
-      rejected ? `Rejected reference${rejected.name ? `: ${rejected.name}` : ""} (` : "Match class: ", h("b", {}, match ?? "none"), rejected ? ")" : null,
+      rejected ? `Rejected reference${rejected.name ? `: ${rejected.name}` : ""} (` : "Rule match: ", h("b", {}, match ?? "none"), rejected ? ")" : null,
       clause ? ` · Differing clause (${clauseKind ?? "unlabelled"}${clauseKind === "best-match quote" ? ", not proof" : ""}): ` : " · No differing clause recorded.",
       clause ? h("b", {}, clause) : null, clause && !verbatim ? " (this line is not a span of the reference text)" : null),
     h("div", { class: "diff" },
@@ -140,10 +140,10 @@ export function renderAnswer(a, injected, testInput, agentRules = null) {
   const failed = a.match === null;
   return h("div", { class: `box${testInput ? " test" : ""}`, style: "margin-top:14px" },
     h("div", { class: "label" }, `${a.label}${a.cached ? " · cached answer" : ""}`),
-    failed ? h("p", { class: "banner" }, `No rule read happened (${a.reasons.join(", ")}), so there is no Match class.`)
-      : h("p", { style: "font-size:20px;font-weight:600;margin:6px 0" }, `Match class ${a.match}. The agent would ${kindWord(a.would)}.`),
+    failed ? h("p", { class: "banner" }, `No rule read happened (${a.reasons.map(reasonWord).join(", ")}), so there is no Rule match.`)
+      : h("p", { style: "font-size:20px;font-weight:600;margin:6px 0" }, `Rule match ${a.match}. The agent would ${kindWord(a.would)}.`),
     a.fair !== null && a.fair !== undefined ? h("p", {}, `Fair price ${cents(Math.round(a.fair * 1000) / 10)} give or take ${cents(Math.round((a.u ?? 0) * 1000) / 10)}.`) : null,
-    a.reasons?.length && !failed ? h("p", { class: "small" }, `Reasons: ${a.reasons.join(", ")}`) : null,
+    a.reasons?.length && !failed ? h("p", { class: "small" }, `Reasons: ${a.reasons.map(reasonWord).join(", ")}`) : null,
     a.diff ? renderDiff({ venueText: a.diff.venue_text, refText: a.diff.ref_text, clause: a.diff.clause, clauseKind: a.diff.clause_kind, match: a.diff.match, injected,
       // the headline is the Decision's Match class; the diff is of the first rejected reference. If they differ, say so.
       rejected: a.diff.match === a.match ? null : { name: [VENUE_NAMES[a.diff.ref_venue] ?? a.diff.ref_venue, a.diff.ref_title].filter(Boolean).join(" ") } }) : null);

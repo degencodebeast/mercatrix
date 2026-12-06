@@ -76,7 +76,13 @@ export const CAUSE_WORDS = {
 export const causeWord = (tag) => (tag === undefined || tag === null ? "none" : CAUSE_WORDS[tag] ?? String(tag));
 
 // A reference id in plain words: "price_model:SAUCE:SAUCE-USD@2026-12-16T18:00Z" reads "SAUCE price model". Text layer only: the record and the mirror keep the id.
-export const plainRefs = (text) => String(text ?? "").replace(/price_model:([A-Za-z0-9._-]+):[^\s,;()]*/g, "$1 price model");
+// The scheduled event a record's text starts with (ticket 20: `event "test event" +5.0c; ...`) reads "Scheduled event (test): spread +5.0c".
+export const plainRefs = (text) => String(text ?? "").replace(/price_model:([A-Za-z0-9._-]+):[^\s,;()]*/g, "$1 price model")
+  .replace(/event "([^"]*?)(?: event)?" \+([\d.]+c)/g, "Scheduled event ($1): spread +$2");
+export const eventClause = (rec) => { const m = /event "([^"]*?)(?: event)?" \+([\d.]+c)/.exec(String(rec?.why ?? "")); return m ? `Scheduled event (${m[1]}): spread +${m[2]}` : null; };
+// The reasons of an AI read that did not happen, in plain words (the codes keep their names in the records).
+const REASON_WORDS = { no_llm_key: "no AI key", llm_cap: "the AI spending limit was reached", llm_fail: "the AI call failed" };
+export const reasonWord = (code) => REASON_WORDS[code] ?? String(code);
 
 // The stale sources of a still_stale / stale_reference record's own text ("still stale: price_model:SAUCE:SAUCE-USD@... (no quote), deribit:BTC (local time)"),
 // as a plain subject: "The SAUCE price model and Deribit". null when the text names none.
@@ -210,7 +216,11 @@ export function shortLine(title) {
   return t.length ? t : String(title);
 }
 
-export function whySentence(rec, title, prev = null, { raw = true } = {}) {
+export function whySentence(rec, title, prev = null, opts = {}) {
+  const base = whyBase(rec, title, prev, opts), ev = eventClause(rec);
+  return ev && !base.includes("Scheduled event (") ? `${base} ${ev}.` : base; // a quote the agent widened for a scheduled event says so, in plain words
+}
+function whyBase(rec, title, prev = null, { raw = true } = {}) {
   const name = title ? `\u201c${title}\u201d` : `market ${shortMarket(rec.m ?? "")}`;
   const fair = rec.f !== undefined ? `fair ${cents(rec.f)} give or take ${cents(rec.u)}` : "no fair price";
   switch (rec.k) {

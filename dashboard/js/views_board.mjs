@@ -227,14 +227,14 @@ export function renderReceipt(ctx, { detailOnly = false } = {}) {
   const MATCH_WORD = { SAME: "Same event", ADJUSTABLE: "Same event, price adjusted", DIFFERENT: "Different event" };
   const plainRows = h("dl", { class: "kv" },
     ...(rec.mc ? field("Same event?", MATCH_WORD[rec.mc] ?? rec.mc) : []),
-    ...field("Fair price", rec.f !== undefined ? cents(rec.f) : "none", rec.u !== undefined ? `give or take ${cents(rec.u)}, half-spread ${cents(rec.d)}` : null),
+    ...field("Fair price", rec.f !== undefined ? cents(rec.f) : "none", rec.u !== undefined ? `give or take ${cents(rec.u)}, price buffer ${cents(rec.d)}` : null),
     ...(rec.b !== undefined || rec.a !== undefined
       ? [...(rec.b !== undefined ? field("Our bid", cents(rec.b), rec.s !== undefined ? `size ${rec.s}` : null) : []), ...(rec.a !== undefined ? field("Our ask", cents(rec.a), rec.s !== undefined ? `size ${rec.s}` : null) : [])]
       : field("Our order", orderAction(rec).line)),
     ...(plainReason(rec) ? field("Reason", plainReason(rec)) : []),
     ...field("Log code", rec.code ?? "none"));
   const techRows = h("dl", { class: "kv" },
-    field("Match class", rec.mc ?? "none"),
+    field("Rule match", rec.mc ?? "none"),
     h("dt", {}, "Clause"), h("dd", {}, ...clauseDd),
     field("References used", rec.ref?.length ? rec.ref.map(plainRefs).join(", ") : "none", rec.src1 ? "one source only" : null),
     field("Rejected", rec.rj?.length ? rec.rj.join(", ") : "none", rec.rn !== undefined ? `${rec.rn} reference(s) in total` : null),
@@ -359,6 +359,9 @@ export function renderTimeline(ctx) {
 }
 
 // The decision feed: every market, newest first, flap word per row, HashScan per row, new rows marked, filters.
+// What the "Account" filter holds: the records of kind `state` (the trading state going to HALTED, REDUCING or ACTIVE, with its cause tag). The records
+// carry no allowance or balance event of their own; a balance problem shows only as a cause of a state change.
+export const ACCOUNT_FILTER_TEXT = "Account events: changes of the trading state (halted, reducing, active) and their cause";
 export const FEED_FILTERS = [["all", "All"], ["reprice", "Reprice"], ["pull", "Pull"], ["refuse", "Refuse"], ["hold", "Hold"], ["state", "Account"]];
 let feedFilter = "all";
 let feedSeen = null; // newest seq the previous draw showed; a row above it is new
@@ -379,11 +382,12 @@ export function renderFeed(ctx, filter = "all") {
   const shown = filter === "all" ? all : all.filter((x) => x.rec.k === filter);
   const section = h("section", { class: "sec", "aria-label": "Decision feed" });
   const bar = h("div", { class: "filters", role: "group", "aria-label": "Filter decisions" }, FEED_FILTERS.map(([id, text]) =>
-    h("button", { type: "button", class: `btn ghost${id === filter ? " on" : ""}`, "data-filter": id, "aria-pressed": id === filter ? "true" : "false",
+    h("button", { type: "button", class: `btn ghost${id === filter ? " on" : ""}`, "data-filter": id, ...(id === "state" ? { title: ACCOUNT_FILTER_TEXT } : {}), "aria-pressed": id === filter ? "true" : "false",
       onclick: () => { feedFilter = id; section.replaceWith(renderFeed(ctx, id)); } }, text)));
   section.append(
     h("div", { class: "sec-head" }, h("h2", {}, "Decision feed"), h("span", { class: "small" }, `${shown.length} shown, newest first, all markets`)),
     bar,
+    ...(filter === "state" ? [h("p", { class: "small", "data-filter-note": "1" }, ACCOUNT_FILTER_TEXT)] : []), // append() would print a null as the word "null"
     h("div", { class: "scroll" }, h("table", { class: "t" },
       h("thead", {}, h("tr", {}, ["Record", "Time UTC", "Market", "Decision", "Why", "HashScan"].map((c) => h("th", {}, c)))),
       h("tbody", {}, shown.map((x) => {

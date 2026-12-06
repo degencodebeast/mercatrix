@@ -98,11 +98,11 @@ test("M10 fix: 'Log code' is a row in Rules and price; the raw why is behind the
 
 test("M10 fix: Rules and price lists the plain rows first (Same event?, Fair price, Our bid/ask, Reason, Log code), then the technical rows; nothing dropped", () => {
   const dts = dtList(receipt(2));
-  const order = ["Same event?", "Fair price", "Our bid", "Reason", "Log code", "Match class", "Clause", "References used", "Rejected", "Rule text hashes", "AI check"];
+  const order = ["Same event?", "Fair price", "Our bid", "Reason", "Log code", "Rule match", "Clause", "References used", "Rejected", "Rule text hashes", "AI check"];
   const miss = order.filter((k) => k !== "Same event?" && k !== "Our bid" && k !== "Reason" && !dts.includes(k));
   assert.deepEqual(miss, []);
   const idx = (k) => dts.indexOf(k);
-  assert.ok(idx("Fair price") < idx("Log code") && idx("Log code") < idx("Match class") && idx("Match class") < idx("AI check"), dts.join("|"));
+  assert.ok(idx("Fair price") < idx("Log code") && idx("Log code") < idx("Rule match") && idx("Rule match") < idx("AI check"), dts.join("|"));
   const withMc = receipt(2, { cfg: CFG }); // a record with a match class: Same event? first, in plain words
   const rs = rows(); rs[1].rec.mc = "ADJUSTABLE"; rs[1].rec.a = 41; rs[1].rec.code = "would_cross";
   const run = M.splitRun(rs);
