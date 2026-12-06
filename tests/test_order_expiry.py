@@ -45,16 +45,20 @@ def test_vanish_at_the_deadline_is_an_expiry_not_a_halt(tmp_path: Path) -> None:
     assert reconcile(led, at(TTL + 30), {M: ()}, positions={yes(): 3.0}) == []
 
 
-def test_the_30_second_slack_counts_a_vanish_just_before_the_deadline(tmp_path: Path) -> None:
+def test_the_30_second_slack_is_exact(tmp_path: Path) -> None:
+    """The judging read is the second missed read, 10 s after the first miss: 870 s counts, 860 s and 800 s do not."""
     led, _ = new_ledger(tmp_path)
     led.order_ttl_s = TTL
     place(led, "i-1", size=1.0)
-    assert _vanish(led, (bo("i-1"),), TTL - 20, {}, {}) == []  # 880 s: within the 30 s slack of 900
-    (tmp_path / "b").mkdir()
-    led2, _ = new_ledger(tmp_path / "b")
-    led2.order_ttl_s = TTL
-    place(led2, "i-1", size=1.0)
-    assert [c for c, _ in _vanish(led2, (bo("i-1"),), TTL - 50, {}, {})] == ["reconcile_mismatch"]  # 850 s: too early
+    assert _vanish(led, (bo("i-1"),), TTL - 40, {}, {}) == []  # judged at 870 s = deadline - 30 s
+    assert led.take_expired() == [IntentId("i-1")]
+    for n, first_miss in (("b", TTL - 50), ("c", TTL - 100)):  # judged at 860 s and at 810 s
+        (tmp_path / n).mkdir()
+        other, _ = new_ledger(tmp_path / n)
+        other.order_ttl_s = TTL
+        place(other, "i-1", size=1.0)
+        assert [c for c, _ in _vanish(other, (bo("i-1"),), first_miss, {}, {})] == ["reconcile_mismatch"]
+        assert other.take_expired() == []
 
 
 def test_vanish_after_the_deadline_with_growth_takes_the_existing_path(tmp_path: Path) -> None:
