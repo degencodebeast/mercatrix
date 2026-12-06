@@ -1,6 +1,6 @@
 # Mercatrix with WireGuard egress for `agent` via Gluetun.
 # Keep docker-compose.yml for default runs without a VPN; use this file when routing `agent` through a WireGuard config.
-# Secrets and host paths stay outside Git: set WG_CONF_PATH to the host WireGuard .conf file (IPv4 only).
+# The WireGuard .conf (IPv4 only) stays on the host at the path in the gluetun volume line, outside Git.
 
 x-common: &common
   build: .
@@ -29,7 +29,7 @@ services:
       VPN_TYPE: wireguard
       TZ: UTC
     volumes:
-      - ${WG_CONF_PATH:?set WG_CONF_PATH}:/gluetun/wireguard/wg0.conf:ro
+      - /root/mercatrix-vpn/wg0.conf:/gluetun/wireguard/wg0.conf:ro
     restart: unless-stopped
     networks:
       - mercatrix
