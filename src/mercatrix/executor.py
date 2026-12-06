@@ -19,6 +19,7 @@ unknown, stop, failed book read, ledger refusal) stops the pair and cancels the 
 from __future__ import annotations
 
 import dataclasses
+import re
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
     from mercatrix.store import Store, StoreEvent
     from mercatrix.venue.prism_read import PrismRead
 
+REGION_REJECT_MAX = 3  # ticket 36
 _NOTE_MAX = 60  # chars of a cancel reason kept in the record `why`
 _NOTE_MIN = 24  # bytes: a smaller room than this and the note is left out
 MIN_ORDER_USD = Usd(1.0)  # Prism MacroMetadata.min_order_size_usd [E research 01]
@@ -105,6 +107,7 @@ class Executor:
         self.sleep: Callable[[float], None] = sleep or time.sleep
         self._sent: list[tuple[Decision, Decision]] = []  # (as decided, as sent) for as_sent()
         self._halts: list[tuple[CauseTag, str]] = []
+        self._region_rejects = 0  # ticket 36: places in a row that Prism refused for the region (grpc-status 7)
         self._place_lines: list[str] = []  # ticket 35: one terminal line per REJECTED place, drained by the agent
         self._cancel_note: str | None = None  # the first unconfirmed cancel of this apply(): status and reason
 
@@ -236,6 +239,7 @@ class Executor:
                 in_flight = intent  # gate L-c: from the send on the order may rest, even if place() is interrupted
                 r = self._place(intent, d.market, leg)
                 self.ledger.on_submit(intent, r, self.clock())
+                self._count_region_reject(r)
                 if r.status == "REJECTED":
                     self._place_lines.append(
                         f"place REJECTED {str(d.market)[-8:]} {leg.side} {leg.yes / 10_000:g}c: "
@@ -262,6 +266,21 @@ class Executor:
             placed = []
         self._remember(d, _as_sent(d, q, {s for s, _ in placed}, held, fail))
         return results
+
+    def _count_region_reject(self, r: SubmitResult) -> None:
+        """Ticket 36: grpc-status 7 with "region" in the message, REGION_REJECT_MAX times in a row (any other place
+        result resets the count), queues one HALT `region_blocked` and one terminal line. The HALT blocks every
+        later place; nothing is retried."""
+        rs = r.reason or ""
+        if not (r.status == "REJECTED" and re.search(r"grpc-status=7(?!\d)", rs) and "region" in rs.lower()):
+            self._region_rejects = 0
+            return
+        self._region_rejects += 1
+        if self._region_rejects == REGION_REJECT_MAX:
+            text = (f"Prism refused {REGION_REJECT_MAX} orders in a row because it is not available in this region; "
+                    "the agent is halted and sends no more orders until an operator restarts it")
+            self._halts.append(("region_blocked", text))
+            self._place_lines.append(f"HALTED: {text}")
 
     def _place(self, intent: IntentId, market: MarketId, leg: _Leg) -> SubmitResult:
         try:

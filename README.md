@@ -127,6 +127,7 @@ The Policy is a read-only file. Its hash is the first HCS record (`config`), so 
 - **CORS.** The web API sends CORS headers only to `CORS_ORIGIN` (`test_cors_only_origin`). CORS is not an abuse guard; `/try` and `/ask` have their own rate and spend limits.
 - **Shared host.** The agent runs on an existing shared host, not a dedicated host for a signing key. The standard is a dedicated host. We accept this because the allowance caps the on-chain loss at USD 4 ([ADR 0007](docs/adr/0007-shared-host-deviation.md)).
 - **Venue refusal.** A 403 or 429 from Prism halts the agent at once (`venue_refused`). Nothing is sent to Prism again until an operator restarts it.
+- **Region refusal.** Three places in a row that Prism refuses with grpc-status 7 ("not available in your region") halt the agent (`region_blocked`) with one terminal line. Any other place result resets the count. Nothing more is sent until an operator restarts it.
 
 Cause tags, network time limits and the ENS steps: [docs/DETAILS.md](docs/DETAILS.md).
 

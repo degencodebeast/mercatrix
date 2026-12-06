@@ -161,6 +161,7 @@ CauseTag = Literal[
     "leave_orders", "resting_after_cancel_all", "cancel_not_working", "hcs_config_failed",
     "orders_left_at_exit",  # Q-04a-3 B: the restart after a shutdown that left own orders resting
     "startup_read_failed",
+    "region_blocked",  # Prism refused 3 places in a row as not available in this region (grpc-status 7)
     "venue_refused",  # Prism answered HTTP 403 or 429: nothing more is sent until the operator restarts
 ]
 
