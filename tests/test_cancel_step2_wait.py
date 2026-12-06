@@ -311,3 +311,15 @@ def test_mirror_path_pads_the_nanos_to_nine_digits() -> None:
     assert chain.authorization_canceled(INTENT, TxId(f"{ACCT}@1796400000.123456789")) is True
     assert seen == [f"/api/v1/contracts/results/{ACCT}-1796400000-000004567",
                     f"/api/v1/contracts/results/{ACCT}-1796400000-123456789"]
+
+
+def test_the_real_b6b_eight_digit_nanos_tx_id_gets_the_nine_digit_mirror_path() -> None:
+    """[E] B6b printed the step-1 tx id as ...@1796532450.12553930 (8 digits: 12553930 ns); the mirror form pads to 9."""
+    seen: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req.url.path)
+        return httpx.Response(200, json=_result())
+
+    assert _hiero(handler).authorization_canceled(INTENT, TxId("0.0.10976519@1796532450.12553930")) is True
+    assert seen == ["/api/v1/contracts/results/0.0.10976519-1796532450-012553930"]
