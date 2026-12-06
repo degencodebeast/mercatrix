@@ -106,7 +106,8 @@ test("1c review S1: a far Seed is never hidden and never in the hidden count or 
   const many = { ...r, foreign: [...[40, 41, 42, 43, 44, 45, 46, 47, 48].map((c) => ({ price: c, usd: 1, seed: false })), { price: 95, usd: 100, seed: true }] };
   const text = textOf(C.ladderView(many, { auto: true }));
   assert.match(text, /\+2 more orders of other traders \(not ours\), farther from the fair price \(USD 2\)/);
-  assert.ok(titles(C.ladderView(many, { auto: true })).some((x) => /^Seed order \(Prism\u2019s own\): 1 \w+ at 95c, USD 100$/.test(x)), "the far Seed is still drawn, with its hover");
+  assert.match(text, /\+1 more Seed order \(Prism\u2019s own\), outside this price range \(USD 100\)/, "the Seed is off the zoomed axis: its own note, never in the other traders sum");
+  assert.ok(titles(C.ladderView(many, { auto: false })).some((x) => /^Seed order \(Prism\u2019s own\): 1 \w+ at 95c, USD 100$/.test(x)), "the far Seed is still drawn, with its hover");
 });
 
 test("1c review N1: our own order at a shared price is not in the sum, and the hidden line says not ours", () => {
@@ -132,8 +133,8 @@ test("1c review N2: the cancelled mark shows its age from the cancel record's ow
 // ---- M8: labels only for our orders, the best bid and ask and the fair chip; everything else is a dot with a hover ----
 test("M8/A2: labels only for our orders, the held and cancelled marks, the fair price and the Seed; every other order is a dot", () => {
   const l = labels(C.ladderView(row(), { auto: true }));
-  assert.ok(l.every((x) => /^(fair price |our |Seed |ask .* held|bid .* held|\d+c$|\+|YES)/.test(x) || /cancelled|held/.test(x)), JSON.stringify(l));
-  assert.ok(!l.some((x) => /^\d+ (bid|ask)s? \d|best (bid|ask)/.test(x)), "no stacked other-trader labels and no best-offer label (the header says it)");
+  assert.ok(l.every((x) => /^(fair price |our |Seed |best (bid|ask) \d+c$|ask .* held|bid .* held|\d+c$|\+|YES)/.test(x) || /cancelled|held/.test(x)), JSON.stringify(l));
+  assert.ok(!l.some((x) => /^\d+ (bid|ask)s? \d|^best (bid|ask) \d+c \u00b7/.test(x)), "no stacked other-trader labels");
   assert.ok(l.includes("fair price 55c, give or take 3c"), l.join("|"));
   assert.ok(l.includes("Seed bid 64c"));
   // dots: one per shown group, each with its hover (the 0 to 100 axis shows them all)

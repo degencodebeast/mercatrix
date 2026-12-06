@@ -64,15 +64,14 @@ function cancelledMark(row, nowMs) {
 }
 
 // The axis zooms to the prices in use (design: "YES price 15c to 70c"): the fair price with its give or take, our orders, the cancelled and held prices,
-// the best bid and ask of the live book and the Seed orders. Other traders' orders do not stretch it. Rounded outwards to 5c with one step of room.
+// and the best bid and ask of the live book (the Seed order that opened the market is the best bid or ask). The rest of the Seed book (about 25 orders in a real run) and other traders' orders do not stretch it. Rounded outwards to 5c with one step of room.
 export const RANGE_STEP = 5;
 export function ladderRange(row, auto, nowMs = Date.now()) {
   if (!auto) return [0, 100];
   const vals = [];
   if (typeof row.fair === "number") vals.push(row.fair + (row.u ?? 0), row.fair - (row.u ?? 0));
   const book = row.hasBook ? [row.venueBid, row.venueAsk] : [];
-  const seeds = otherMarks(row).shown.filter((o) => o.seed).map((o) => o.price);
-  for (const v of [row.ourBid, row.ourAsk, cancelledMark(row, nowMs)?.price, ...(row.held ?? []).map((x) => x.price), ...book, ...seeds]) if (typeof v === "number") vals.push(v);
+  for (const v of [row.ourBid, row.ourAsk, cancelledMark(row, nowMs)?.price, ...(row.held ?? []).map((x) => x.price), ...book]) if (typeof v === "number") vals.push(v);
   if (!vals.length) return [0, 100];
   let lo = Math.max(0, Math.floor((Math.min(...vals) - RANGE_STEP) / RANGE_STEP) * RANGE_STEP);
   let hi = Math.min(100, Math.ceil((Math.max(...vals) + RANGE_STEP) / RANGE_STEP) * RANGE_STEP);
@@ -155,9 +154,16 @@ function ladderMarks(row, [lo, hi], W = LW, nowMs = Date.now(), short = false) {
   }
   const cm = cancelledMark(row, nowMs);
   if (cm) add("cancelled", cm.price, `${cm.side} ${cents(cm.price)} cancelled${cm.age ? ` ${cm.age}` : ""}`);
-  // The Seed is a ring on the axis with a label; other traders' orders are dots without labels (thousands of records: the sum is in the hover, the best offer in the header).
+  // Only the best bid and the best ask carry a label ("Seed bid 64c" when it is the Seed's); every other Seed order is a quiet ring and every other trader a dot, with the sum in the hover.
   const shown = otherMarks(row).shown.filter((g) => g.price >= lo && g.price <= hi); // an order outside the axis is counted in the note, not drawn on the edge
-  for (const g of shown) add("ring", g.price, g.seed ? groupText(g) : null, { seed: g.seed, usd: g.usd, side: g.side, n: g.n, price: g.price });
+  const labelled = new Set();
+  for (const side of ["bid", "ask"]) {
+    const bestPrice = side === "bid" ? row.venueBid : row.venueAsk;
+    const at = shown.filter((g) => g.side === side && g.price === bestPrice);
+    const pick = at.find((g) => g.seed) ?? at[0];
+    if (pick) labelled.add(pick);
+  }
+  for (const g of shown) add("ring", g.price, labelled.has(g) ? (g.seed ? groupText(g) : `best ${g.side} ${cents(g.price)}`) : null, { seed: g.seed, usd: g.usd, side: g.side, n: g.n, price: g.price });
   return { marks, labels, x };
 }
 
@@ -243,16 +249,19 @@ export function ladderView(row, { auto = false, wide = false, nowMs = Date.now()
   const others = otherMarks(row);
   const outside = others.shown.filter((g) => g.price < zlo || g.price > zhi);
   others.shown = others.shown.filter((g) => !outside.includes(g));
-  const outN = outside.reduce((a, g) => a + g.n, 0), outUsd = r2(outside.reduce((a, g) => a + g.usd, 0));
+  const theirs = outside.filter((g) => !g.seed), seedsOut = outside.filter((g) => g.seed); // the Seed's orders are Prism's own: never in the sum of other traders
+  const outN = theirs.reduce((a, g) => a + g.n, 0), outUsd = r2(theirs.reduce((a, g) => a + g.usd, 0));
+  const seedN = seedsOut.reduce((a, g) => a + g.n, 0), seedUsd = r2(seedsOut.reduce((a, g) => a + g.usd, 0));
   const has = (side, seed) => others.shown.some((g) => g.side === side && g.seed === seed);
   const legend = [...legendBase(row.u), ...(ladderZones(zlo, zhi).length ? [["zone", ZONE_TEXT]] : []), ...(has("bid", false) ? [["ring", "other traders\u2019 bids (ring)"]] : []), ...(has("ask", false) ? [["diamond", "other traders\u2019 asks (diamond)"]] : []), ...(others.shown.some((g) => g.side === "order" && !g.seed) ? [["square", "other traders\u2019 orders, side unknown (square)"]] : [])];
   const moreN = others.hiddenN + outN, moreUsd = r2(others.hiddenUsd + outUsd);
   const why = outN && others.hiddenN ? "outside this price range or farther from the fair price" : outN ? "outside this price range" : "farther from the fair price";
   const more = moreN ? h("p", { class: "ld-note" }, `+${moreN} more orders of other traders (not ours), ${why} (USD ${usdText(moreUsd)})`) : null;
+  const seedMore = seedN ? h("p", { class: "ld-note" }, `+${seedN} more Seed ${seedN === 1 ? "order" : "orders"} (Prism\u2019s own), outside this price range (USD ${usdText(seedUsd)})`) : null;
   return h("div", { class: "ld" },
     h("p", { class: "ld-line small" }, ladderLine(row, auto, nowMs)),
     ...(wide ? [withClass(ladderSvg(row, { auto, wide: true, nowMs }), "ld-wide"), withClass(ladderSvg(row, { auto, nowMs }), "ld-narrow")] : [ladderSvg(row, { auto, nowMs })]),
-    notes, more,
+    notes, more, seedMore,
     h("ul", { class: "ld-legend" }, legend.map(([k, t]) => h("li", {}, h("span", { class: `sw ${k}` }), t))));
 }
 
