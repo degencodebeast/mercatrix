@@ -26,7 +26,7 @@ test("25-8: one card per market with the question, venue and our prices, fair pr
   assert.equal(cs.length, 2);
   const a = textOf(cs[0]);
   assert.match(a, /Will Bitcoin \(BTC\) be at or above \$60,000\?/);
-  assert.match(a, /Venue bid\s*40c/); assert.match(a, /Venue ask\s*45c/);
+  assert.match(a, /Prism best buy offer\s*40c/); assert.match(a, /Prism best sell offer\s*45c/);
   assert.match(a, /Our bid\s*38c/); assert.match(a, /Our ask\s*42c/);
   assert.match(a, /Fair price\s*40c/); assert.match(a, /give or take 2c/);
   assert.match(a, /QUOTE/);
@@ -41,7 +41,7 @@ test("25-8: the rule read names the match class, the used reference and the reje
 
 test("25-8: a missing value is 'none', never a made-up one; a market with no rule read says so", () => {
   const b = textOf(cards(V.renderLadders(ctx()))[1]);
-  assert.match(b, /Venue ask\s*none/);
+  assert.match(b, /Prism best sell offer\s*none/);
   assert.match(b, /Our bid\s*none/);
   assert.match(b, /Fair price\s*none/);
   assert.match(b, /Rule read\s*none in the last record/);

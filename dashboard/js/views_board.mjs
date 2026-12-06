@@ -459,7 +459,7 @@ function marketCard(ctx, row) {
   return h("article", { class: "mkt-card", "aria-label": `Market ${ticker(row.title, row.market)}` },
     ladderCard(ctx, row, false),
     h("dl", { class: "kv" },
-      field("Venue bid", side(row.venueBid), row.seed ? "seed" : null), field("Venue ask", side(row.venueAsk)),
+      field("Prism best buy offer", side(row.venueBid), row.seed ? "Seed" : null), field("Prism best sell offer", side(row.venueAsk)),
       field("Our bid", side(row.ourBid)), field("Our ask", side(row.ourAsk)),
       field("Fair price", typeof row.fair === "number" ? cents(row.fair) : "none", typeof row.u === "number" ? `give or take ${cents(row.u)}` : null),
       field("Rule read", ...(Array.isArray(rule) ? rule : [rule])),
