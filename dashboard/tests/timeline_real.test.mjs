@@ -100,3 +100,15 @@ test("a big +N is abbreviated: +1.7k, +999, +12k", () => {
   assert.equal(C.plusText(12000), "+12k");
   assert.equal(C.plusText(1000), "+1k");
 });
+
+test("fair line: a dot per record only while there are few; the big real market draws the thin line and band, not 2000 dots", () => {
+  const dots = (svg) => { let k = 0; walk(svg, (n) => { if (n.tag === "circle" && n.attrs.class === "tl-fairdot") k++; }); return k; };
+  const big = markets.map((m) => M.timelinePoints(run.decisions, run.states, m)).sort((a, b) => b.length - a.length)[0];
+  const svg = draw(big);
+  assert.equal(dots(svg), 0, "no per-record dots on thousands of records");
+  let line = 0, band = 0;
+  walk(svg, (n) => { if (n.tag === "polyline" && n.attrs["data-fair"]) { line++; assert.equal(Number(n.attrs["stroke-width"]), 1.5, "thin line"); } if (n.tag === "polygon" && /tl-band/.test(n.attrs.class ?? "")) band++; });
+  assert.ok(line >= 1 && band >= 1, "the fair line and its band are drawn");
+  const few = big.slice(0, 20);
+  assert.equal(dots(draw(few)), few.filter((p) => typeof p.f === "number").length, "few records keep their dots");
+});

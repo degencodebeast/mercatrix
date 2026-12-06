@@ -348,7 +348,9 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     g.push(s("polyline", { "data-fair": "1", points: [...seg.map((p) => `${px(p)},${y(p.f)}`), ...(tail ? [`${endX},${y(tail.f)}`] : [])].join(" "), fill: "none", "stroke-dasharray": "6 4", "stroke-width": 1.5, style: "stroke:var(--fair)" },
       s("title", {}, fairTitle)));
   });
-  for (const p of fPts) { g.push(s("circle", { cx: px(p), cy: y(p.f), r: 2.5, style: "fill:var(--fair)" })); obst.push({ x: px(p) - 3, y: y(p.f) - 3, w: 6, h: 6 }); }
+  // a dot per record only while there are few (a real run has thousands: the dots would melt into a ribbon); then the thin dashed line and its band speak
+  const DOT_MAX = 60;
+  if (fPts.length <= DOT_MAX) for (const p of fPts) { g.push(s("circle", { class: "tl-fairdot", cx: px(p), cy: y(p.f), r: 2.5, style: "fill:var(--fair)" })); obst.push({ x: px(p) - 3, y: y(p.f) - 3, w: 6, h: 6 }); }
   for (const seg of segs) for (let i = 1; i < seg.length; i++) {
     const [ax, ay, bx, by] = [px(seg[i - 1]), y(seg[i - 1].f), px(seg[i]), y(seg[i].f)];
     obst.push({ x: Math.min(ax, bx), y: Math.min(ay, by) - 1.5, w: Math.abs(bx - ax), h: Math.abs(by - ay) + 3 });
