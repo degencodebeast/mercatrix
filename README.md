@@ -153,6 +153,38 @@ A review that holds starts a 10-minute cooldown for that market (`review_cooldow
 
 **Words used here.** *Policy*: the read-only limits file. *Venue*: Prism. *Reference*: a market on a deeper venue that prices the same question. *Match class*: how a reference's rules compare (SAME, ADJUSTABLE, DIFFERENT). *Rejected reference*: a DIFFERENT one, never used for price. *Seed*: the opening order on a market (on Prism, likely the venue's own). *Decision*: one Quote, Reprice, Hold, Refuse or Pull. Full list: [GLOSSARY.md](GLOSSARY.md).
 
+## How the agent quotes
+
+Code sets every price and places every order. The AI never does (see the next section). Each tick, for each market that has a trusted fair price:
+
+1. **Fair price.** The agent takes the fair price `F` and its uncertainty `u` from references that settle on the same event (Deribit, Polymarket, Chainlink, SaucerSwap), or from a price model for HBAR and SAUCE. A market with no usable reference gets no quote.
+2. **Distance.** It quotes below and above `F` by a half-spread `delta = max(delta_min, a*u + b*sigma*sqrt(T) + event widening)`. Live, `delta_min` is 2c. The distance grows when the price is uncertain (`u`) or moving fast (`sigma`), over the 60 seconds a cancel takes (`T`).
+3. **Two sides.** The bid is `F - delta`. The ask is `F + delta`. Prism has no plain "sell YES" when you hold no YES, so the agent places the ask as a BUY NO order.
+4. **Price band.** Prices are rounded to the market's price step. Prism takes orders only from 5c to 95c, so a side outside that band is dropped: below 5c there is no bid, above 95c there is no ask.
+5. **Size.** One order is USD 1. The most the agent holds in one market is USD 1, and the most it uses in total is USD 4.
+6. **Book check.** Before it sends anything, the agent reads the order book. It never places an order that would cross one already resting, because Prism has no post-only flag ([ADR 0005](docs/adr/0005-no-post-only-would-cross.md)). For example, in the live run the HBAR Seed bid (64c) sat above our ask, so the ask was held back.
+
+What the agent does next, each tick:
+
+| Decision | When | What happens |
+|---|---|---|
+| Quote | The market has a fair price and no order of ours | It places a new order |
+| Reprice | The fair price moved enough that the rounded price moves at least one price step | It cancels the old order, then places a new one. A cancel is two steps: an on-chain stop on Hedera, then an off-chain removal |
+| Hold | Nothing should change, or a rule blocks the order | It does nothing and records why (`resting`, `would_cross`, `outside_tick_band`, `venue_seed`, `fed_side_unproven`, `still_stale`) |
+| Pull | A price source is older than its allowed age (Chainlink 1200 s, Deribit 120 s, Polymarket 120 s, SaucerSwap 360 s) | It cancels its orders. It quotes again only after 3 fresh ticks in a row. Three stale episodes on one market in an hour count as one breaker trip, and three trips halt the agent |
+| Refuse | The rules of the reference do not match, or no reference exists | It does not quote the market |
+
+Two more facts. Every order carries a signed deadline of 15 minutes. If Prism removes an order at its deadline with no fill, the agent treats it as normal and quotes again. The "Take" path, which would trade against a stale order, is built but switched off (`take_live = false`). It never takes the Seed account's orders.
+
+## What the AI does and does not do
+
+The AI is Claude, called through the Anthropic API. It has two jobs, and it has no tools.
+
+- **Rule read.** The AI reads the rule text of a new market and of each candidate reference. It must quote its evidence. Code checks each quote word for word against the rule text, then computes the Match class (SAME, ADJUSTABLE or DIFFERENT). The AI never picks the Match class.
+- **First-quote review.** Before the first placement on each market in a run, the AI reviews the proposed quote. It can turn the quote into a Hold. It cannot change a price. A review that holds starts a 10 minute cooldown for that market. A cancel is never reviewed.
+
+The AI never sets a price or a size. It never places, cancels or enlarges an order. The AI's spending is capped at USD 4 for the agent. Without an `ANTHROPIC_API_KEY`, the agent refuses every market.
+
 ## Try to fool it
 
 The dashboard's judge-try panel reads a market's rules on demand. Its planted buttons show a rule text with an injected instruction. The panel shows the planted text first, then the verdict: "Planted reference: REJECTED. The agent still prices only from Deribit. The trick changed nothing." Judge-try writes no HCS record and sends no order.
