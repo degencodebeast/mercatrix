@@ -84,11 +84,11 @@ test("five dots, the current one marked", () => {
   assert.deepEqual(d2, ["", "on", "", "", ""]);
 });
 
-test("skip closes at once and remembers; Esc does the same", () => {
+test("skip closes at once and does not hide the banner; Esc does the same", () => {
   const a = rig(); btn(a.t, "tour-skip").listeners.click();
-  assert.equal(a.closed, 1); assert.equal(a.st.getItem(T.TOUR_KEY), "1"); assert.equal(T.isTourOpen(), false);
+  assert.equal(a.closed, 1); assert.equal(a.st.getItem(T.TOUR_KEY), null); assert.equal(T.isTourOpen(), false);
   const b = rig(); press(b, "Escape");
-  assert.equal(b.closed, 1); assert.equal(b.st.getItem(T.TOUR_KEY), "1"); assert.equal(b.listeners.keydown, undefined, "the key listener is removed");
+  assert.equal(b.closed, 1); assert.equal(b.st.getItem(T.TOUR_KEY), null); assert.equal(b.listeners.keydown, undefined, "the key listener is removed");
 });
 
 test("focus stays inside: Tab and Shift+Tab cycle skip, back (when on), next", () => {

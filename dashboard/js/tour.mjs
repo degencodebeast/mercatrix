@@ -84,7 +84,8 @@ export function openTour({ steps, query, doc = globalThis.document, win = global
     dots.replaceChildren(...list.map((_, k2) => h("i", { class: k2 === i ? "on" : "" })));
     place();
   };
-  const finish = () => { if (done) return; done = true; remember(storage); close(); };
+  // Done, Skip and Esc only close the tour. Only the banner's × hides the banner (for the session), so the tour can be taken again.
+  const finish = () => { if (done) return; done = true; close(); };
   const keys = (e) => {
     if (e.key === "Escape") { e.preventDefault?.(); finish(); return; }
     if (e.key === "Tab") { // focus stays inside the card
