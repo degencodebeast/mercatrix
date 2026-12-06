@@ -197,7 +197,7 @@ export function ladderSvg(row, { auto = false, wide = false, nowMs = Date.now() 
   const [lo, hi] = ladderRange(row, auto, nowMs);
   const { marks, labels, x } = ladderMarks(row, [lo, hi], LW, nowMs, !wide);
   const { placed, lanes } = layoutStems(labels, { width: LW });
-  const top = 6, axisY = top + Math.max(1, lanes) * LANE_H + 46, H = axisY + 26;
+  const top = 6, axisY = top + Math.max(1, lanes) * LANE_H + 46, H = axisY + 32;
   const g = [];
   for (const m of marks.filter((k) => k.kind === "band")) g.push(s("rect", { class: "ld-band", x: m.x, y: top, width: Math.max(1, m.x2 - m.x), height: axisY - top }));
   for (const [a, b] of ladderZones(lo, hi)) g.push(s("rect", { class: "ld-zone", x: x(a), y: top, width: Math.max(1, x(b) - x(a)), height: axisY - top }, s("title", {}, ZONE_TEXT)));
@@ -206,7 +206,7 @@ export function ladderSvg(row, { auto = false, wide = false, nowMs = Date.now() 
   const st = tickStep(hi - lo, wide ? 14 : 7);
   for (let t = Math.ceil(lo / st) * st; t <= hi; t += st) {
     g.push(s("line", { class: "ld-tick", x1: x(t), x2: x(t), y1: axisY, y2: axisY + 5 }));
-    g.push(s("text", { class: "ld-tl", x: x(t), y: axisY + 20, "text-anchor": "middle" }, `${t}c`));
+    g.push(s("text", { class: "ld-tl", x: x(t), y: axisY + 26, "text-anchor": "middle" }, `${t}c`));
   }
   // stems first (a stem runs from its label box down to the axis), then the marks, then the boxes and texts on top
   const boxY = (p) => axisY - 40 - (p.lane + 1) * LANE_H + 4;

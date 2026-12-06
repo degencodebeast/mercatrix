@@ -51,3 +51,10 @@ test("every other Seed order is still a ring on the axis, and the ones off the a
   assert.equal(rings(C.ladderSvg(row(), { auto: true, wide: true, nowMs: NOW })), inside);
   assert.match(textOf(el), new RegExp(`\\+${foreign.length - inside} more Seed orders \\(Prism.s own\\), outside this price range`));
 });
+
+test("a Seed ring on the axis never touches a tick label: the labels sit below the ring", () => {
+  const svg = C.ladderSvg(row(), { auto: true, wide: true, nowMs: NOW });
+  const axisY = Number(((() => { let a; walk(svg, (n) => { if (n.attrs?.class === "ld-axis") a = n; }); return a; })()).attrs.y1);
+  const r = Number((() => { let c; walk(svg, (n) => { if (n.tag === "circle" && /seed/.test(n.attrs.class ?? "")) c = n; }); return c; })().attrs.r) + 2; // radius plus half the stroke
+  walk(svg, (n) => { if (n.tag === "text" && n.attrs.class === "ld-tl") assert.ok(Number(n.attrs.y) - 9 >= axisY + r, `tick label at ${n.attrs.y} meets the ring (bottom ${axisY + r})`); });
+});
