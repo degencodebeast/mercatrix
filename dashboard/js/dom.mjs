@@ -44,9 +44,9 @@ export function planFlap(prev, next, { reduced = reducedMotion(), ms = FLAP_TURN
 
 // A word of flap tiles. The whole word is the accessible name; the tiles are decoration. With a `key`, the last word
 // shown under that key is remembered, and a change turns the changed tiles.
-export function flap(word, { size = "m", accent = false, neutral = false, key = null } = {}) {
+export function flap(word, { size = "m", accent = false, neutral = false, blue = false, key = null } = {}) {
   const text = String(word);
-  const el = h("span", { class: `flap ${size}${accent ? " acc" : ""}${neutral ? " neutral" : ""}`, role: "img", "aria-label": text });
+  const el = h("span", { class: `flap ${size}${accent ? " acc" : ""}${neutral ? " neutral" : ""}${blue ? " blue" : ""}`, role: "img", "aria-label": text });
   const prev = key === null ? undefined : memory.get(key);
   const plan = prev === undefined ? { animate: false, changed: [] } : planFlap(prev, text);
   const turning = new Map(plan.animate ? plan.changed.map((c) => [c.i, c]) : []);

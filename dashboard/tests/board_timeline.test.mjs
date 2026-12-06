@@ -11,7 +11,7 @@ const C = await import("../js/charts.mjs");
 const T0 = Date.parse("2026-12-05T14:00:00Z");
 const iso = (s) => new Date(T0 + s * 1000).toISOString().replace(".000", "");
 const pt = (seq, sec, kind, o = {}) => ({ seq, t: iso(sec), kind, ...o });
-const texts = (svg) => { const out = []; walk(svg, (n) => { if (n.tag === "text") out.push(textOf(n)); }); return out; };
+const texts = (svg) => { const out = []; walk(svg, (n) => { if (n.tag === "text") out.push(textOf(n)); if (n.tag === "a" && n.attrs["data-word"]) out.push(n.attrs["data-word"]); }); return out; }; // a tile's words are its flap letters and plain text: data-word holds them as one
 
 test("25-i2: a market timeline holds only that market's records; a state record without a market is not on it", () => {
   const d = [{ seq: 2, rec: { k: "quote", m: "A", t: iso(0) } }, { seq: 4, rec: { k: "quote", m: "B", t: iso(5) } }];

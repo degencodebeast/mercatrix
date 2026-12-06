@@ -12,7 +12,7 @@ const hold = (seq, code = "would_cross") => pt(seq, "hold", code);
 const run = (n, from = 1, code) => Array.from({ length: n }, (_, i) => hold(from + i, code));
 const tiles = (svg) => { const out = []; walk(svg, (n) => { if (n.tag === "a" && /^#receipt=/.test(n.attrs.href ?? "") && n.attrs["data-tile"]) out.push(n); }); return out; };
 const draw = (points, selSeq = null) => C.timelineSvg(points, {}, null, selSeq, { nowMs: T0 + 400_000, mode: "PAPER" });
-const word = (a) => textOf(a.children.find((c) => c.tag === "text")); // the tile text
+const word = (a) => a.attrs["data-word"]; // the tile text ("HOLD x12": flap letters, then plain text)
 
 test("group: 12 same holds are one tile, HOLD x12, click opens the newest", () => {
   const pts = run(12);
@@ -65,10 +65,10 @@ test("group: state records never join a hold group, and different markets never 
 
 test("colour roles: Quote and Reprice tiles are blue, Hold neutral, Pull and Refuse accent; fair and band use the fair colour, our orders amber", () => {
   const svg = draw([pt(1, "quote", "quote", { b: 30 }), hold(2), pt(3, "refuse", "x")]);
-  const style = (seq) => { let s = null; walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"] === String(seq)) walk(n, (m) => { if (m.tag === "rect") s = m.attrs.style; }); }); return s; };
-  assert.match(style(1), /--flap-blue/);
-  assert.ok(!/--flap-blue|--flap-accent/.test(style(2)));
-  assert.match(style(3), /--flap-accent/);
+  const style = (seq) => { let s = null; walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"] === String(seq)) walk(n, (m) => { if (/(^| )flap( |$)/.test(m.className ?? "")) s = m.className; }); }); return s; };
+  assert.match(style(1), /\bblue\b/);
+  assert.ok(!/\bblue\b|\bacc\b/.test(style(2)) && /\bneutral\b/.test(style(2)));
+  assert.match(style(3), /\bacc\b/);
   let fairStyle = null, bidStyle = null;
   walk(svg, (n) => { if (n.tag === "polyline" && n.attrs["data-fair"]) fairStyle = n.attrs.style; if (n.tag === "g" && n.attrs["data-order"] === "bid") walk(n, (m) => { if (m.tag === "line") bidStyle = m.attrs.style; }); });
   assert.match(fairStyle, /--fair/);
@@ -97,7 +97,7 @@ test("labels: in a drawn chart no ghost word sits on a tile, another word or an 
   const svg = C.timelineSvg(pts, { venueBid: 36, venueAsk: 47 }, null, null, { nowMs: T0 + 50_000, mode: "PAPER", live: { bid: null, ask: null } });
   const ghosts = [], tilesBox = [];
   walk(svg, (n) => { if (n.tag === "text" && /tl-ghost/.test(n.attrs.class ?? "")) ghosts.push({ x: Number(n.attrs.x), y: Number(n.attrs.y) - 9, w: textOf(n).length * 5.4, h: 11 }); });
-  walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) walk(n, (r) => { if (r.tag === "rect" && !/tile-sel/.test(r.attrs.class ?? "")) tilesBox.push({ x: Number(r.attrs.x), y: Number(r.attrs.y), w: Number(r.attrs.width), h: Number(r.attrs.height) }); }); });
+  walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) walk(n, (r) => { if (r.tag === "foreignObject") tilesBox.push({ x: Number(r.attrs.x), y: Number(r.attrs.y), w: Number(r.attrs.width), h: Number(r.attrs.height) }); }); });
   assert.ok(ghosts.length >= 1);
   for (const gh of ghosts) {
     for (const tb of tilesBox) assert.ok(!C.boxesHit(gh, tb, 0), "a ghost word on a tile");
@@ -109,7 +109,7 @@ test("tiles: at most 3 lanes, no two tiles overlap, and merged tiles keep the re
   const pts = Array.from({ length: 30 }, (_, i) => pt(i + 1, i % 2 ? "reprice" : "quote", i % 2 ? "reprice" : "quote", { b: 30 + (i % 5) }));
   const svg = C.timelineSvg(pts, {}, null, null, { nowMs: T0 + 400_000, mode: "PAPER" });
   const boxes = [];
-  walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) walk(n, (r) => { if (r.tag === "rect" && !/tile-sel/.test(r.attrs.class ?? "")) boxes.push({ x: Number(r.attrs.x), y: Number(r.attrs.y), w: Number(r.attrs.width), h: Number(r.attrs.height) }); }); });
+  walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) walk(n, (r) => { if (r.tag === "foreignObject") boxes.push({ x: Number(r.attrs.x), y: Number(r.attrs.y), w: Number(r.attrs.width), h: Number(r.attrs.height) }); }); });
   assert.ok(boxes.length < 30 && boxes.length >= 3);
   assert.ok(new Set(boxes.map((b) => b.y)).size <= 3, "at most 3 lanes");
   for (const a of boxes) for (const b of boxes) if (a !== b) assert.ok(!C.boxesHit(a, b, 0), "two tiles overlap");
@@ -122,9 +122,9 @@ test("tiles: at most 3 lanes, no two tiles overlap, and merged tiles keep the re
 test("selection is its own cue: a selected Hold keeps the neutral colour and gets an outline", () => {
   const svg = draw(run(4), 2);
   let tileRect = null, sel = null, selLine = null;
-  walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) walk(n, (r) => { if (r.tag === "rect" && r.attrs.class === "tile-sel") sel = r; else if (r.tag === "rect") tileRect = r; }); if (n.tag === "line" && n.attrs.class === "tile-sel-line") selLine = n; });
+  walk(svg, (n) => { if (n.tag === "a" && n.attrs["data-tile"]) walk(n, (r) => { if (r.tag === "rect" && r.attrs.class === "tile-sel") sel = r; else if (/(^| )flap( |$)/.test(r.className ?? "")) tileRect = r; }); if (n.tag === "line" && n.attrs.class === "tile-sel-line") selLine = n; });
   assert.ok(sel && selLine, "outline and solid drop line");
-  assert.ok(!/flap-accent|var\(--accent\)/.test(tileRect.attrs.style), "the Hold tile is not accent-coloured");
+  assert.ok(!/\bacc\b/.test(tileRect.className), "the Hold tile is not accent-coloured");
   assert.ok(!/flap-accent|var\(--accent\)/.test(sel.attrs.style + selLine.attrs.style), "the selection cue is not the Pull/Refuse colour");
 });
 

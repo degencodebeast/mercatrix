@@ -1,5 +1,5 @@
 // SVG ladder (1.4 #1) and timeline (1.4 #2). Drawn from rows built by model.mjs; all text via text nodes.
-import { h, s } from "./dom.mjs";
+import { h, s, flap } from "./dom.mjs";
 import { TICK_BAND, cents, kindWord, ACCENT_KINDS, orderLines, ageText, probToCents, plainReason } from "./model.mjs";
 import { utc } from "./dom.mjs";
 import { crosshairLayer, wireCrosshair, marksOf } from "./crosshair.mjs";
@@ -331,11 +331,16 @@ export const codeList = (t) => [...t.codeCount].sort((a, b) => b[1] - a[1] || St
 export const plusText = (n) => (n >= 1000 ? `+${+(n / 1000).toFixed(1)}k` : `+${n}`);
 const tileWord = (t, extra = 0) => `${t.kind === "state" ? "STATE" : kindWord(t.kind)} ${t.n > 1 ? `x${t.n}` : `#${t.last.seq}`}${extra ? ` ${plusText(extra)} more` : ""}`; // "+165 more": plain words for a reader
 
+// A tile is flap letters ("QUOTE", the board's own flap component at its smallest size) and then plain text ("#208", "x163 +1 more"). One flap letter is 14 units.
+export const FLAP_LETTER = 14, REST_CHAR = 6.8, TILE_GAP = 6, TILE_PAD = 4;
+export const tileParts = (t, extra = 0) => ({ word: t.kind === "state" ? "STATE" : kindWord(t.kind), rest: `${t.n > 1 ? `x${t.n}` : `#${t.last.seq}`}${extra ? ` ${plusText(extra)} more` : ""}` });
+export const tileWidth = (t, extra = 0) => { const { word, rest } = tileParts(t, extra); return word.length * FLAP_LETTER - 2 + TILE_GAP + rest.length * REST_CHAR + TILE_PAD; };
+
 // Pure: tile lanes, at most `maxLanes`. A tile takes the first lane whose last tile ends before it starts; one that fits in no lane merges into the nearest
 // tile that closes its lane, which then reads "... +N" (N records). Returns { placed: [{ tile, cx, w, lane, extra, merged }], lanes }.
 export function layoutTiles(tiles, cxOf, { L, R, maxLanes = 3, charW = 7, pad = 12 } = {}) {
   const placed = [], laneEnd = [];
-  const widthOf = (t, extra) => tileWord(t, extra).length * charW + pad;
+  const widthOf = (t, extra) => tileWidth(t, extra); // the flap word and its plain text (charW and pad are the old single-text sizes)
   const leftOf = (cx, w) => Math.min(Math.max(cx - w / 2, L), R - w);
   for (const t of tiles) {
     const cx = cxOf(t), w = widthOf(t, 0), left = leftOf(cx, w);
@@ -641,22 +646,21 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   for (const m of mk) {
     const p = m.p, t = m.t;
     const role = tileRole(t), hot = role === "hot";
-    const word = tileWord(t, m.textless ? 0 : m.extra);
+    const parts = tileParts(t, m.textless ? 0 : m.extra), word = tileWord(t, m.textless ? 0 : m.extra);
     const group = t.n > 1;
     const clock = (q) => utc(q.t);
     const newest = m.merged.length ? m.merged[m.merged.length - 1].last : p; // a click opens the newest record the tile stands for
     const tail = m.extra ? `, ${plusText(m.extra)} more records (${m.extra} exactly) up to #${newest.seq}` : "";
     const label = group ? `${t.n} holds (${codeList(t)}), ${clock(t.first)} to ${clock(t.last)}, newest #${p.seq}${tail}` : `${p.kind === "state" ? `state to ${p.to}` : kindWord(p.kind)} #${p.seq}${tail}`;
     const sel = selSeq !== null && selSeq >= t.first.seq && selSeq <= newest.seq;
-    const edgeColour = hot ? "var(--flap-accent)" : role === "blue" ? "var(--flap-blue)" : "var(--board-edge)";
-    const textColour = hot ? "var(--flap-accent)" : role === "blue" ? "var(--flap-blue)" : "var(--flap-ch)";
     const rx = tileX(m), ry = tileY(m);
-    const a = s("a", { href: `#receipt=${newest.seq}`, "data-tile": String(newest.seq), "data-cx": String(+m.cx.toFixed(2)), ...(group || m.extra ? { "data-count": String(t.n + m.extra) } : {}), "aria-label": label, ...(sel ? { "aria-current": "true" } : {}), style: "cursor:pointer" },
+    const a = s("a", { href: `#receipt=${newest.seq}`, "data-tile": String(newest.seq), "data-word": word, "data-cx": String(+m.cx.toFixed(2)), ...(group || m.extra ? { "data-count": String(t.n + m.extra) } : {}), "aria-label": label, ...(sel ? { "aria-current": "true" } : {}), style: "cursor:pointer" },
       s("title", {}, group ? label : `${label}${p.code ? `, ${p.code}` : ""}`),
       // the selected tile keeps its kind colour (a Hold stays neutral): selection is its own cue, an outline round the tile and a solid drop line
       sel ? s("rect", { class: "tile-sel", x: rx - 3, y: ry - 3, width: m.w + 6, height: 24, "stroke-width": 2, style: "fill:none;stroke:var(--ink)" }) : null,
-      s("rect", { x: rx, y: ry, width: m.w, height: 18, "stroke-width": 1, style: `fill:var(--board);stroke:${edgeColour}` }),
-      s("text", { x: rx + m.w / 2, y: ry + 13, "text-anchor": "middle", style: `fill:${textColour};font-weight:700` }, word));
+      // the board's flap component, smallest size, in the kind's colour; the rest ("#208", "x163 +1 more") is plain text beside it
+      s("foreignObject", { x: rx, y: ry, width: m.w, height: 18, class: "tile-fo" },
+        h("div", { class: "tile-flap" }, flap(parts.word, { size: "xs", accent: hot, blue: role === "blue", neutral: role === "neutral" }), h("span", { class: "tile-rest" }, parts.rest))));
     if (onPick) a.addEventListener("click", () => onPick(newest.seq));
     const clear = lineBoxes.filter((b) => b.of !== m); // another marker's tile and time text: the line breaks there
     for (const [a0, b0] of lineAround(m.cx, ry + (span0(m) ? 34 : 18), B, clear)) {
