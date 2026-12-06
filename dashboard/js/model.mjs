@@ -168,7 +168,7 @@ export function hedgeLine(rec) {
 export function shortLine(title) {
   if (!title) return null;
   let t = String(title).trim().replace(/\?$/, "").replace(/^Will\s+/i, "").replace(/\s+(be|is)\s+/i, " ")
-    .replace(/,?\s*\d{4}(,?\s+at\s+\d{1,2}:\d{2}(:\d{2})?\s*UTC)?$/, "") // only the known tail, at the very end: ", 2026" or ", 2026 at 18:00 UTC". Anything after it (a condition) keeps the whole title.
+    .replace(/(?<=\b\d{1,2}),\s*\d{4}(,?\s+at\s+\d{1,2}:\d{2}(:\d{2})?\s*UTC)?$/, "") // only the date tail "<day>, <year>" or "<day>, <year> at HH:MM UTC" at the very end; any other number (a price, "by 2030", "November 2026") and any later condition keep the title
     .replace(/\$(\d)/g, "USD $1");
   return t.length ? t : String(title);
 }
@@ -409,7 +409,7 @@ export function parseLocation(pathname, hash) {
   if (!VIEW_IDS.includes(name)) return parseHash("");
   let arg = null;
   if (name === "rules" && rest.length) { try { arg = decodeURIComponent(rest.join("/")); } catch { arg = rest.join("/"); } }
-  if (name === "receipts" && /^\d+$/.test(rest[0] ?? "") && Number(rest[0]) > 0) return { view: name, arg: null, receipt: null, card: Number(rest[0]) }; // /receipts/<seq>
+  if (name === "receipts" && rest.length === 1 && /^\d+$/.test(rest[0]) && Number(rest[0]) > 0) return { view: name, arg: null, receipt: null, card: Number(rest[0]) }; // /receipts/<seq>
   return { view: name, arg, receipt: null };
 }
 

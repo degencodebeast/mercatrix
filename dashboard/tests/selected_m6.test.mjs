@@ -106,3 +106,44 @@ test("M6 fix: '#receipts=' with an empty value means no filter (all markets)", (
   assert.equal(M.parseHash("#receipts=").view, "receipts");
   assert.equal(M.parseHash("#rules=").arg, null);
 });
+
+test("shortLine fix: a trailing number that is not 'day, year' keeps its digits", () => {
+  assert.equal(M.shortLine("Will ETH be above $3500?"), "ETH above USD 3500");
+  assert.equal(M.shortLine("Will the S&P 500 close above 5000?"), "the S&P 500 close above 5000");
+  assert.equal(M.shortLine("Will HBAR reach $1.2000?"), "HBAR reach USD 1.2000");
+  assert.equal(M.shortLine("Will BTC be above $60,000 by 2030?"), "BTC above USD 60,000 by 2030");
+  assert.equal(M.shortLine("Will BTC be above $60,000 in 2026?"), "BTC above USD 60,000 in 2026");
+  assert.equal(M.shortLine("Will SaucerSwap cumulative trading volume be at least $7 billion at the end of November 2026?"), "SaucerSwap cumulative trading volume at least USD 7 billion at the end of November 2026");
+  assert.equal(M.shortLine("Will BTC be at or above $75,000 on November 27, 2026, at 18:00:00 UTC?"), "BTC at or above USD 75,000 on November 27");
+  assert.equal(M.shortLine("Will HBAR be at or above $0.05 on December 16, 2026 at 18:00 UTC?"), "HBAR at or above USD 0.05 on December 16");
+});
+
+const REAL_TITLES = [
+  "Will Bitcoin (BTC) be at or above $60,000 on December 16, 2026 at 18:00 UTC?", "Will Bitcoin dip to $60,000 in December?", "Will Bitcoin dip to 60k in December?", "Will Bitcoin go UP in the next 5 minutes?",
+  "Will BTC be at or above $75,000 on November 27, 2026, at 18:00:00 UTC?", "Will DOVU be at or above $0.001 on November 23, 2026, at 00:00:00 UTC?", "Will HBAR be at or above $0.05 on December 16, 2026 at 18:00 UTC?",
+  "Will HBAR be at or above $0.08 on November 27, 2026, at 18:00:00 UTC?", "Will SAUCE be at or above $0.009 on December 16, 2026 at 18:00 UTC?", "Will SAUCE be at or above $0.01 on November 27, 2026, at 18:00:00 UTC?",
+  "Will SaucerSwap cumulative trading volume be at least $7 billion at the end of November 2026?", "Will SaucerSwap reported TVL exceed $30 million on November 30, 2026, at 18:00:00 UTC?",
+  "Will the Federal Reserve change its target interest rate at the December 2026 FOMC meeting?", "Will the Federal Reserve Cut rates by >25bps at their December 2026 meeting?", "Will the Federal Reserve Cut rates by 25bps at their December 2026 meeting?",
+  "Will the Federal Reserve Hike rates by >25bps at their December 2026 meeting?", "Will the Federal Reserve Hike rates by 0bps at their December 2026 meeting?", "Will the Federal Reserve Hike rates by 25bps at their December 2026 meeting?",
+  "Will the price of Bitcoin be above $60,000 on December 11?", "Will the price of Bitcoin be above $60,000 on December 16?", "Will the U.S. unemployment rate be at or above 4.2% for November 2026?",
+  "Will the unemployment rate (U-3) be above 4.1% in November?", "Will there be no change in Fed interest rates after the December 2026 meeting?",
+];
+
+test("shortLine fix: the real market titles change only by the plain edits (Will, be/is, ?, USD) and the 'day, year [at HH:MM UTC]' tail", () => {
+  for (const t of REAL_TITLES) {
+    let want = t.replace(/\?$/, "").replace(/^Will\s+/i, "").replace(/\s+(be|is)\s+/i, " ").replace(/\$(\d)/g, "USD $1");
+    want = want.replace(/(?<=\b\d{1,2}),\s*\d{4}(,?\s+at\s+\d{1,2}:\d{2}(:\d{2})?\s*UTC)?$/, "");
+    assert.equal(M.shortLine(t), want, t);
+    // no digit group of the title is lost except the year of a "day, year" tail
+    const digits = (s) => (s.match(/\d+/g) ?? []).join(",");
+    const dayYear = /\b\d{1,2},\s*\d{4}/.test(t);
+    if (!dayYear) assert.equal(digits(M.shortLine(t)), digits(t), `${t}: a number was lost`);
+  }
+  assert.equal(REAL_TITLES.length, 23, "the real titles found in the records and notes");
+});
+
+test("route fix: /receipts/<seq> takes exactly one segment (Vercel serves one)", () => {
+  assert.equal(M.parseLocation("/receipts/3708", "").card, 3708);
+  assert.equal(M.parseLocation("/receipts/3708/x", "").card, undefined);
+  assert.equal(M.parseLocation("/receipts/3708/x", "").view, "receipts");
+});
