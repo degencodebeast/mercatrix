@@ -59,3 +59,18 @@ test("25-7: the card holds no colour or size in JS: only CSS classes", () => {
   let styled = false; walk(c, (n) => { if (n.attrs?.style) styled = true; });
   assert.equal(styled, false);
 });
+
+const copyButtons = (root) => { let n = 0; walk(root, (x) => { if (x.tag === "button" && String(x.className).split(" ").includes("copy-link")) n += 1; }); return n; };
+
+test("25-7: an event card is shown: exactly one Copy link on the page (the card's), not two", () => {
+  const root = V.renderBoard(ctxFor(3, rs));
+  assert.ok(card(root));
+  assert.equal(copyButtons(root), 1);
+  assert.equal(copyButtons(card(root)), 1);
+});
+
+test("25-7: no event card (the newest record): the receipt head keeps its Copy link", () => {
+  const root = V.renderBoard(ctxFor(4, rs));
+  assert.equal(card(root), null);
+  assert.equal(copyButtons(root), 1);
+});
