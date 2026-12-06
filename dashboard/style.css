@@ -298,6 +298,16 @@ table.t td.mono, table.t td.nw { white-space: nowrap; overflow-wrap: normal; }
 
 /* ticket 25 item 1: selected decision, proof line, feed filters */
 .decision .dec-head { margin-bottom: 4px; }
+/* M6 selected decision: two columns as the design (the card and its title on the left, the sentence, proof and steps on the right); stacked at 390 px */
+.sel-grid { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 14px 32px; margin-top: 16px; }
+.sel-left { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.sel-left .label { color: var(--ink2); }
+.sel-title { font-size: 14px; color: var(--ink2); line-height: 1.3; }
+.sel-sub { font-size: 12.5px; color: var(--ink2); }
+.sel-more { font-size: 13px; color: var(--ink); }
+.sel-right { min-width: 0; }
+.sel-right .why { margin-top: 0; }
+@media (max-width: 639px) { .sel-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; } }
 .proof { margin: 4px 0 8px; color: var(--ink2); }
 .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .filters .btn { padding: 4px 12px; font-size: 13px; }
@@ -360,3 +370,4 @@ table.t .flap { vertical-align: middle; }
   .pipe .st { white-space: normal; }
 }
 .why, .rc-why, .rc-code, .ai-read p, .sec p, .receipt p { overflow-wrap: anywhere; } /* a long unbroken word breaks inside its box at every width */
+@media (max-width: 639px) { .pipe { grid-template-columns: repeat(2, minmax(0, 1fr)); } } /* after the auto-fit rule above: 2 columns at 390 px */

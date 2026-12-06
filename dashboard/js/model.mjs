@@ -159,6 +159,15 @@ export function hedgeLine(rec) {
 }
 
 // `raw: false` (the list tables) leaves the record's own text out of the sentence: the list shows it behind its "record text" disclosure instead.
+// A short line for the selected decision, from the market's own title (no short-title field exists in the status or the config): a leading "Will", the
+// trailing "?" and a ", <year>" or time-of-day tail are dropped, "$" amounts read "USD". "Will HBAR be at or above $0.05 on December 16, 2026?" gives
+// "HBAR at or above USD 0.05 on December 16". null when there is no title.
+export function shortLine(title) {
+  if (!title) return null;
+  let t = String(title).trim().replace(/\?$/, "").replace(/^Will\s+/i, "").replace(/\s+(be|is)\s+/i, " ").replace(/,\s*\d{4}.*$/, "").replace(/\s+at\s+\d{1,2}:\d{2}.*$/i, "").replace(/\$(\d)/g, "USD $1");
+  return t.length ? t : String(title);
+}
+
 export function whySentence(rec, title, prev = null, { raw = true } = {}) {
   const name = title ? `\u201c${title}\u201d` : `market ${shortMarket(rec.m ?? "")}`;
   const fair = rec.f !== undefined ? `fair ${cents(rec.f)} give or take ${cents(rec.u)}` : "no fair price";
@@ -381,7 +390,7 @@ export function parseHash(hash) {
     return { view: "board", arg, receipt: Number.isInteger(n) && n > 0 ? n : null };
   }
   const view = VIEW_IDS.includes(name) ? name : "board";
-  return { view, arg: name === "rules" ? arg : null, receipt: null };
+  return { view, arg: name === "rules" || name === "receipts" ? arg : null, receipt: null }; // #rules=<market> and #receipts=<market> carry a market
 }
 
 // Every view the app can show besides the board. vercel.json rewrites one path per id (a test keeps the two in step).

@@ -1,7 +1,7 @@
 // The /board main view: board rows, ladder grid, selected strip with the why sentence, receipt, timeline.
 import { h, flap, link, utc } from "./dom.mjs";
 import {
-  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
+  shortLine, ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
   shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps, orderCaption,
 } from "./model.mjs";
 import { ladderView, timelineSvg, groupMarkers } from "./charts.mjs";
@@ -144,15 +144,25 @@ export function renderDecision(ctx) {
     if (st.tx) line.append(" ", link(hashscanTx(ctx, st.tx), "HashScan"));
     if (st.hcs && hcsUrl) line.append(" ", link(hcsUrl, "HashScan"));
   });
+  const tk = ticker(row?.title, rec.m);
+  const more = ctx.run.decisions.filter((x) => x.rec.m === rec.m).length - 1; // the other records of this market in this run
+  const short = shortLine(row?.title) ?? title;
+  const live = ctx.cfg.MODE === "LIVE";
+  const rawBits = [rec.why ? String(rec.why) : null, reason && !whySentence(rec, null, prevRec(ctx, ctx.selRec)).includes(reason) ? reason : null].filter(Boolean);
   return h("section", { class: "sec decision", "aria-label": "Selected decision" },
-    h("div", { class: "rc-head dec-head" }, flap(kindWord(rec.k), { size: "m", accent: ACCENT_KINDS.has(rec.k), neutral: NEUTRAL_KINDS.has(rec.k) }),
-      h("div", { class: "meta" }, h("span", { class: "label" }, `Decision · ${ctx.cfg.MODE}`), h("span", { style: "font-size:16px;font-weight:600" }, title),
-        h("span", { style: "font-size:13px;font-weight:600" }, headline(rec))),
-      h("div", { class: "right" }, h("div", { class: "seq" }, `#${d.seq}`), eventCardShown(ctx) ? null : copyLink(ctx, d.seq))), // the event card holds the one Copy link
-    h("p", { class: "why" }, whySentence(rec, row?.title ?? null, prevRec(ctx, ctx.selRec))),
-    rec.why ? h("p", { class: "small" }, `Record text: ${rec.why}`, reason && !whySentence(rec, null, prevRec(ctx, ctx.selRec)).includes(reason) ? ` ${reason}` : "") : null,
-    line,
-    h("div", { class: "strip" }, pipelineBlock(rec, d.seq, ctx)));
+    h("div", { class: "sel-grid" },
+      h("div", { class: "sel-left" },
+        h("span", { class: "label" }, `Selected \u00b7 ${tk} \u00b7 Record #${d.seq}${live ? " on Hedera" : ""}`),
+        flap(kindWord(rec.k), { size: "m", accent: ACCENT_KINDS.has(rec.k), neutral: NEUTRAL_KINDS.has(rec.k) }),
+        h("span", { class: "sel-title", title }, short),
+        h("span", { class: "sel-sub" }, `${ctx.cfg.MODE} \u00b7 ${headline(rec)}`),
+        more > 0 ? h("a", { class: "sel-more", href: `#receipts=${encodeURIComponent(rec.m)}` }, `${more} more on this market`) : null,
+        eventCardShown(ctx) ? null : copyLink(ctx, d.seq)), // the event card holds the one Copy link
+      h("div", { class: "sel-right" },
+        h("p", { class: "why" }, whySentence(rec, row?.title ? short : null, prevRec(ctx, ctx.selRec))), // the short line names the market, not the whole question
+        line,
+        rawBits.length ? h("details", { class: "rec-text", "data-key": `sel:${d.seq}` }, h("summary", { class: "small" }, "record text"), rawBits.map((x) => h("span", { class: "small mono" }, x))) : null,
+        h("div", { class: "strip" }, pipelineBlock(rec, d.seq, ctx)))));
 }
 
 // D1: the board shows ONE ladder, the selected market, with an auto price range. The grid stays on #markets.
@@ -383,9 +393,12 @@ function whyCell(ctx, x) {
 }
 
 export function renderReceiptsList(ctx) {
-  const all = ctx.run.decisions.slice(-60).reverse();
+  const only = ctx.receiptsMarket ?? null; // #receipts=<market>: that market's records only
+  const all = ctx.run.decisions.filter((x) => only === null || x.rec.m === only).slice(-60).reverse();
+  const tk = only !== null ? ticker(ctx.rows.find((r) => r.market === only)?.title, only) : null;
   return h("section", { class: "sec", "aria-label": "Receipts" },
-    h("div", { class: "sec-head" }, h("h2", {}, "Receipts"), h("span", { class: "small" }, `${all.length} newest decisions of this run`)),
+    h("div", { class: "sec-head" }, h("h2", {}, tk ? `Receipts \u00b7 ${tk}` : "Receipts"),
+      h("span", { class: "small" }, `${all.length} newest decisions of ${tk ? "this market" : "this run"}`, tk ? [" \u00b7 ", h("a", { href: "#receipts" }, "all markets")] : null)),
     h("div", { class: "scroll" }, h("table", { class: "t" },
       h("thead", {}, h("tr", {}, ["Record", "Time UTC", "Market", "Decision", "Code", "Why"].map((c) => h("th", { class: c === "Code" ? "codecol" : null }, c)))),
       h("tbody", {}, all.map((x) => h("tr", { "data-seq": x.seq, class: "rc-row", onclick: (e) => openReceipt(x.seq, e) }, h("td", {}, h("a", { href: `#receipt=${x.seq}` }, `#${x.seq}`)), h("td", { class: "nw" }, fmtTime(x.rec.t)),

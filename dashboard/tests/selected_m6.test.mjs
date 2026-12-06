@@ -1,0 +1,94 @@
+// Design M6: the selected decision in two columns: label, flap, short title, "N more on this market" on the left; sentence, proof, record text (closed), steps on the right.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { installFakeDom, textOf, walk } from "./helpers.mjs";
+
+installFakeDom();
+const M = await import("../js/model.mjs");
+const V = await import("../js/views_board.mjs");
+const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+
+const T = "Will HBAR be at or above $0.30 on December 16, 2026?";
+const rows = [
+  { seq: 1, rec: { k: "config", ri: "r1", t: "2026-12-05T13:00:00Z" } },
+  { seq: 2, rec: { k: "quote", m: "mA", ri: "r1", t: "2026-12-05T14:00:00Z", f: 40, u: 2, b: 38, a: 42, code: "quote", why: "RAW F 40.0c u 2.0c delta 3.0c" } },
+  { seq: 3, rec: { k: "hold", m: "mA", ri: "r1", t: "2026-12-05T14:00:10Z", f: 40, u: 2, code: "would_cross", why: "RAW would cross text" } },
+  { seq: 4, rec: { k: "hold", m: "mB", ri: "r1", t: "2026-12-05T14:00:20Z", code: "no_fair_price", why: "RAW other market" } },
+];
+const status = { trading_state: "ACTIVE", at: "2026-12-05T14:00:21Z", markets: [{ market: "mA", title: T, best_bid: 400000, best_ask: null, fair: 0.4, u: 0.02, foreign: [] }, { market: "mB", title: "Will Bitcoin (BTC) be at or above $60,000 on December 16, 2026 at 18:00 UTC?", best_bid: null, best_ask: null, fair: null, u: null, foreign: [] }] };
+const ctxFor = (seq, MODE = "PAPER") => { const run = M.splitRun(rows); return { cfg: { MODE }, data: { starting: false, status, rows }, run, rows: M.boardRows(status, run.decisions), selRec: run.decisions.find((d) => d.seq === seq), recMissing: false, stale: { stale: false }, baseUrl: "x" }; };
+const decision = (ctx) => V.renderDecision(ctx);
+const find = (el, pred) => { let hit = null; walk(el, (n) => { if (!hit && pred(n)) hit = n; }); return hit; };
+
+test("M6: label 'Selected · TICKER · Record #N' (PAPER has no Hedera), flap, SHORT title, not the full question", () => {
+  const el = decision(ctxFor(3));
+  const t = textOf(el);
+  assert.ok(t.includes("Selected · HBAR · Record #3"));
+  assert.ok(!/Record #3 on Hedera/.test(t), "PAPER: no Hedera wording");
+  assert.match(textOf(decision(ctxFor(3, "LIVE"))), /Record #3 on Hedera/);
+  const title = find(el, (n) => n.className === "sel-title");
+  assert.equal(textOf(title), "HBAR at or above USD 0.30 on December 16");
+  assert.ok(!/Will |\?/.test(textOf(title)), "not the full market question");
+  assert.equal(title.attrs.title, T, "the full question stays in the hover");
+});
+
+test("M6: shortLine from real titles", () => {
+  assert.equal(M.shortLine("Will Bitcoin (BTC) be at or above $60,000 on December 16, 2026 at 18:00 UTC?"), "Bitcoin (BTC) at or above USD 60,000 on December 16");
+  assert.equal(M.shortLine("Will HBAR be at or above $0.30 on December 16, 2026?"), "HBAR at or above USD 0.30 on December 16");
+  assert.equal(M.shortLine(null), null);
+  assert.equal(M.shortLine("Fed December decision"), "Fed December decision");
+});
+
+test("M6: 'N more on this market' counts the market's other records and links to them; none when it is the only record", () => {
+  const el = decision(ctxFor(3));
+  const a = find(el, (n) => n.className === "sel-more");
+  assert.equal(textOf(a), "1 more on this market");
+  assert.equal(a.attrs.href, "#receipts=mA");
+  assert.equal(find(decision(ctxFor(4)), (n) => n.className === "sel-more"), null, "market mB has one record");
+});
+
+test("M6: the raw record text is not visible by default but reachable behind a closed 'record text' disclosure", () => {
+  const el = decision(ctxFor(3));
+  const d = find(el, (n) => n.tag === "details");
+  assert.ok(d && d.attrs.open === undefined, "closed by default");
+  assert.match(textOf(d.children[0]), /record text/);
+  assert.ok(textOf(d).includes("RAW would cross text"));
+  const visible = [];
+  walk(el, (n) => { if (n.tag === "p" || n.className === "why") visible.push(textOf(n)); });
+  assert.ok(!visible.some((v) => v.includes("RAW would cross text")), "the raw text is in no open paragraph");
+  assert.ok(!/Record text:/.test(textOf(el)), "no open 'Record text:' line");
+});
+
+test("M6: the right column holds the sentence, the proof line and the steps; the left holds label, flap, title, link", () => {
+  const el = decision(ctxFor(3));
+  const left = find(el, (n) => n.className === "sel-left"), right = find(el, (n) => n.className === "sel-right");
+  assert.ok(textOf(left).includes("Selected") && textOf(left).includes("HBAR at or above"));
+  assert.ok(find(right, (n) => n.className === "why") && find(right, (n) => n.className === "proof small") && find(right, (n) => n.className === "pipe"));
+  const proof = find(right, (n) => n.className === "proof small");
+  assert.equal(proof.children[0], "decided 14:00:10 UTC"); // (the fake DOM keeps appended strings as they are)
+});
+
+test("M6: two columns at 1440, stacked at 390", () => {
+  assert.match(/\.sel-grid\s*\{([^}]*)\}/.exec(css)[1], /grid-template-columns:\s*250px minmax\(0, 1fr\)/);
+  assert.match(css, /@media \(max-width: 639px\) \{ \.sel-grid \{ grid-template-columns: minmax\(0, 1fr\)/);
+});
+
+test("M6: #receipts=<market> lists only that market's records", () => {
+  assert.equal(M.parseHash("#receipts=mA").view, "receipts");
+  assert.equal(M.parseHash("#receipts=mA").arg, "mA");
+  assert.equal(M.parseHash("#receipts").arg, null);
+  const base = ctxFor(3);
+  const one = V.renderReceiptsList({ ...base, receiptsMarket: "mA" });
+  const seqs = []; walk(one, (n) => { if (n.tag === "tr" && n.attrs?.["data-seq"]) seqs.push(n.attrs["data-seq"]); });
+  assert.deepEqual(seqs.sort(), ["2", "3"]);
+  assert.match(textOf(one), /Receipts · HBAR/);
+  const all = []; walk(V.renderReceiptsList(base), (n) => { if (n.tag === "tr" && n.attrs?.["data-seq"]) all.push(n.attrs["data-seq"]); });
+  assert.deepEqual(all.sort(), ["2", "3", "4"]);
+});
+
+test("M6: the sentence names the market by its short line, not the whole question", () => {
+  const t = textOf(find(decision(ctxFor(3)), (n) => n.className === "why"));
+  assert.ok(t.includes("“HBAR at or above USD 0.30 on December 16”"), t);
+  assert.ok(!t.includes("Will HBAR"), t);
+});

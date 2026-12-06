@@ -75,3 +75,9 @@ test("390: nothing runs off the right edge: steps in 2 columns, long words break
   assert.match(rule(".key, .try-row, .filters, .hdr-row, .hdr-row .line"), /flex-wrap:\s*wrap/);
   assert.match(rule(".ask-input"), /min-width:\s*0/);
 });
+
+test("390: the steps grid really is 2 columns: the last narrow rule wins over the auto-fit rule", () => {
+  const rules = [...css.matchAll(/(?:^|\n)(@media \(max-width: 639px\) \{ )?\.pipe \{ grid-template-columns: ([^;]*);/g)].map((m) => [Boolean(m[1]), m[2]]);
+  const last = rules[rules.length - 1];
+  assert.deepEqual(last, [true, "repeat(2, minmax(0, 1fr))"], JSON.stringify(rules));
+});

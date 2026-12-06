@@ -24,7 +24,7 @@ let lastKey = null;
 function readHash() {
   const p = parseLocation(location.pathname, location.hash);
   view = p.view;
-  hashArg = p.view === "rules" ? p.arg : null;
+  hashArg = p.view === "rules" || p.view === "receipts" ? p.arg : null;
   wantSeq = p.receipt;
 }
 
@@ -51,7 +51,7 @@ function context() {
     recMissing = pick.missing && wantSeq === null;
   }
   const baseUrl = globalThis.location ? `${location.origin ?? ""}${location.pathname ?? ""}` : "";
-  return { cfg, data, run, rows, selRec, recMissing, stale: st, baseUrl };
+  return { cfg, data, run, rows, selRec, recMissing, stale: st, baseUrl, receiptsMarket: view === "receipts" ? hashArg : null };
 }
 
 const isStale = () => Boolean(data.status && staleness(data.status, Date.now()).stale);
