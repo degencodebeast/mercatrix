@@ -11,7 +11,7 @@ const rec = (k, extra = {}) => ({ k, ri: "r1", t: "2026-12-05T14:00:00Z", ...ext
 const rows = [
   { seq: 1, rec: { k: "config", ri: "r1", t: "2026-12-05T13:00:00Z" } },
   { seq: 2, rec: rec("quote", { m: "mA", f: 40, u: 2, b: 38, a: 42 }) },
-  { seq: 3, rec: rec("state", { cz: "stale_ref", to: "REDUCING", t: "2026-12-05T14:00:05Z" }) },
+  { seq: 3, rec: rec("state", { cz: "stale_ref", to: "REDUCING", t: "2026-12-05T14:00:05Z" }), consensus: "1765000005.000000001" },
   { seq: 4, rec: rec("state", { cz: "operator", to: "ACTIVE", t: "2026-12-05T14:00:10Z" }) },
   { seq: 5, rec: rec("hold", { m: "mA", code: "x", t: "2026-12-05T14:00:12Z" }) },
 ];
@@ -36,7 +36,7 @@ test("25-fu: a state row has its HCS HashScan link in LIVE", () => {
   const st = trs(V.renderFeed(live)).find((n) => n.attrs["data-seq"] === "3");
   let href = null;
   walk(st, (n) => { if (n.tag === "a" && /hashscan/.test(n.attrs.href ?? "")) href = n.attrs.href; });
-  assert.match(href, /topic\/0\.0\.77\/message\/3$/);
+  assert.equal(href, "https://hashscan.io/mainnet/transaction/1765000005.000000001");
 });
 
 test("25-fu: the Account filter keeps only state records; market filters drop them", () => {

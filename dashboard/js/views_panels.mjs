@@ -1,7 +1,7 @@
 // Judge-try (1.4 #10), rule diff (1.4 #5) and the HCS audit page (1.4 #9).
 import { h, link } from "./dom.mjs";
 import { shortId, policyBadge, shortMarket, cents, kindWord, refHeading, VENUE_NAMES, usd2 } from "./model.mjs";
-import { ticker, hashscanTopicMessage } from "./views_board.mjs";
+import { ticker, hashscanRecord } from "./views_board.mjs";
 import { topicCount } from "./data.mjs";
 import { hashscanBase } from "./model.mjs";
 
@@ -205,7 +205,7 @@ export async function renderAudit(ctx) {
   const recent = ctx.run.decisions.slice(-20).reverse();
   root.append(h("div", { class: "sec" }, h("div", { class: "sec-head" }, h("h2", {}, "Latest records"), h("span", { class: "small" }, `${recent.length} shown`)),
     h("div", { class: "scroll" }, h("table", { class: "t" }, h("thead", {}, h("tr", {}, ["Record", "Time UTC", "Decision", "Market", "id", "HashScan"].map((c) => h("th", {}, c)))),
-      h("tbody", {}, recent.map((d) => { const u = hashscanTopicMessage(ctx, d.seq); return h("tr", {}, h("td", {}, `#${d.seq}`), h("td", { class: "nw" }, (d.rec.t ?? "").slice(11, 19)), h("td", {}, kindWord(d.rec.k)),
+      h("tbody", {}, recent.map((d) => { const u = hashscanRecord(ctx, d.seq); return h("tr", {}, h("td", {}, `#${d.seq}`), h("td", { class: "nw" }, (d.rec.t ?? "").slice(11, 19)), h("td", {}, kindWord(d.rec.k)),
         h("td", {}, ticker(ctx.rows.find((r) => r.market === d.rec.m)?.title, d.rec.m)), h("td", { class: "mono" }, d.rec.id ?? ""), h("td", {}, u ? link(u, "open") : "PAPER log")); }))))));
   return root;
 }

@@ -1,7 +1,7 @@
 // "Ask the agent" (ticket 19): one question in, one short answer out, with links to the records it used.
 // The panel only POSTs {question} to /ask and shows the reply as text. It has no other call and no action.
 import { h, link } from "./dom.mjs";
-import { hashscanTopicMessage } from "./views_board.mjs";
+import { hashscanRecord } from "./views_board.mjs";
 
 export const ASK_LABEL = "Answers come from an AI reading this agent's public records. It cannot trade.";
 export const AI_LABEL = "AI summary. Check the linked records.";
@@ -14,7 +14,7 @@ export function resetAsk() { panel = null; }
 
 // Each cited record number links to HashScan (LIVE) or to the receipt on this board (PAPER).
 export function recordLinks(ctx, seqs) {
-  return seqs.map((seq) => link(hashscanTopicMessage(ctx, seq) ?? `#receipt=${seq}`, `#${seq}`, { class: "rec-link" }));
+  return seqs.map((seq) => link(hashscanRecord(ctx, seq) ?? `#receipt=${seq}`, `#${seq}`, { class: "rec-link" }));
 }
 
 function answerBox(ctx, a) {

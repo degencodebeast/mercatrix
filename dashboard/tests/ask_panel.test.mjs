@@ -9,7 +9,7 @@ FEl.prototype.replaceChildren = function (...kids) { this.children = []; this.ap
 const { renderAsk, ASK_LABEL, AI_LABEL, resetAsk } = await import("../js/views_ask.mjs");
 
 const PAPER = { cfg: { MODE: "PAPER", API_BASE_URL: "http://api.test" } };
-const LIVE = { cfg: { MODE: "LIVE", API_BASE_URL: "http://api.test", HCS_TOPIC_ID: "0.0.77", MIRROR_BASE_URL: "https://testnet.mirrornode.hedera.com" } };
+const LIVE = { data: { rows: [{ seq: 41, rec: { k: "hold" }, consensus: "1765000041.000000002" }] }, cfg: { MODE: "LIVE", API_BASE_URL: "http://api.test", HCS_TOPIC_ID: "0.0.77", MIRROR_BASE_URL: "https://testnet.mirrornode.hedera.com" } };
 
 const find = (root, pred) => { const out = []; walk(root, (n) => { if (pred(n)) out.push(n); }); return out; };
 const button = (root, text) => find(root, (n) => n.tag === "button" && textOf(n) === text)[0];
@@ -41,13 +41,13 @@ test("Ask posts the question to /ask and shows the answer with record links (PAP
   assert.deepEqual(links.map((a) => [textOf(a), a.attrs.href]), [["#2", "#receipt=2"], ["#5", "#receipt=5"]]);
 });
 
-test("LIVE: each cited record links to its HashScan topic message", async () => {
+test("LIVE: each cited record links to its HashScan transaction", async () => {
   resetAsk();
   const { fetchFn } = rig(reply(200, { answer: "Yes.", cited_seqs: [41], cannot_answer: false, kind: "answer" }));
   const root = renderAsk(LIVE, fetchFn);
   await ask(root, "q");
   const a = find(root, (n) => n.tag === "a")[0];
-  assert.match(a.attrs.href, /^https:\/\/hashscan\.io\/testnet\/topic\/0\.0\.77\/message\/41$/);
+  assert.match(a.attrs.href, /^https:\/\/hashscan\.io\/testnet\/transaction\/1765000041\.000000002$/);
 });
 
 test("answer text is text: markup in it never becomes an element", async () => {

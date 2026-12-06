@@ -22,9 +22,12 @@ const prevRec = (ctx, d) => previousDecision(ctx.run.decisions, d.seq, d.rec.m, 
 const flapOf = (txt, size = "s", accent = false, key = null, neutral = false) => flap(txt, { size, accent, key, neutral });
 const fmtTime = (t) => (t ? utc(t) : "");
 
-export function hashscanTopicMessage(ctx, seq) {
-  if (ctx.cfg.MODE !== "LIVE" || !ctx.cfg.HCS_TOPIC_ID) return null;
-  return `${hashscanBase(ctx.cfg.MIRROR_BASE_URL)}/topic/${ctx.cfg.HCS_TOPIC_ID}/message/${seq}`;
+// A record's HashScan page is its transaction, by the consensus time the mirror node gave it (the topic/message form is a dead page). PAPER or a row
+// without a consensus time gets no link.
+export function hashscanRecord(ctx, seq) {
+  if (ctx.cfg.MODE !== "LIVE") return null;
+  const row = (ctx.run?.decisions ?? ctx.data?.rows ?? []).find((r) => r.seq === seq) ?? (ctx.data?.rows ?? []).find((r) => r.seq === seq);
+  return row?.consensus ? `${hashscanBase(ctx.cfg.MIRROR_BASE_URL)}/transaction/${encodeURIComponent(row.consensus)}` : null;
 }
 export function hashscanTx(ctx, tx) {
   return `${hashscanBase(ctx.cfg.MIRROR_BASE_URL)}/transaction/${encodeURIComponent(tx)}`;
@@ -32,7 +35,7 @@ export function hashscanTx(ctx, tx) {
 
 function recordCell(ctx, d) {
   if (!d) return h("div", { class: "cell" });
-  const url = hashscanTopicMessage(ctx, d.seq);
+  const url = hashscanRecord(ctx, d.seq);
   return h("div", { class: "cell" },
     h("span", { style: "font-weight:700;font-size:14px" }, h("span", { class: "m-hcs" }), `#${d.seq}`),
     url ? link(url, "HashScan", { style: "font-size:12px" }) : h("span", { class: "sub" }, ctx.cfg.MODE === "LIVE" ? "" : "PAPER log"));
@@ -195,7 +198,7 @@ function standingOrders(ctx, market, seq, atMs) {
 function proofLine(ctx, d) {
   const rec = d.rec;
   const steps = proofSteps(rec, d.seq, d.consensus, ctx.cfg.MODE);
-  const hcsUrl = hashscanTopicMessage(ctx, d.seq);
+  const hcsUrl = hashscanRecord(ctx, d.seq);
   const line = h("p", { class: "proof small", "aria-label": "Timed proof line" });
   steps.forEach((st, i) => {
     if (i > 0) line.append(" \u00b7 ");
@@ -216,7 +219,7 @@ export function renderReceipt(ctx, { detailOnly = false } = {}) {
   const row = ctx.rows.find((r) => r.market === rec.m);
   const title = row?.title ?? `market ${shortMarket(rec.m)}`;
   const pre = clausePreview(rec.cl);
-  const url = hashscanTopicMessage(ctx, d.seq);
+  const url = hashscanRecord(ctx, d.seq);
   const clauseDd = pre
     ? [pre.text, pre.cut ? h("span", { class: "sub" }, "cut preview, not the whole rule") : null,
        link(`#rules=${rec.m}`, pre.cut ? "Full clause in the rule diff" : "Open the rule diff", { class: "sub" })]
@@ -359,7 +362,7 @@ export function renderFeed(ctx, filter = "all") {
     h("div", { class: "scroll" }, h("table", { class: "t" },
       h("thead", {}, h("tr", {}, ["Record", "Time UTC", "Market", "Decision", "Why", "HashScan"].map((c) => h("th", {}, c)))),
       h("tbody", {}, shown.map((x) => {
-        const url = hashscanTopicMessage(ctx, x.seq);
+        const url = hashscanRecord(ctx, x.seq);
         const fresh = feedNewAfter !== null && x.seq > feedNewAfter;
         const isState = x.rec.k === "state";
         return h("tr", { "data-seq": String(x.seq), "data-kind": x.rec.k, class: fresh ? "fresh" : null },
