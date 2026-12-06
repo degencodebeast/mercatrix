@@ -170,14 +170,24 @@ def test_make_record_log_live_is_hcs(tmp_path: Path) -> None:
     assert hcslog_mod.STUB is False
 
 
+def _make_log(make: str, tmp_path: Path, chain: FakeChain | None = None) -> HcsLog | JsonlLog:
+    every = timedelta(minutes=15)
+    if make == "hcs":
+        return HcsLog(TOPIC, chain or FakeChain(), UAID, hold_every=every)
+    return JsonlLog(str(tmp_path / "j.jsonl"), UAID, hold_every=every)
+
+
+def _decision(kind: DecisionKind, code: str, at: datetime, market: str = "m1", fair: float = 0.41) -> bytes:
+    d = Decision(MarketId(market), kind, code, "why", None, MatchClass.ADJUSTABLE, Prob(fair), Prob(0.03),
+                 None, None, None)
+    return encode(d, HASH, UAID, {"t": at, "ri": "89abcdef"})
+
+
 @pytest.mark.parametrize("make", ["hcs", "jsonl"])
 def test_hold_change_by_code(make: str, tmp_path: Path) -> None:
-    """R50: a Hold logs on a change of (code, prices rounded to the cent, Trading state), or every 15 min;
-    F jitter of 0.1c with the same code logs nothing. Both logs share the rule."""
-    chain = FakeChain()
-    every = timedelta(minutes=15)
-    log: HcsLog | JsonlLog = (HcsLog(TOPIC, chain, UAID, hold_every=every) if make == "hcs"
-                              else JsonlLog(str(tmp_path / "j.jsonl"), UAID, hold_every=every))
+    """R50 (ticket 29): a Hold logs on a change of (market, code), or once the Policy interval passed since the last
+    logged Hold of that (market, code). Prices drift without effect. A Refuse does not end the run; a Quote does."""
+    log = _make_log(make, tmp_path)
 
     def n() -> int:
         return log.last_sequence() or 0
@@ -187,20 +197,93 @@ def test_hold_change_by_code(make: str, tmp_path: Path) -> None:
     assert skipped.status == "SUCCESS" and n() == 1
     log.submit(_hold("b", 0.411, T0 + timedelta(seconds=20)), 1.0)  # code changed
     assert n() == 2
-    log.submit(_hold("b", 0.436, T0 + timedelta(seconds=30)), 1.0)  # F moved 2.5c: rounded price changed
+    log.submit(_hold("b", 0.436, T0 + timedelta(seconds=30)), 1.0)  # F moved 2.5c: no longer a new Hold
+    assert n() == 2
+    log.submit(_hold("b", 0.436, T0 + timedelta(minutes=16)), 1.0)  # 15 min since the last logged Hold: heartbeat
     assert n() == 3
-    log.submit(_hold("b", 0.436, T0 + timedelta(minutes=16)), 1.0)  # 15 min since the last logged Hold
-    assert n() == 4
     log.submit(_hold("b", 0.436, T0 + timedelta(minutes=17), market="m2"), 1.0)  # another market
+    assert n() == 4
+    log.submit(_decision(DecisionKind.REFUSE, "x", T0 + timedelta(minutes=17)), 1.0)  # every other Decision logs
     assert n() == 5
-    other = Decision(MarketId("m1"), DecisionKind.REFUSE, "x", "w", None, None, None, None, None, None, None)
-    log.submit(encode(other, HASH, UAID, {"t": T0 + timedelta(minutes=17)}), 1.0)  # every other Decision logs
-    log.submit(_hold("b", 0.436, T0 + timedelta(minutes=17, seconds=5)), 1.0)  # a Hold after a Refuse: logs
+    log.submit(_hold("b", 0.436, T0 + timedelta(minutes=17, seconds=5)), 1.0)  # a Refuse does not end the run
+    assert n() == 5
+    log.submit(_decision(DecisionKind.QUOTE, "q", T0 + timedelta(minutes=17, seconds=6)), 1.0)
+    log.submit(_hold("b", 0.436, T0 + timedelta(minutes=17, seconds=7)), 1.0)  # a Quote ends m1's runs: logs
     assert n() == 7
-    st = json.loads(_hold("b", 0.436, T0 + timedelta(minutes=17, seconds=6)))
-    st["st"] = "REDUCING"  # Trading state changed
-    log.submit(json.dumps(st).encode(), 1.0)
-    assert n() == 8
+    log.submit(_hold("b", 0.436, T0 + timedelta(minutes=17, seconds=8), market="m2"), 1.0)  # m2 run was not ended
+    assert n() == 7
+
+
+@pytest.mark.parametrize("make", ["hcs", "jsonl"])
+def test_repeat_hold_thirty_ticks_drifting_numbers_one_record(make: str, tmp_path: Path) -> None:
+    """Ticket 29: 30 ticks of the same Hold with drifting F write one record."""
+    log = _make_log(make, tmp_path)
+    for i in range(30):
+        log.submit(_hold("would_cross", 0.30 + 0.0123 * i, T0 + timedelta(seconds=10 * i)), 1.0)
+    assert log.last_sequence() == 1
+
+
+@pytest.mark.parametrize("make", ["hcs", "jsonl"])
+def test_three_codes_on_one_market_each_once_per_window(make: str, tmp_path: Path) -> None:
+    """Ticket 29: three Hold codes in every tick of one market: one record each per window, one more each after it."""
+    log = _make_log(make, tmp_path)
+    codes = ("venue_seed", "would_cross", "outside_tick_band")
+    for i in range(30):
+        for c in codes:
+            log.submit(_hold(c, 0.41 + 0.01 * i, T0 + timedelta(seconds=10 * i)), 1.0)
+    assert log.last_sequence() == 3
+    for c in codes:
+        log.submit(_hold(c, 0.5, T0 + timedelta(minutes=16)), 1.0)
+    assert log.last_sequence() == 6
+
+
+@pytest.mark.parametrize("kind", [DecisionKind.QUOTE, DecisionKind.REPRICE, DecisionKind.PULL, DecisionKind.TAKE])
+def test_action_decisions_never_throttled(kind: DecisionKind, tmp_path: Path) -> None:
+    log = _make_log("jsonl", tmp_path)
+    for i in range(5):
+        log.submit(_decision(kind, "same", T0 + timedelta(seconds=i)), 1.0)
+    assert log.last_sequence() == 5
+
+
+@pytest.mark.parametrize("kind", [DecisionKind.QUOTE, DecisionKind.REPRICE, DecisionKind.PULL, DecisionKind.TAKE])
+def test_action_decision_ends_that_markets_runs_only(kind: DecisionKind, tmp_path: Path) -> None:
+    log = _make_log("jsonl", tmp_path)
+    log.submit(_hold("a", at=T0), 1.0)
+    log.submit(_hold("a", at=T0, market="m2"), 1.0)
+    log.submit(_decision(kind, "act", T0 + timedelta(seconds=1)), 1.0)  # m1
+    log.submit(_hold("a", at=T0 + timedelta(seconds=2)), 1.0)  # m1: logs again
+    log.submit(_hold("a", at=T0 + timedelta(seconds=2), market="m2"), 1.0)  # m2: still throttled
+    assert log.last_sequence() == 4
+
+
+def test_refuse_each_tick_does_not_reset_hold_gate(tmp_path: Path) -> None:
+    """Ticket 29 cause (c): a per-tick Refuse (no_llm_key) used to end the run of Holds every tick."""
+    log = _make_log("jsonl", tmp_path)
+    for i in range(30):
+        at = T0 + timedelta(seconds=10 * i)
+        log.submit(_hold("would_cross", at=at), 1.0)
+        log.submit(_decision(DecisionKind.REFUSE, "no_llm_key", at), 1.0)
+    assert log.last_sequence() == 31  # 1 Hold + 30 Refuses
+
+
+def test_dropped_hold_returns_last_written_sequence(tmp_path: Path) -> None:
+    """Ticket 27 reads the receipt: a dropped Hold returns the newest written sequence, SUCCESS."""
+    log = _make_log("jsonl", tmp_path)
+    log.submit(_hold("a"), 1.0)
+    log.submit(_decision(DecisionKind.REFUSE, "x", T0), 1.0)
+    got = log.submit(_hold("a", at=T0 + timedelta(seconds=10)), 1.0)
+    assert (got.status, got.sequence) == ("SUCCESS", 2)
+
+
+def test_real_paper_sequence_writes_six(tmp_path: Path) -> None:
+    """Ticket 29: 120 real PAPER records (seq 554-673, 4 min, 3 markets). 119 Holds on 5 distinct (market, code)
+    pairs and one trailing Reprice (which ends only its own market's runs, after every Hold of it). 5 + 1 = 6."""
+    items = json.loads((Path(__file__).parent / "fixtures" / "paper_holds_0442z.json").read_text())
+    assert len(items) == 120
+    log = JsonlLog(str(tmp_path / "j.jsonl"), UAID, hold_every=timedelta(minutes=15))
+    for it in items:
+        log.submit(json.dumps(it["rec"], separators=(",", ":")).encode(), 1.0)
+    assert log.last_sequence() == 6
 
 
 def test_uaid_matches_sdk_vector(monkeypatch: pytest.MonkeyPatch) -> None:

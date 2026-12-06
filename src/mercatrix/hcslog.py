@@ -131,42 +131,45 @@ def _checked_fields(record: bytes) -> dict[str, object]:
     return fields
 
 
-def _cent(v: object) -> int | None:
-    return round(v) if isinstance(v, int | float) else None
+_ACTION_KINDS = frozenset({"quote", "reprice", "pull", "take"})
 
 
 class _HoldGate:
-    """R50: a Hold is logged on a change of (reason code, prices rounded to the cent, Trading state), or once the
-    Policy interval has passed since the last logged Hold of that market. The free-text reason is not in the key.
-    Any other record of the market ends the run of Holds, so the next Hold logs. Off when `every` is None."""
+    """R50 (ticket 29): a Hold is logged when its (market, reason code) has no logged Hold yet, or once the Policy
+    interval has passed since the last logged Hold of that pair (a heartbeat). Prices, F, gap, USD, the free-text
+    reason and the Trading state are not in the key: they drift every tick. Several codes on one market keep
+    separate times. A Quote, Reprice, Pull or Take of a market ends that market's runs of Holds, and a `state`
+    record ends every run (F3). A Refuse or any other record does not. Off when `every` is None."""
 
     def __init__(self, every: timedelta | None) -> None:
         self._every = every
-        self._last: dict[str, tuple[tuple[object, ...], datetime]] = {}
+        self._last: dict[tuple[str, object], datetime] = {}
 
     def skip(self, f: dict[str, object]) -> bool:
         m = f.get("m")
         if self._every is None or f.get("k") != "hold" or not isinstance(m, str):
             return False
-        prev = self._last.get(m)
-        return prev is not None and prev[0] == self._key(f) and self._time(f) - prev[1] < self._every
+        prev = self._last.get(self._key(m, f))
+        return prev is not None and self._time(f) - prev < self._every
 
     def note(self, f: dict[str, object]) -> None:
         """Call after a record was written (or sent)."""
         m = f.get("m")
-        if f.get("k") == "state":  # F3: a Trading state change ends every market's run of Holds
+        k = f.get("k")
+        if k == "state":  # F3: a Trading state change ends every market's run of Holds
             self._last.clear()
             return
         if self._every is None or not isinstance(m, str):
             return
-        if f.get("k") == "hold":
-            self._last[m] = (self._key(f), self._time(f))
-        else:
-            self._last.pop(m, None)
+        if k == "hold":
+            self._last[self._key(m, f)] = self._time(f)
+        elif k in _ACTION_KINDS:
+            for key in [key for key in self._last if key[0] == m]:
+                del self._last[key]
 
     @staticmethod
-    def _key(f: dict[str, object]) -> tuple[object, ...]:
-        return (f.get("code"), _cent(f.get("f")), _cent(f.get("b")), _cent(f.get("a")), f.get("st"))
+    def _key(m: str, f: dict[str, object]) -> tuple[str, object]:
+        return (m, f.get("code"))
 
     @staticmethod
     def _time(f: dict[str, object]) -> datetime:

@@ -1,0 +1,3820 @@
+[
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.44,
+"t": "2026-12-06T04:40:07Z",
+"tk": {
+"age": 706836,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 3.0c: never taken; gap 49.0c u 3.0c; size x gap USD 22.44"
+},
+"seq": 554
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:40:07Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 555
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:40:07Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 3.0c: no quote side inside the tick band"
+},
+"seq": 556
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:40:07Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 557
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:40:07Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 558
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.45,
+"t": "2026-12-06T04:40:17Z",
+"tk": {
+"age": 706846,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 3.0c: never taken; gap 49.0c u 3.0c; size x gap USD 22.45"
+},
+"seq": 559
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:40:17Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 560
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:40:17Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 3.0c: no quote side inside the tick band"
+},
+"seq": 561
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:40:17Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 562
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:40:17Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 563
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.45,
+"t": "2026-12-06T04:40:27Z",
+"tk": {
+"age": 706856,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 3.0c: never taken; gap 49.0c u 3.0c; size x gap USD 22.45"
+},
+"seq": 564
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:40:27Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 565
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:40:27Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 3.0c: no quote side inside the tick band"
+},
+"seq": 566
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:40:27Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 567
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:40:27Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 568
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.46,
+"t": "2026-12-06T04:40:37Z",
+"tk": {
+"age": 706866,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 3.0c: never taken; gap 49.0c u 3.0c; size x gap USD 22.46"
+},
+"seq": 569
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:40:37Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 570
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:40:37Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 3.0c: no quote side inside the tick band"
+},
+"seq": 571
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:40:37Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 572
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:40:37Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 573
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.46,
+"t": "2026-12-06T04:40:47Z",
+"tk": {
+"age": 706876,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 3.0c: never taken; gap 49.0c u 3.0c; size x gap USD 22.46"
+},
+"seq": 574
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:40:47Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 575
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:40:47Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 3.0c: no quote side inside the tick band"
+},
+"seq": 576
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:40:47Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 577
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:40:47Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 578
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.46,
+"t": "2026-12-06T04:40:57Z",
+"tk": {
+"age": 706886,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 3.0c: never taken; gap 49.0c u 3.0c; size x gap USD 22.46"
+},
+"seq": 579
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:40:57Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 580
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 3.0,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:40:57Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 3.0c: no quote side inside the tick band"
+},
+"seq": 581
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:40:57Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 582
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:40:57Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 583
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.48,
+"t": "2026-12-06T04:41:07Z",
+"tk": {
+"age": 706896,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.9c: never taken; gap 49.1c u 3.0c; size x gap USD 22.48"
+},
+"seq": 584
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:41:07Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 585
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:41:07Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.9c: no quote side inside the tick band"
+},
+"seq": 586
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:41:07Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 587
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:41:07Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 588
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.52,
+"t": "2026-12-06T04:41:17Z",
+"tk": {
+"age": 706906,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.8c: never taken; gap 49.2c u 3.0c; size x gap USD 22.52"
+},
+"seq": 589
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:41:17Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 590
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:41:17Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.8c: no quote side inside the tick band"
+},
+"seq": 591
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:41:17Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 592
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:41:17Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 593
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.53,
+"t": "2026-12-06T04:41:27Z",
+"tk": {
+"age": 706916,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.8c: never taken; gap 49.2c u 3.0c; size x gap USD 22.53"
+},
+"seq": 594
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:41:27Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 595
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:41:27Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.8c: no quote side inside the tick band"
+},
+"seq": 596
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:41:27Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 597
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:41:27Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 598
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.53,
+"t": "2026-12-06T04:41:37Z",
+"tk": {
+"age": 706926,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.8c: never taken; gap 49.2c u 3.0c; size x gap USD 22.53"
+},
+"seq": 599
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:41:37Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 600
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:41:37Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.8c: no quote side inside the tick band"
+},
+"seq": 601
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:41:37Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 602
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:41:37Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 603
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.57,
+"t": "2026-12-06T04:41:47Z",
+"tk": {
+"age": 706936,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.7c: never taken; gap 49.3c u 3.0c; size x gap USD 22.57"
+},
+"seq": 604
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:41:47Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 6c would cross resting bid 52c"
+},
+"seq": 605
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:41:47Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.7c: no quote side inside the tick band"
+},
+"seq": 606
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:41:47Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 607
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:41:47Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 608
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.56,
+"t": "2026-12-06T04:41:57Z",
+"tk": {
+"age": 706946,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.8c: never taken; gap 49.2c u 3.0c; size x gap USD 22.56"
+},
+"seq": 609
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:41:57Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 610
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:41:57Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.8c: no quote side inside the tick band"
+},
+"seq": 611
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:41:57Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 612
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:41:57Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 613
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.56,
+"t": "2026-12-06T04:42:07Z",
+"tk": {
+"age": 706956,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.8c: never taken; gap 49.2c u 3.0c; size x gap USD 22.56"
+},
+"seq": 614
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:42:07Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 615
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:42:07Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.8c: no quote side inside the tick band"
+},
+"seq": 616
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:42:07Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 617
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:42:07Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 618
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.57,
+"t": "2026-12-06T04:42:17Z",
+"tk": {
+"age": 706966,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.7c: never taken; gap 49.3c u 3.0c; size x gap USD 22.57"
+},
+"seq": 619
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:42:17Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 6c would cross resting bid 52c"
+},
+"seq": 620
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:42:17Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.7c: no quote side inside the tick band"
+},
+"seq": 621
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:42:17Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 622
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:42:17Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 623
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.56,
+"t": "2026-12-06T04:42:27Z",
+"tk": {
+"age": 706976,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.7c: never taken; gap 49.3c u 3.0c; size x gap USD 22.56"
+},
+"seq": 624
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:42:27Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 6c would cross resting bid 52c"
+},
+"seq": 625
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:42:27Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.7c: no quote side inside the tick band"
+},
+"seq": 626
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:42:27Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 627
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:42:27Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 628
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.57,
+"t": "2026-12-06T04:42:37Z",
+"tk": {
+"age": 706986,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.7c: never taken; gap 49.3c u 3.0c; size x gap USD 22.57"
+},
+"seq": 629
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:42:37Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 6c would cross resting bid 52c"
+},
+"seq": 630
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:42:37Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.7c: no quote side inside the tick band"
+},
+"seq": 631
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:42:37Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 632
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:42:37Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 633
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.56,
+"t": "2026-12-06T04:42:47Z",
+"tk": {
+"age": 706996,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.7c: never taken; gap 49.3c u 3.0c; size x gap USD 22.56"
+},
+"seq": 634
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:42:47Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 6c would cross resting bid 52c"
+},
+"seq": 635
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:42:47Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.7c: no quote side inside the tick band"
+},
+"seq": 636
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:42:47Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 637
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:42:47Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 638
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.55,
+"t": "2026-12-06T04:42:57Z",
+"tk": {
+"age": 707006,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.8c: never taken; gap 49.2c u 3.0c; size x gap USD 22.55"
+},
+"seq": 639
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:42:57Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 640
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:42:57Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.8c: no quote side inside the tick band"
+},
+"seq": 641
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:42:57Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 642
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:42:57Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 643
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.56,
+"t": "2026-12-06T04:43:07Z",
+"tk": {
+"age": 707016,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.7c: never taken; gap 49.3c u 3.0c; size x gap USD 22.56"
+},
+"seq": 644
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:43:07Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 645
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.7,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:43:07Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.7c: no quote side inside the tick band"
+},
+"seq": 646
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:43:07Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 647
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:43:07Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 648
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.51,
+"t": "2026-12-06T04:43:17Z",
+"tk": {
+"age": 707026,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.8c: never taken; gap 49.2c u 3.0c; size x gap USD 22.51"
+},
+"seq": 649
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:43:17Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 650
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.8,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:43:17Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.8c: no quote side inside the tick band"
+},
+"seq": 651
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:43:17Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 652
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:43:17Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 653
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.51,
+"t": "2026-12-06T04:43:27Z",
+"tk": {
+"age": 707036,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.9c: never taken; gap 49.1c u 3.0c; size x gap USD 22.51"
+},
+"seq": 654
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:43:27Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 655
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:43:27Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.9c: no quote side inside the tick band"
+},
+"seq": 656
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:43:27Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 657
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:43:27Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 658
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.51,
+"t": "2026-12-06T04:43:37Z",
+"tk": {
+"age": 707046,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.9c: never taken; gap 49.1c u 3.0c; size x gap USD 22.51"
+},
+"seq": 659
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:43:37Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 660
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:43:37Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.9c: no quote side inside the tick band"
+},
+"seq": 661
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:43:37Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 662
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:43:37Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 663
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.5,
+"t": "2026-12-06T04:43:47Z",
+"tk": {
+"age": 707056,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.9c: never taken; gap 49.1c u 3.0c; size x gap USD 22.50"
+},
+"seq": 664
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:43:47Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 665
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:43:47Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.9c: no quote side inside the tick band"
+},
+"seq": 666
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:43:47Z",
+"u": 3.6,
+"v": 1,
+"why": "ask 49c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 667
+},
+{
+"rec": {
+"code": "resting",
+"d": 3.8,
+"f": 44.4,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:43:47Z",
+"u": 3.6,
+"v": 1,
+"why": "quote rests; F 44.4c u 3.6c delta 3.8c; bid 40c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 668
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "venue_seed",
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"sp": "unknown_seen_before_start",
+"src1": true,
+"sxg": 22.5,
+"t": "2026-12-06T04:43:57Z",
+"tk": {
+"age": 707066,
+"ff": null,
+"id": "01a21f85-7676-7505-957a-962e3c1ac61c",
+"p": 48.0
+},
+"tkn": "uuid7",
+"u": 3.0,
+"v": 1,
+"why": "Seed order 52c vs F 2.9c: never taken; gap 49.1c u 3.0c; size x gap USD 22.50"
+},
+"seq": 669
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "would_cross",
+"d": 8.3,
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:43:57Z",
+"u": 3.0,
+"v": 1,
+"why": "ask 7c would cross resting bid 52c"
+},
+"seq": 670
+},
+{
+"rec": {
+"cl": "observation single_reading vs any_time_in_period (other event)",
+"code": "outside_tick_band",
+"d": 8.3,
+"ev": "test event",
+"f": 2.9,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f39-d771-70ef-944d-5abc2cf85d99",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"deribit:7489d66e7b9f"
+],
+"rh": [
+"24d695e9",
+"b337f24a",
+"54d06fa6"
+],
+"ri": "d0cb063b",
+"rj": [
+"polymarket:698a764a9523"
+],
+"rn": 2,
+"src1": true,
+"t": "2026-12-06T04:43:57Z",
+"u": 3.0,
+"v": 1,
+"why": "event \"test event\" +5.0c; F 2.9c: no quote side inside the tick band"
+},
+"seq": 671
+},
+{
+"rec": {
+"code": "would_cross",
+"d": 4.2,
+"f": 42.6,
+"id": "fe066bcb",
+"k": "hold",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rn": 1,
+"src1": true,
+"t": "2026-12-06T04:43:57Z",
+"u": 3.9,
+"v": 1,
+"why": "ask 47c would cross resting bid 64c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 672
+},
+{
+"rec": {
+"code": "reprice_cancel",
+"d": 4.2,
+"f": 42.6,
+"id": "fe066bcb",
+"k": "reprice",
+"m": "01a21f34-190a-7438-8573-f4f28d5ca552",
+"mc": "ADJUSTABLE",
+"ph": "6b3cb3e4",
+"ref": [
+"price_model:HBAR:ebc446800239"
+],
+"rh": [
+"af1d7ca0",
+null
+],
+"ri": "d0cb063b",
+"rid": "01a249a5-ccec-7909-8bbe-01423719619b",
+"rn": 1,
+"rph": "cancel",
+"src1": true,
+"t": "2026-12-06T04:43:57Z",
+"u": 3.9,
+"v": 1,
+"why": "cancelled bid 40c; F 44.4c -> 42.6c; 40c -> 38c; Hedge: skipped, below minimum (USD 2)"
+},
+"seq": 673
+}
+]
