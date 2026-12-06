@@ -110,10 +110,13 @@ export function renderBoard(ctx) {
 
 // A past record was picked (a marker or a feed row): one sentence about it, a way back to the live board, a link to share.
 // The newest decision is the live state: no card.
+const eventCardShown = (ctx) => {
+  const newest = ctx.run.decisions[ctx.run.decisions.length - 1];
+  return Boolean(ctx.selRec && newest && ctx.selRec.seq !== newest.seq);
+};
 export function renderEventCard(ctx) {
   const d = ctx.selRec;
-  const newest = ctx.run.decisions[ctx.run.decisions.length - 1];
-  if (!d || !newest || d.seq === newest.seq) return null;
+  if (!eventCardShown(ctx)) return null;
   const row = ctx.rows.find((r) => r.market === d.rec.m);
   const e = eventLine(d.rec, ticker(row?.title, d.rec.m), prevRec(ctx, d));
   return h("section", { class: "event-card", "aria-label": "Event card" },
@@ -141,7 +144,7 @@ export function renderDecision(ctx) {
     h("div", { class: "rc-head dec-head" }, flap(kindWord(rec.k), { size: "m", accent: ACCENT_KINDS.has(rec.k), neutral: NEUTRAL_KINDS.has(rec.k) }),
       h("div", { class: "meta" }, h("span", { class: "label" }, `Decision · ${ctx.cfg.MODE}`), h("span", { style: "font-size:16px;font-weight:600" }, title),
         h("span", { style: "font-size:13px;font-weight:600" }, headline(rec))),
-      h("div", { class: "right" }, h("div", { class: "seq" }, `#${d.seq}`), copyLink(ctx, d.seq))),
+      h("div", { class: "right" }, h("div", { class: "seq" }, `#${d.seq}`), eventCardShown(ctx) ? null : copyLink(ctx, d.seq))), // the event card holds the one Copy link
     h("p", { class: "why" }, whySentence(rec, row?.title ?? null, prevRec(ctx, ctx.selRec))),
     rec.why ? h("p", { class: "small" }, `Record text: ${rec.why}`, reason && !whySentence(rec, null, prevRec(ctx, ctx.selRec)).includes(reason) ? ` ${reason}` : "") : null,
     line,
