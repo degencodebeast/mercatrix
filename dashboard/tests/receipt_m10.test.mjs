@@ -149,5 +149,5 @@ test("standalone: #receipts=<seq> and /receipts/<seq> open one receipt; #receipt
   assert.equal(M.parseLocation("/receipts/12", "").card, 12);
   assert.equal(M.parseLocation("/receipts", "").card, undefined);
   const vercel = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
-  assert.ok(vercel.rewrites.some((w) => w.source === "/receipts/:seq" && w.destination === "/board.html"));
+  assert.ok(vercel.rewrites.some((w) => w.source === "/receipts/:seq" && w.destination === "/board"));
 });

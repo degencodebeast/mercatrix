@@ -5,47 +5,47 @@
   "rewrites": [
     {
       "source": "/try",
-      "destination": "/board.html"
+      "destination": "/board"
     },
     {
       "source": "/rules",
-      "destination": "/board.html"
+      "destination": "/board"
     },
     {
       "source": "/audit",
-      "destination": "/board.html"
+      "destination": "/board"
     },
     {
       "source": "/receipts",
-      "destination": "/board.html"
+      "destination": "/board"
     },
     {
       "source": "/markets",
-      "destination": "/board.html"
+      "destination": "/board"
     },
     {
       "source": "/proof",
-      "destination": "/board.html"
+      "destination": "/board"
     },
     {
       "source": "/policy",
-      "destination": "/board.html"
+      "destination": "/board"
     },
     {
       "source": "/proves",
-      "destination": "/board.html"
+      "destination": "/board"
     },
     {
       "source": "/verify",
-      "destination": "/board.html"
+      "destination": "/board"
     },
     {
       "source": "/rules/:market",
-      "destination": "/board.html"
+      "destination": "/board"
     },
     {
       "source": "/receipts/:seq",
-      "destination": "/board.html"
+      "destination": "/board"
     }
   ]
 }

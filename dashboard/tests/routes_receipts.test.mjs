@@ -16,7 +16,7 @@ test("31: vercel.json rewrites cover every view id the app knows", () => {
   for (const id of M.VIEW_IDS) {
     const r = vercel.rewrites.find((w) => matches(w.source, `/${id}`));
     assert.ok(r, `no rewrite for /${id}`);
-    assert.equal(r.destination, "/board.html");
+    assert.equal(r.destination, "/board");
   }
   assert.ok(vercel.rewrites.some((w) => matches(w.source, "/rules/mkt-1")), "a rule diff path with a market");
 });
