@@ -1,7 +1,7 @@
 // The header, three rows (R3): 1 name, mode badge, quiet tokens, clock and record count, then the role sentence;
 // 2 navigation; 3 the status strip. The run id and the full Agent ID are on Proof and identity, not here.
 import { h, flap, counterFlap } from "./dom.mjs";
-import { pulse, stateReadout, ROLE_SENTENCE, sourceAges } from "./model.mjs";
+import { pulse, stateReadout, ROLE_SENTENCE, sourceAges, usd2 } from "./model.mjs";
 
 export const NAV = [
   { id: "board", text: "Board", href: "#board" },
@@ -48,7 +48,7 @@ export function renderHeader(ctx, view, startedAtMs, nowMs) {
     h("a", { class: "btn ghost proves", href: "#proves" }, "What this proves"));
 
   const facts = status && !d.starting
-    ? [["money in use", `USD ${status.capital_used_usd} of ${status.capital_cap_usd}`], ["safety stops", status.breaker_trips], ["open orders", status.open_orders]]
+    ? [["money in use", `USD ${usd2(status.capital_used_usd)} of ${usd2(status.capital_cap_usd)}`], ["safety stops", status.breaker_trips], ["open orders", status.open_orders]]
     : [];
   const ageS = status && Number.isFinite(Date.parse(status.at)) ? Math.max(0, Math.round((nowMs - Date.parse(status.at)) / 1000)) : null;
   const lastAt = (d.rows ?? []).map((r) => Date.parse(r.rec?.t)).filter(Number.isFinite).reduce((a, b) => Math.max(a, b), -Infinity);
@@ -57,7 +57,7 @@ export function renderHeader(ctx, view, startedAtMs, nowMs) {
   const loss = status && !d.starting && typeof status.loss_today_usd === "number" && Number.isFinite(status.loss_today_usd) ? status.loss_today_usd : null;
   const spent = status && !d.starting && typeof status.llm_spent_usd === "number" && Number.isFinite(status.llm_spent_usd) ? status.llm_spent_usd : null;
   const llmCap = run.config?.rec.cfg?.llm; // the cap the run started with (config record); no call count is stored, so none is shown
-  const llm = spent === null ? null : `AI spend USD ${spent.toFixed(2)}${typeof llmCap === "number" && Number.isFinite(llmCap) ? ` of ${llmCap.toFixed(2)}` : ""}`;
+  const llm = spent === null ? null : `AI spend USD ${usd2(spent)}${typeof llmCap === "number" && Number.isFinite(llmCap) ? ` of ${llmCap.toFixed(2)}` : ""}`;
   const row3 = h("div", { class: "hdr-row r3", role: "status", "aria-label": "Trading state" },
     h("div", { class: "state" }, h("span", { class: "label" }, "Trading state"),
       ro.flap ? flap(ro.word, { size: "m", accent: ro.accent, key: "state" }) : h("span", { class: ro.accent ? "accent big" : "big" }, ro.word),
@@ -66,7 +66,7 @@ export function renderHeader(ctx, view, startedAtMs, nowMs) {
     h("div", { class: `facts${stale ? " stale" : ""}` }, facts.map(([k, v]) => h("span", {}, `${k} `, h("b", {}, String(v)), asOf))),
     h("div", { class: "small ages" }, [ageS === null ? "no status time" : `status ${ageS} s old`, lastRecordS === null ? null : ` · last record ${lastRecordS} s ago`]),
     sources.length || loss !== null || llm !== null ? h("div", { class: "small srcline", "data-srcline": "1" },
-      sources.map((s) => h("span", {}, `read ${s.name} ${s.ageS} s ago`)), loss !== null ? h("span", {}, `lost today USD ${loss}`) : null, llm !== null ? h("span", {}, llm) : null) : null);
+      sources.map((s) => h("span", {}, `read ${s.name} ${s.ageS} s ago`)), loss !== null ? h("span", {}, `lost today USD ${usd2(loss)}`) : null, llm !== null ? h("span", {}, llm) : null) : null);
 
   return h("header", { class: "hdr" }, banner, row1, row2, row3,
     d.errors.length ? h("div", { class: "banner" }, d.errors.map((e) => h("div", {}, `Read problem: ${e}`))) : null,

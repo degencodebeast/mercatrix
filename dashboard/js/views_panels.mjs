@@ -1,6 +1,6 @@
 // Judge-try (1.4 #10), rule diff (1.4 #5) and the HCS audit page (1.4 #9).
 import { h, link } from "./dom.mjs";
-import { shortId, policyBadge, shortMarket, cents, kindWord, refHeading, VENUE_NAMES } from "./model.mjs";
+import { shortId, policyBadge, shortMarket, cents, kindWord, refHeading, VENUE_NAMES, usd2 } from "./model.mjs";
 import { ticker, hashscanTopicMessage } from "./views_board.mjs";
 import { topicCount } from "./data.mjs";
 import { hashscanBase } from "./model.mjs";
@@ -272,7 +272,7 @@ const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const LIVE = { cap: ["In use now", "capital_used_usd"], dls: ["Lost so far today", "loss_today_usd"], llm: ["Spent", "llm_spent_usd"] };
 export function policyRows(cfg, status = null) {
   const known = new Set(POLICY_ROWS.map(([k]) => k));
-  const liveOf = (key) => { const [label, field] = LIVE[key] ?? []; const v = field ? num(status?.[field]) : null; return v === null ? null : `${label}: USD ${v}`; };
+  const liveOf = (key) => { const [label, field] = LIVE[key] ?? []; const v = field ? num(status?.[field]) : null; return v === null ? null : `${label}: USD ${usd2(v)}`; };
   const rows = POLICY_ROWS.filter(([k]) => k in cfg).map(([key, name, fmt, meaning]) => ({ key, name, value: fmt(cfg[key]), meaning, live: liveOf(key) }));
   for (const [key, v] of Object.entries(cfg)) if (!known.has(key)) rows.push({ key, name: key, value: flatValue(v), meaning: "", live: null });
   return rows;

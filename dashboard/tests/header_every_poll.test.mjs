@@ -41,13 +41,13 @@ test("25-4: a poll that changes only source ages and loss redraws no body, and t
   await settle();
   assert.equal(app.redraws, 1, "the first poll draws the page");
   assert.match(textOf(hdrNow()), /read Deribit 4 s ago/);
-  assert.match(textOf(hdrNow()), /lost today USD 0(?!\.)/);
+  assert.match(textOf(hdrNow()), /lost today USD 0\.00/);
 
   ages = { deribit: 14 }; loss = 0.5;
   poll(); await settle();
   assert.equal(app.redraws, 1, "same board data: the body is not drawn again");
   assert.match(textOf(hdrNow()), /read Deribit 14 s ago/);
-  assert.match(textOf(hdrNow()), /lost today USD 0\.5/);
+  assert.match(textOf(hdrNow()), /lost today USD 0\.50/);
 
   ages = { deribit: 24 }; loss = 1.25;
   poll(); await settle();

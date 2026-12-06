@@ -9,6 +9,8 @@ export const STARTING_WARN_MS = 5 * 60 * 1000; // F-06-3 [I]: five minutes of "s
 export const ROLE_SENTENCE =
   "Mercatrix reads the rules of each new market the first time it sees them, and reviews its first quote on each market before it acts. The AI can stop an order; it can never start or enlarge one.";
 
+// Live USD for display: rounded to 2 decimals, so a float sum such as 0.1 + 0.2 reads "0.30", never "0.30000000000000004".
+export const usd2 = (v) => Number(v).toFixed(2);
 export const cents = (x) => (x === null || x === undefined ? "none" : `${+Number(x).toFixed(1)}c`);
 export const microsToCents = (m) => (m === null || m === undefined ? null : Math.round(m / 100) / 100);
 export const probToCents = (p) => (p === null || p === undefined ? null : Math.round(p * 1000) / 10);

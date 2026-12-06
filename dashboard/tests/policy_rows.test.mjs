@@ -71,21 +71,21 @@ const withStatus = (status, nowMs = Date.parse("2026-12-05T14:00:08Z")) => ({ ..
 test("policy live state: In use now, Lost so far today and Spent come from the newest status, with its age", () => {
   const el = renderPolicy(withStatus(statusOf()));
   const t = textOf(el);
-  assert.match(t, /In use now: USD 2\.5/);
+  assert.match(t, /In use now: USD 2\.50/);
   assert.match(t, /Lost so far today: USD 0\.75/);
   assert.match(t, /Spent: USD 0\.27/);
   assert.match(t, /status 8 s old/);
   const other = textOf(renderPolicy(withStatus(statusOf({ capital_used_usd: 1.25, loss_today_usd: 3, llm_spent_usd: 4 }))));
-  for (const w of ["In use now: USD 1.25", "Lost so far today: USD 3", "Spent: USD 4"]) assert.ok(other.includes(w), w);
-  assert.ok(!other.includes("2.5"), "nothing from the first status leaks in");
+  for (const w of ["In use now: USD 1.25", "Lost so far today: USD 3.00", "Spent: USD 4.00"]) assert.ok(other.includes(w), w);
+  assert.ok(!other.includes("2.50"), "nothing from the first status leaks in");
   const rows = Object.fromEntries(policyRows(CFG, statusOf()).map((r) => [r.key, r.live]));
-  assert.equal(rows.cap, "In use now: USD 2.5"); assert.equal(rows.dls, "Lost so far today: USD 0.75"); assert.equal(rows.llm, "Spent: USD 0.27");
+  assert.equal(rows.cap, "In use now: USD 2.50"); assert.equal(rows.dls, "Lost so far today: USD 0.75"); assert.equal(rows.llm, "Spent: USD 0.27");
   assert.equal(rows.sls, null, "the status has no session loss, so none is shown");
 });
 
 test("policy live state: a field the status lacks shows nothing; no status shows no live line and no age", () => {
   const rows = Object.fromEntries(policyRows(CFG, statusOf({ loss_today_usd: undefined, llm_spent_usd: "x" })).map((r) => [r.key, r.live]));
-  assert.equal(rows.cap, "In use now: USD 2.5");
+  assert.equal(rows.cap, "In use now: USD 2.50");
   assert.equal(rows.dls, null); assert.equal(rows.llm, null);
   const none = textOf(renderPolicy({ ...mk(CFG), data: { status: null } }));
   assert.ok(!/In use now|Lost so far|Spent:|status \d+ s old/.test(none));
@@ -95,4 +95,21 @@ test("policy live state: a field the status lacks shows nothing; no status shows
 test("policy: no tick band row and no judge-try cap row (neither is read from data)", () => {
   const t = textOf(renderPolicy(withStatus(statusOf())));
   assert.ok(!/Prices Prism allows|5c to 95c|Judge-try|AI spending limit for tests/.test(t));
+});
+
+test("S1: live USD is rounded to 2 decimals in the Policy lines and the header strip (0.1 + 0.2, 1/3)", async () => {
+  const rows = Object.fromEntries(policyRows(CFG, statusOf({ capital_used_usd: 0.1 + 0.2, loss_today_usd: 1 / 3, llm_spent_usd: 2 / 3 })).map((r) => [r.key, r.live]));
+  assert.equal(rows.cap, "In use now: USD 0.30");
+  assert.equal(rows.dls, "Lost so far today: USD 0.33");
+  assert.equal(rows.llm, "Spent: USD 0.67");
+  assert.ok(!/0\.30000/.test(textOf(renderPolicy(withStatus(statusOf({ capital_used_usd: 0.1 + 0.2 }))))));
+  const { renderHeader } = await import("../js/header.mjs");
+  const { splitRun, staleness } = await import("../js/model.mjs");
+  const st = statusOf({ capital_used_usd: 0.1 + 0.2, capital_cap_usd: 4, loss_today_usd: 1 / 3, llm_spent_usd: 0.1 + 0.2, breaker_trips: 0, open_orders: 0, source_ages_s: {} });
+  const NOW = Date.parse("2026-12-05T14:00:05Z");
+  const head = textOf(renderHeader({ cfg: { MODE: "PAPER", API_BASE_URL: "" }, data: { status: st, rows: [], errors: [], starting: false, count: 1 }, run: splitRun([]), rows: [], stale: staleness(st, NOW) }, "board", NOW, NOW));
+  assert.match(head, /money in use USD 0\.30 of 4\.00/);
+  assert.match(head, /lost today USD 0\.33/);
+  assert.match(head, /AI spend USD 0\.30/);
+  assert.ok(!/0\.30000|0\.3333/.test(head));
 });
