@@ -353,7 +353,8 @@ export function renderLadders(ctx) {
 // A click on a Receipts row opens THAT record: the seq is bound when the row is drawn, never read from the row's place in the list.
 // (Rows redraw every poll; a click that lands on a new row still opens the record the row shows.) A click on the link itself is left alone.
 function openReceipt(seq, e) {
-  if (e?.target?.tag === "a" || e?.target?.tagName === "A") return;
+  const t = e?.target;
+  if (t?.tag === "a" || t?.tagName === "A" || t?.closest?.("a, details, summary")) return;
   globalThis.location.hash = `#receipt=${seq}`;
 }
 
@@ -365,10 +366,11 @@ function whyCell(ctx, x) {
   const act = orderAction(rec);
   const hedge = hedgeLine(rec);
   return h("td", { class: "whycell" },
-    h("span", { class: "plain-why" }, whySentence(rec, title, prevRec(ctx, x))),
+    h("span", { class: "plain-why" }, whySentence(rec, title, prevRec(ctx, x), { raw: false })),
     act.kind === "cancel" ? h("span", { class: "plain-why" }, ` ${act.line[0].toUpperCase()}${act.line.slice(1)}.`) : null,
     hedge ? h("span", { class: "plain-hedge small" }, ` ${hedge}`) : null,
-    rec.why ? h("details", { class: "rec-text", "data-key": `why:${x.seq}` }, h("summary", { class: "small" }, "record text"), h("span", { class: "small mono" }, String(rec.why))) : null);
+    // a click inside the disclosure (summary, select, copy) must not reach the row
+    rec.why ? h("details", { class: "rec-text", "data-key": `why:${x.seq}`, onclick: (e) => e.stopPropagation?.() }, h("summary", { class: "small" }, "record text"), h("span", { class: "small mono" }, String(rec.why))) : null);
 }
 
 export function renderReceiptsList(ctx) {

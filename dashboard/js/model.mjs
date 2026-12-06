@@ -156,7 +156,8 @@ export function hedgeLine(rec) {
   return null;
 }
 
-export function whySentence(rec, title, prev = null) {
+// `raw: false` (the list tables) leaves the record's own text out of the sentence: the list shows it behind its "record text" disclosure instead.
+export function whySentence(rec, title, prev = null, { raw = true } = {}) {
   const name = title ? `\u201c${title}\u201d` : `market ${shortMarket(rec.m ?? "")}`;
   const fair = rec.f !== undefined ? `fair ${cents(rec.f)} give or take ${cents(rec.u)}` : "no fair price";
   switch (rec.k) {
@@ -169,11 +170,11 @@ export function whySentence(rec, title, prev = null) {
     case "take":
       return `We took a stale order on ${name} at ${cents(rec.tk?.p)}. Fair was ${cents(rec.f)}.`;
     case "pull":
-      return `We pulled our orders on ${name}. ${plainReason(rec) ?? String(rec.why ?? "")}`.trim();
+      return `We pulled our orders on ${name}. ${plainReason(rec) ?? (raw ? String(rec.why ?? "") : "")}`.trim();
     case "refuse":
       return `We refused to quote ${name}: its rules do not settle on the same event (${rec.mc ?? "no class"}).`;
     default:
-      return `We held on ${name}. ${plainReason(rec) ?? String(rec.why ?? "")}`.trim();
+      return `We held on ${name}. ${plainReason(rec) ?? (raw ? String(rec.why ?? "") : "")}`.trim();
   }
 }
 

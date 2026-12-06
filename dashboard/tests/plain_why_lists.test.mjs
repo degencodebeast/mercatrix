@@ -69,3 +69,33 @@ test("item 7: a cancel record keeps its cancel words in the list; PAPER wording 
   assert.ok(!/\bHCS\b|\bLLM\b/.test(paper), "no HCS or LLM wording in PAPER lists");
   assert.ok(!/HEDERA TX/.test(paper));
 });
+
+test("item 7 F1: a click on the record text summary or its raw text leaves the Receipts hash alone; a row click still opens", () => {
+  globalThis.location = { hash: "" };
+  const tr = trOf(V.renderReceiptsList(ctxFor()), 2);
+  const d = details(tr)[0];
+  assert.ok(d.listeners.click, "the disclosure stops clicks at its own edge");
+  const bubble = (target) => { const e = { target, stopped: false, stopPropagation() { this.stopped = true; }, preventDefault() {} }; d.listeners.click(e); if (!e.stopped) tr.listeners.click(e); };
+  bubble(d.children[0]); // the summary
+  bubble(d.children[1]); // the raw text
+  assert.equal(globalThis.location.hash, "", "no navigation from inside the disclosure");
+  // a target that sits inside details, if a click ever reaches the row, is ignored too
+  tr.listeners.click({ target: { tag: "span", closest: (sel) => (/details/.test(sel) ? {} : null) }, preventDefault() {} });
+  assert.equal(globalThis.location.hash, "");
+  tr.listeners.click({ target: tr, preventDefault() {} });
+  assert.equal(globalThis.location.hash, "#receipt=2", "a plain row click opens the receipt");
+});
+
+test("item 7 N1: a Pull or Hold with a code outside the reason table does not show its raw text twice", () => {
+  const rec = { k: "pull", m: "mA", ri: "r1", t: "2026-12-05T14:00:00Z", code: "stale_reference", why: "stale reference: deribit:BTC-X (venue time)" };
+  const run = M.splitRun([...rows, { seq: 7, rec }]);
+  const c = { ...ctxFor(), run, rows: M.boardRows(status, run.decisions) };
+  for (const el of [V.renderFeed(c, "all"), V.renderReceiptsList(c)]) {
+    const cell = cells(trOf(el, 7));
+    const visible = cell.children.filter((n) => n.tag !== "details").map(textOf).join("");
+    assert.ok(!visible.includes("stale reference: deribit"), "plain part has no raw text");
+    assert.match(visible, /We pulled our orders on /);
+    assert.ok(textOf(details(cell)[0]).includes("stale reference: deribit:BTC-X"), "raw text reachable in the disclosure");
+  }
+  assert.ok(M.whySentence(rec, "T", null).includes("stale reference: deribit"), "the default sentence (selected panel, parity fixture) is unchanged");
+});
