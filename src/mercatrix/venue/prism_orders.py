@@ -190,6 +190,7 @@ class PrismOrdersClient:
         self._markets: dict[IntentId, MarketId] = {}
         self._chain = chain  # LIVE: the on-chain first step of a cancel; None (PAPER, tests): off-chain only
         self._chain_cancelled: set[IntentId] = set()  # step 1 done: a retry goes straight to step 2
+        self._chain_after_refusal: set[IntentId] = set()  # step 1 tried once after a 403/429 (any result)
         self.last_chain_result: TxResult | None = None  # the newest step-1 receipt (ops canary prints its tx id)
 
     def __repr__(self) -> str:
@@ -257,6 +258,8 @@ class PrismOrdersClient:
         m = market or self._markets.get(intent)
         if m is None:
             raise OrderNotSent(f"cancel {intent}: market unknown")
+        if self.refusal.refused:  # step 2 cannot go; the halt path sends step 1 once (chain_cancel_after_refusal)
+            raise VenueRefused(f"cancel {intent}: not sent, {self.refusal.detail}")
         if self._chain is not None and intent not in self._chain_cancelled:
             on_chain = self._chain.cancel_authorization(intent)  # step 1; never retried here
             self.last_chain_result = on_chain
@@ -268,6 +271,19 @@ class PrismOrdersClient:
         body = self.wire.cancel_request(CancelFields(market_id=m, tx_id=intent, net=self.net,
                                                      account_id=self.account_id))
         return self._send(w.CANCEL_INTENT, body, intent, auth=False)
+
+    def chain_cancel_after_refusal(self, intent: IntentId) -> TxResult | None:
+        """After a 403 or 429 only: the on-chain step 1 (Hedera, not Prism) for one open order, at most ONCE per
+        intent for the life of this process, whatever the result (no retry of an UNKNOWN). No Prism request.
+        None when there is no chain, step 1 is done already, or it was tried after the refusal."""
+        if self._chain is None or intent in self._chain_cancelled or intent in self._chain_after_refusal:
+            return None
+        self._chain_after_refusal.add(intent)  # before the call: an exception is not retried either
+        result = self._chain.cancel_authorization(intent)
+        self.last_chain_result = result
+        if result.status == "SUCCESS":
+            self._chain_cancelled.add(intent)
+        return result
 
     def _send(self, path: str, body: bytes, intent: IntentId, auth: bool) -> SubmitResult:
         try:

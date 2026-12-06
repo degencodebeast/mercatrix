@@ -13,6 +13,7 @@ Entry point (R125, ADR 0008): `python -m mercatrix.agent`.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import enum
 import logging
@@ -274,8 +275,20 @@ class Agent:
         change = self.risk.halt("venue_refused", detail[:STARTUP_HALT_DETAIL_MAX])
         if change is not None:
             self._submit(change, {"ri": self.ri})
+        self._chain_cancel_after_refusal()
         self._halted_status(now, self.risk.state()[1] or "venue_refused")
         return []
+
+    def _chain_cancel_after_refusal(self) -> None:
+        """The on-chain step 1 (Hedera, not Prism) once per open own order, so a refused account's orders lose
+        their authorization. The order client keeps the once-only set; an error is never retried."""
+        send = getattr(getattr(self.ex, "orders", None), "chain_cancel_after_refusal", None)
+        if send is None:
+            return
+        for o in self.ledger.view().orders:
+            if o.state in LIVE_STATES:
+                with contextlib.suppress(Exception):  # one try only; an unknown outcome is never retried
+                    send(o.intent)
 
     def _halted_status(self, now: datetime, cause: CauseTag = "startup_read_failed") -> None:
         status = dataclasses.replace(self._status(now, [], {}, self.ledger.view()),

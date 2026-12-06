@@ -13,7 +13,7 @@ from venue_fakes import NOW as VNOW
 from venue_fakes import M, clients, fake_with_market
 
 from mercatrix import review as review_mod
-from mercatrix.domain import IntentId, Micros, Shares
+from mercatrix.domain import IntentId, Micros, Shares, TxId, TxResult
 from mercatrix.venue import prism_wire as w
 from mercatrix.venue.fake import FakePrism
 from mercatrix.venue.prism_orders import VenueRefused
@@ -121,3 +121,48 @@ def test_a_new_process_starts_clean(no_network: None) -> None:
 def test_make_venue_shares_one_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_network: None) -> None:
     ag, _, orders = _quoting_agent(tmp_path, monkeypatch)
     assert ag.ex.orders.refusal is orders.refusal
+
+
+class _CountingChain:
+    def __init__(self, status: str = "SUCCESS", raises: bool = False) -> None:
+        self.calls: list[str] = []
+        self.status, self.raises = status, raises
+
+    def cancel_authorization(self, intent: IntentId) -> TxResult:
+        self.calls.append(intent)
+        if self.raises:
+            raise RuntimeError("hedera down")
+        return TxResult(tx=TxId("0.0.1-1-1" if self.status == "SUCCESS" else ""), status=self.status)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("status", "raises"), [("SUCCESS", False), ("UNKNOWN", False), ("SUCCESS", True)])
+def test_after_a_refusal_step1_goes_once_per_open_order_and_prism_gets_nothing(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, raises: bool, no_network: None) -> None:
+    ag, fake, orders = _quoting_agent(tmp_path, monkeypatch)
+    chain = _CountingChain(status, raises)
+    orders._chain = chain  # type: ignore[assignment]
+    ag.tick(NOW)  # two legs placed
+    placed = [p.tx_id for p in fake.places]
+    assert len(placed) == 2 and chain.calls == []
+    fake.fail_next[w.GET_BOOK] = [403]
+    ag.tick(NOW)  # refused: HALTED venue_refused, step 1 once for each open order
+    assert _states(tmp_path) == ["venue_refused"]
+    assert sorted(chain.calls) == sorted(placed)
+    sent = len(fake.requests)
+    for _ in range(3):
+        ag.tick(NOW)
+    assert sorted(chain.calls) == sorted(placed)  # no second step 1, whatever the first result was
+    assert len(fake.requests) == sent  # zero Prism HTTP calls after the refusal
+    assert fake.cancels == []  # no step 2
+
+
+def test_cancel_after_refusal_sends_neither_step(no_network: None) -> None:
+    fake = fake_with_market()
+    _read, orders = clients(fake)
+    chain = _CountingChain()
+    orders._chain = chain  # type: ignore[assignment]
+    orders.refusal.observe("/x", 403)
+    sent = len(fake.requests)
+    with pytest.raises(VenueRefused):
+        orders.cancel(IntentId("01a21f85-7676-7505-957a-962e3c1ac61c"), M)
+    assert chain.calls == [] and len(fake.requests) == sent
