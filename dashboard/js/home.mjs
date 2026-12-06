@@ -8,7 +8,7 @@ import { splitRun, hashscanBase, pipelineFor, PIPELINE, staleness } from "./mode
 
 const cfg = window.MX_CONFIG;
 const live = cfg.MODE === "LIVE";
-const HEADLINE = "The market maker that reads the fine print before it quotes.";
+const HEADLINE = "The market maker that reads the rules before it quotes.";
 export const EXAMPLE =
   "Prism and Polymarket both list a Bitcoin 60k market for December. Prism's settles on the price at 18:00 UTC on Dec 16. Polymarket's pays if Bitcoin dips to 60k at any minute in December. Mercatrix reads both rules and refuses to copy the price.";
 
@@ -46,7 +46,7 @@ function view(data) {
       h("span", { class: "right small" }, "UTC ", h("b", { id: "clock", class: "mono" }, new Date().toISOString().slice(11, 19)), counter)))),
     h("main", { class: "home" },
       h("h1", { "aria-label": HEADLINE }, h("span", { class: "h1-line", "aria-hidden": "true" }, "The market maker that"),
-        h("span", { class: "flap-row", "aria-hidden": "true" }, ["READS", "THE", "FINE", "PRINT"].map((w) => flap(w, { size: "l" }))),
+        h("span", { class: "flap-row", "aria-hidden": "true" }, ["READS", "THE", "RULES"].map((w) => flap(w, { size: "l" }))),
         h("span", { class: "h1-line", "aria-hidden": "true" }, "before it quotes.")),
       halted ? h("p", { class: "accent", id: "halted-line" }, "The agent is HALTED. Every market is pulled. The board still opens.") : null,
       h("p", { class: "one" }, `It prices Prism markets from bigger markets, places or refuses orders on its own, and records every decision ${live ? "on Hedera" : "in a PAPER log"}.`),

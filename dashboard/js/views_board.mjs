@@ -256,7 +256,7 @@ export function renderReceipt(ctx, { detailOnly = false } = {}) {
     h("dt", {}, "Clause"), h("dd", {}, ...clauseDd),
     field("References used", rec.ref?.length ? rec.ref.map(plainRefs).join(", ") : "none", rec.src1 ? "one source only" : null),
     field("Rejected", rec.rj?.length ? rec.rj.join(", ") : "none", rec.rn !== undefined ? `${rec.rn} reference(s) in total` : null),
-    field("Rule text hashes", rec.rh?.length ? rec.rh.join(" ") : "none", "first 8 hex: venue, then each reference"),
+    field("Rule text hashes", rec.rh?.length ? rec.rh.join(" ") : "none", rec.rh?.length ? "first 8 hex: the market's own rules, then each reference" : "no rules were read for this decision"),
     field("AI check", rec.rv ? `${rec.rv.v === "hold" ? "held" : "proceed"}` : "not needed", rec.rv?.c ?? null),
     rec.tk ? field("Take target", String(rec.tk.id), `age ${rec.tk.age}s, fair then ${cents(rec.tk.ff)}, price ${cents(rec.tk.p)}`) : [],
     rec.sp !== undefined ? field("Staleness proof", String(rec.sp), rec.sxg !== undefined ? `size times gap USD ${rec.sxg}` : null) : [],
@@ -379,8 +379,8 @@ export function renderTimeline(ctx) {
 // The decision feed: every market, newest first, flap word per row, HashScan per row, new rows marked, filters.
 // What the "Account" filter holds: the records of kind `state` (the trading state going to HALTED, REDUCING or ACTIVE, with its cause tag). The records
 // carry no allowance or balance event of their own; a balance problem shows only as a cause of a state change.
-export const ACCOUNT_FILTER_TEXT = "Account events: changes of the trading state (halted, reducing, active) and their cause";
-export const FEED_FILTERS = [["all", "All"], ["reprice", "Reprice"], ["pull", "Pull"], ["refuse", "Refuse"], ["hold", "Hold"], ["state", "Account"]];
+export const ACCOUNT_FILTER_TEXT = "Trading state: changes of the trading state (halted, reducing, active) and their cause";
+export const FEED_FILTERS = [["all", "All"], ["reprice", "Reprice"], ["pull", "Pull"], ["refuse", "Refuse"], ["hold", "Hold"], ["state", "Trading state"]];
 let feedFilter = "all";
 let feedSeen = null; // newest seq the previous draw showed; a row above it is new
 let feedNewAfter = null;

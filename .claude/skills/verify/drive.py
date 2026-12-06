@@ -280,7 +280,7 @@ def main() -> int:
                 return shoot(base, route, name, out, size)
 
             home = go("/", "home", wide)
-            check(home, "home", [">PAPER<", "Enter the live board", "The market maker that reads the fine print before it quotes.", "Judge path", "Prism and Polymarket both list a Bitcoin 60k market"], failures)
+            check(home, "home", [">PAPER<", "Enter the live board", "The market maker that reads the rules before it quotes.", "Judge path", "Prism and Polymarket both list a Bitcoin 60k market"], failures)
             board = go(f"/board#receipt={hbar_seq}", "board", tall)
             check(board, "board", [">PAPER<", "reads the rules of each new market", "<tr data-seq=",
                                    "Decision ladder", "Decision receipt", "Steps", "HBAR timeline", 'aria-label="ACTIVE"', "Quoting inside the limits"], failures)

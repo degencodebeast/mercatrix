@@ -8,6 +8,14 @@
       "destination": "/board"
     },
     {
+      "source": "/market",
+      "destination": "/board"
+    },
+    {
+      "source": "/judge",
+      "destination": "/board"
+    },
+    {
       "source": "/rules",
       "destination": "/board"
     },

@@ -4,9 +4,9 @@ import { h, link } from "./dom.mjs";
 import { rpcReader, verifyAgent, DEFAULT_RPC, UNIVERSAL_RESOLVER } from "./ens_verify.mjs";
 
 const LABELS = {
-  policy_hash: "Policy hash: ENS = HCS config = running agent",
-  uaid: "Agent ID: ENS names the same UAID and the HCS config names the ENS name",
-  consent: "Trading account: consent signature valid and not expired",
+  policy_hash: "Same rules: ENS, Hedera and the running agent show the same policy hash",
+  uaid: "Same agent: ENS and Hedera name each other",
+  consent: "Account approved: the ENS name lists the Hedera trading account, and the account signed its consent",
 };
 const ACCOUNT_RE = /nativeId=hedera:(?:mainnet|testnet):(\d+\.\d+\.\d+)/;
 

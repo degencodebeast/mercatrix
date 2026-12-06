@@ -6,11 +6,11 @@ import { readFileSync } from "node:fs";
 const home = readFileSync(new URL("../js/home.mjs", import.meta.url), "utf8");
 const index = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
-test("home headline: reads the fine print; the flap row is READS THE FINE PRINT", () => {
-  assert.ok(home.includes("The market maker that reads the fine print before it quotes."));
-  assert.ok(home.includes('["READS", "THE", "FINE", "PRINT"]'));
-  assert.doesNotMatch(home + index, /reads the rules before it quotes|"READS", "THE", "RULES"/);
-  assert.ok(index.includes("reads the fine print before it quotes"));
+test("home headline: reads the rules; the flap row is READS THE RULES", () => {
+  assert.ok(home.includes("The market maker that reads the rules before it quotes."));
+  assert.ok(home.includes('["READS", "THE", "RULES"]'));
+  assert.doesNotMatch(home + index, /fine print|"FINE", "PRINT"/i);
+  assert.ok(index.includes("reads the rules before it quotes"));
 });
 
 test("home example line: the real Prism and Polymarket 60k pair, with the Dec 16 18:00 UTC time", () => {

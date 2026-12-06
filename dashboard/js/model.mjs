@@ -127,6 +127,7 @@ export function plainReason(rec) {
     resume_wait: "A side was cancelled lately. We wait three clean ticks before we quote it again.",
     fed_side_unproven: "The side of the Fed market is not proven yet, so we do not trade it.",
     resting: "Our quote still rests at the right price. Nothing to change.",
+    halted: "The agent is halted, so it quotes nothing and sends no order.",
     repricing: "A reprice is in progress. We wait for it to end.",
     cancel_pending: "A cancel is in progress. We wait for it to end.",
     live_order_cancel: "A live order had no legal price any more, so we cancelled it.",
@@ -207,8 +208,8 @@ function repriceStory(rec, prev) {
 export function hedgeLine(rec) {
   const why = String(rec?.why ?? "");
   const small = /Hedge: skipped, below minimum \(USD (\d+(?:\.\d+)?)\)/.exec(why);
-  if (small) return `No hedge: too small, under USD ${small[1]}.`;
-  if (/Hedge: skipped, no hedge venue/.test(why)) return "No hedge: no venue to hedge on.";
+  if (small) return `No offsetting trade: the amount is under USD ${small[1]}.`;
+  if (/Hedge: skipped, no hedge venue/.test(why)) return "No offsetting trade: no market to trade it on.";
   return null;
 }
 
@@ -456,11 +457,14 @@ export function parseHash(hash) {
 
 // Every view the app can show besides the board. vercel.json rewrites one path per id (a test keeps the two in step).
 export const VIEW_IDS = ["try", "rules", "audit", "receipts", "markets", "proof", "policy", "proves", "verify"];
+// The design names two pages differently: /market is Markets, /judge is Judge try. Same page, one more path each.
+export const VIEW_ALIASES = { market: "markets", judge: "try" };
 
 // The view a page address names: a non-empty hash wins (the nav links are hashes); otherwise the first path part (/receipts, /rules/<market>).
 export function parseLocation(pathname, hash) {
   if (String(hash ?? "").replace(/^#/, "") !== "") return parseHash(hash);
-  const [name, ...rest] = String(pathname ?? "").split("/").filter(Boolean);
+  const [first, ...rest] = String(pathname ?? "").split("/").filter(Boolean);
+  const name = VIEW_ALIASES[first] ?? first;
   if (!VIEW_IDS.includes(name)) return parseHash("");
   let arg = null;
   if (name === "rules" && rest.length) { try { arg = decodeURIComponent(rest.join("/")); } catch { arg = rest.join("/"); } }
@@ -530,6 +534,10 @@ export function redrawKey(_view, d, stale = false) {
   const rows = d.rows ?? [];
   return JSON.stringify([rows.length ? rows[rows.length - 1].seq : null, rows.length, d.starting, stale, status, d.topicCount ?? null, d.topicError ?? null]);
 }
+// A poll must not rebuild the page under a reader: scrolled down past the board, or typing in a box, the body waits (the header still
+// updates). The key stays stale, so the next poll redraws as soon as the reader is back near the top and not typing.
+export const READING_SCROLL_PX = 300;
+export const holdRedraw = ({ scrollY = 0, typing = false } = {}) => typing || scrollY > READING_SCROLL_PX;
 export const needsRedraw = ({ drawn, view, lastKey, data, stale = false }) => !drawn || (redrawsOnPoll(view) && redrawKey(view, data, stale) !== lastKey);
 
 // One row per market: /status gives the live book facts, the latest decision record of the run gives the choice.

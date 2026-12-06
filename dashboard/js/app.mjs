@@ -3,7 +3,7 @@ import { h, link, keepOpen, redrawKeeping, scrollToNow } from "./dom.mjs";
 import { renderHeader } from "./header.mjs";
 import { renderFooter } from "./footer.mjs";
 import { createController } from "./controller.mjs";
-import { splitRun, boardRows, parseRec, pickRecord, staleness, parseLocation, redrawKey, needsRedraw } from "./model.mjs";
+import { splitRun, boardRows, parseRec, pickRecord, staleness, parseLocation, redrawKey, holdRedraw, needsRedraw } from "./model.mjs";
 import { renderBoard, renderLadders, renderReceiptsList, renderReceipt, setLive, refreshTimeline } from "./views_board.mjs";
 import { createLive } from "./live.mjs";
 import { renderVerify } from "./views_verify.mjs";
@@ -102,7 +102,9 @@ const ctl = createController({
     if (view === "audit" && cfg.MODE === "LIVE") {
       try { data.topicCount = await topicCount(cfg); data.topicError = null; } catch (e) { data.topicCount = null; data.topicError = String(e.message ?? e); }
     }
-    if (needsRedraw({ drawn, view, lastKey, data, stale: isStale() })) { drawn = true; await render(); }
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? "");
+    const reading = drawn && holdRedraw({ scrollY: globalThis.window?.scrollY ?? 0, typing });
+    if (!reading && needsRedraw({ drawn, view, lastKey, data, stale: isStale() })) { drawn = true; await render(); }
     else await keepOpen(document.getElementById("app"), async () => document.querySelector("#app .hdr")?.replaceWith(headerEl(context()))); // same data: the page stays, the header stays true
     document.documentElement.setAttribute("data-ready", "1");
   },

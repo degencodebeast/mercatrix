@@ -20,7 +20,7 @@ test("every rewrite serves the board page by its clean path", () => {
 });
 
 test("every app path the router knows has a rewrite: the view ids, /rules/<market>, /receipts/<seq>", () => {
-  const paths = [...M.VIEW_IDS.map((id) => `/${id}`), "/rules/mkt-1", "/receipts/3708"];
+  const paths = [...M.VIEW_IDS.map((id) => `/${id}`), ...Object.keys(M.VIEW_ALIASES).map((a) => `/${a}`), "/rules/mkt-1", "/receipts/3708"];
   for (const p of paths) assert.ok(vercel.rewrites.some((w) => matches(w.source, p)), `no rewrite for ${p}`);
   // the router agrees with the paths: each one maps to a view
   assert.equal(M.parseLocation("/receipts/3708", "").card, 3708);

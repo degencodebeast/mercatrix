@@ -41,16 +41,16 @@ for (const [name, render] of [["feed", (c) => V.renderFeed(c, "all")], ["receipt
 
   test(`item 7 (${name}): a Hedge line only when the record stores a Hedge clause, built from that clause`, () => {
     const el = render(ctxFor());
-    assert.match(textOf(cells(trOf(el, 3))), /No hedge: too small, under USD 2\./);
-    assert.match(textOf(cells(trOf(el, 5))), /No hedge: no venue to hedge on\./);
+    assert.match(textOf(cells(trOf(el, 3))), /No offsetting trade: the amount is under USD 2\./);
+    assert.match(textOf(cells(trOf(el, 5))), /No offsetting trade: no market to trade it on\./);
     for (const seq of [2, 4, 6]) assert.ok(!/hedge/i.test(textOf(cells(trOf(el, seq)).children.filter((c) => c.tag !== "details").map(textOf).join(""))), `no hedge line for #${seq}`);
   });
 }
 
 test("item 7: hedgeLine reads only the stored clause", () => {
-  assert.equal(M.hedgeLine({ why: "x; Hedge: skipped, below minimum (USD 2)" }), "No hedge: too small, under USD 2.");
-  assert.equal(M.hedgeLine({ why: "x; Hedge: skipped, below minimum (USD 3.5)" }), "No hedge: too small, under USD 3.5.");
-  assert.equal(M.hedgeLine({ why: "Hedge: skipped, no hedge venue" }), "No hedge: no venue to hedge on.");
+  assert.equal(M.hedgeLine({ why: "x; Hedge: skipped, below minimum (USD 2)" }), "No offsetting trade: the amount is under USD 2.");
+  assert.equal(M.hedgeLine({ why: "x; Hedge: skipped, below minimum (USD 3.5)" }), "No offsetting trade: the amount is under USD 3.5.");
+  assert.equal(M.hedgeLine({ why: "Hedge: skipped, no hedge venue" }), "No offsetting trade: no market to trade it on.");
   assert.equal(M.hedgeLine({ why: "nothing about it" }), null);
   assert.equal(M.hedgeLine({}), null);
 });

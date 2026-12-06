@@ -27,10 +27,10 @@ test("1: 'Rule match' replaces 'Match class' in every text a reader sees; the co
 test("2: the Account filter says what it holds: the trading-state records (halted, reducing, active) and their cause", () => {
   const el = V.renderFeed(ctx(), "state");
   const t = textOf(el);
-  assert.match(t, /Account events: changes of the trading state \(halted, reducing, active\) and their cause/);
+  assert.match(t, /Trading state: changes of the trading state \(halted, reducing, active\) and their cause/);
   const filters = []; walk(el, (n) => { if (n.attrs?.["data-filter"] === "state") filters.push(n); });
-  assert.match(filters[0].attrs.title, /Account events/);
-  assert.ok(!/Account events: changes/.test(textOf(V.renderFeed(ctx(), "all"))), "the line shows only on the Account filter");
+  assert.match(filters[0].attrs.title, /Trading state/);
+  assert.ok(!/Trading state: changes/.test(textOf(V.renderFeed(ctx(), "all"))), "the line shows only on the Account filter");
 });
 
 test("3: a scheduled event reads 'Scheduled event (test): spread +5.0c', never the raw event \"test event\" +5.0c", () => {
