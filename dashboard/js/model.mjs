@@ -263,7 +263,7 @@ export function pipelineFor(rec, seq, mode = "PAPER") {
   if (rec.k === "refuse") stop = [1, "stopped"];
   else if (rec.k === "pull") stop = [3, "tripped"];
   else if (rec.rv?.v === "hold" || code === "veto_hold") stop = [4, "held"];
-  else if (rec.k === "hold") stop = [STOP_STEP[code] ?? 3, "held"];
+  else if (rec.k === "hold" && code in STOP_STEP) stop = [STOP_STEP[code], "held"]; // a hold with another code (resting, repricing, cancel_pending, still_stale) stops no check
   const reviewed = rec.rv !== undefined;
   const act = orderAction(rec);
   const out = PIPELINE.map(([step, tag], i) => {
@@ -392,6 +392,7 @@ export function parseHash(hash) {
     return { view: "board", arg, receipt: Number.isInteger(n) && n > 0 ? n : null };
   }
   const view = VIEW_IDS.includes(name) ? name : "board";
+  if (name === "receipts" && /^\d+$/.test(arg ?? "") && Number(arg) > 0) return { view, arg: null, receipt: null, card: Number(arg) }; // #receipts=<seq>: that receipt alone, as a full card
   return { view, arg: (name === "rules" || name === "receipts") && arg ? arg : null, receipt: null }; // an empty value ("#receipts=") is no market // #rules=<market> and #receipts=<market> carry a market
 }
 
@@ -405,6 +406,7 @@ export function parseLocation(pathname, hash) {
   if (!VIEW_IDS.includes(name)) return parseHash("");
   let arg = null;
   if (name === "rules" && rest.length) { try { arg = decodeURIComponent(rest.join("/")); } catch { arg = rest.join("/"); } }
+  if (name === "receipts" && /^\d+$/.test(rest[0] ?? "") && Number(rest[0]) > 0) return { view: name, arg: null, receipt: null, card: Number(rest[0]) }; // /receipts/<seq>
   return { view: name, arg, receipt: null };
 }
 

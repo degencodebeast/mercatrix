@@ -80,3 +80,74 @@ test("M10: head as the design: short title, Record #N (on Hedera in LIVE), the r
   assert.match(tt, /stopped by a safety check/);
   assert.equal(M.shortLine("Will HBAR be at or above $0.05 on December 16, 2026?"), "HBAR at or above USD 0.05 on December 16");
 });
+
+// ---- M10 review fixes ----
+const dtList = (el) => { const out = []; walk(el, (n) => { if (n.tag === "dt") out.push(textOf(n)); }); return out; };
+
+test("M10 fix: 'Log code' is a row in Rules and price; the raw why is behind the closed 'record text' disclosure, never printed open", () => {
+  const el = receipt(3);
+  assert.ok(dtList(el).includes("Log code"));
+  assert.ok(!/Log code: would_cross\./.test(textOf(el)), "no open 'Log code: ... raw why' line");
+  const d = find(el, (n) => n.tag === "details");
+  assert.ok(d && d.attrs.open === undefined);
+  assert.match(textOf(d.children[0]), /record text/);
+  assert.ok(textOf(d).includes("ask 9.5c would cross a resting bid"));
+  const open = []; walk(el, (n) => { if (n.tag === "p") open.push(textOf(n)); });
+  assert.ok(!open.some((x) => x.includes("ask 9.5c would cross")), "the raw text is in no open paragraph");
+});
+
+test("M10 fix: Rules and price lists the plain rows first (Same event?, Fair price, Our bid/ask, Reason, Log code), then the technical rows; nothing dropped", () => {
+  const dts = dtList(receipt(2));
+  const order = ["Same event?", "Fair price", "Our bid", "Reason", "Log code", "Match class", "Clause", "References used", "Rejected", "Rule text hashes", "AI check"];
+  const miss = order.filter((k) => k !== "Same event?" && k !== "Our bid" && k !== "Reason" && !dts.includes(k));
+  assert.deepEqual(miss, []);
+  const idx = (k) => dts.indexOf(k);
+  assert.ok(idx("Fair price") < idx("Log code") && idx("Log code") < idx("Match class") && idx("Match class") < idx("AI check"), dts.join("|"));
+  const withMc = receipt(2, { cfg: CFG }); // a record with a match class: Same event? first, in plain words
+  const rs = rows(); rs[1].rec.mc = "ADJUSTABLE"; rs[1].rec.a = 41; rs[1].rec.code = "would_cross";
+  const run = M.splitRun(rs);
+  const c = { cfg: { MODE: "PAPER" }, data: { status: status(), rows: rs }, run, rows: [], selRec: run.decisions.find((x) => x.seq === 2), nowMs: 0 };
+  const t = textOf(V.renderReceipt(c, { detailOnly: true }));
+  assert.match(t, /Same event\?\s*Same event, price adjusted/);
+  assert.match(t, /Our bid\s*39c/); assert.match(t, /Our ask\s*41c/);
+  assert.match(t, /Reason\s*Our price would cross an order that already rests on the venue/);
+});
+
+test("M10 fix: a row under Safety checks says which order of ours stays from an earlier record: 'Bid  39c stays, waiting since 14:00 (#2)'", () => {
+  const t = textOf(receipt(3)); // record #3 is a hold; the quote of #2 placed bid 39c
+  assert.match(t, /Bid\s*39c stays, waiting since 14:00 \(#2\)/);
+  assert.ok(!/Ask\s*\d+c stays/.test(t), "the ask side has no standing order, so no row");
+  assert.ok(!/stays, waiting/.test(textOf(receipt(2))), "the record that placed the order has no 'stays' row");
+});
+
+test("M10 fix: step 4 is 'held' only for the safety-check codes (would_cross, outside_tick_band, bad_tick, resume_wait, live_order_cancel)", () => {
+  const four = (code) => M.pipelineFor({ k: "hold", code }, 1)[3];
+  for (const code of ["would_cross", "outside_tick_band", "bad_tick", "resume_wait", "live_order_cancel"]) assert.equal(four(code).status, "held", code);
+  for (const code of ["resting", "repricing", "cancel_pending", "still_stale"]) { assert.notEqual(four(code).status, "held", code); assert.ok(M.pipelineFor({ k: "hold", code }, 1).every((c) => c.status !== "held"), code); }
+  assert.equal(M.pipelineFor({ k: "hold", code: "no_fair_price" }, 1)[2].status, "held", "other stop steps keep their place");
+});
+
+test("standalone: a receipt opened alone (no Selected block) is the full card: sentence, proof line, steps, AI read slot; the board keeps the split with no duplicate", () => {
+  const full = V.renderReceipt(ctxFor(3), { detailOnly: false });
+  const t = textOf(full);
+  assert.ok(find(full, (n) => n.className === "rc-why"), "the sentence");
+  assert.ok(find(full, (n) => n.className === "proof small"), "the proof line");
+  assert.ok(find(full, (n) => n.className === "pipe") && /Steps/.test(t), "the steps");
+  assert.ok(find(full, (n) => n.className === "ai-read"), "the AI read slot");
+  const detail = receipt(3);
+  assert.equal(find(detail, (n) => n.className === "rc-why"), null, "on the board the card holds no sentence");
+  assert.equal(find(detail, (n) => n.className === "pipe"), null, "and no steps (the Selected block has them)");
+  assert.equal(find(detail, (n) => n.className === "proof small"), null);
+  assert.match(textOf(detail), /Open this receipt alone/);
+});
+
+test("standalone: #receipts=<seq> and /receipts/<seq> open one receipt; #receipts=<market> still filters", () => {
+  assert.equal(M.parseHash("#receipts=698").card, 698);
+  assert.equal(M.parseHash("#receipts=698").view, "receipts");
+  assert.equal(M.parseHash("#receipts=mA").card, undefined);
+  assert.equal(M.parseHash("#receipts=mA").arg, "mA");
+  assert.equal(M.parseLocation("/receipts/12", "").card, 12);
+  assert.equal(M.parseLocation("/receipts", "").card, undefined);
+  const vercel = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
+  assert.ok(vercel.rewrites.some((w) => w.source === "/receipts/:seq" && w.destination === "/board.html"));
+});

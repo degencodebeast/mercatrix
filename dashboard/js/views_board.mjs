@@ -135,15 +135,7 @@ export function renderDecision(ctx) {
   const row = ctx.rows.find((r) => r.market === rec.m);
   const title = row?.title ?? `market ${shortMarket(rec.m)}`;
   const reason = plainReason(rec);
-  const steps = proofSteps(rec, d.seq, d.consensus, ctx.cfg.MODE);
-  const hcsUrl = hashscanTopicMessage(ctx, d.seq);
-  const line = h("p", { class: "proof small", "aria-label": "Timed proof line" });
-  steps.forEach((st, i) => {
-    if (i > 0) line.append(" · ");
-    line.append(st.text);
-    if (st.tx) line.append(" ", link(hashscanTx(ctx, st.tx), "HashScan"));
-    if (st.hcs && hcsUrl) line.append(" ", link(hcsUrl, "HashScan"));
-  });
+  const line = proofLine(ctx, d);
   const tk = ticker(row?.title, rec.m);
   const more = ctx.run.decisions.filter((x) => x.rec.m === rec.m).length - 1; // the other records of this market in this run
   const short = shortLine(row?.title) ?? title;
@@ -192,6 +184,28 @@ function copyLink(ctx, seq) {
   return h("div", { class: "copy" }, btn, status);
 }
 
+// The orders of this market that the records show standing after record `seq`: { bid, ask } each { price, sinceMs, seq } or null (none after a pull).
+function standingOrders(ctx, market, seq, atMs) {
+  const upTo = ctx.run.decisions.filter((x) => x.seq <= seq), states = (ctx.run.states ?? []).filter((x) => x.seq <= seq);
+  const lines = orderLines(timelinePoints(upTo, states, market), atMs, {});
+  return { bid: lines.bid.standing, ask: lines.ask.standing };
+}
+
+// The timed proof line (decided ... · cancel ... · log #n), shared by the selected block and the standalone receipt card.
+function proofLine(ctx, d) {
+  const rec = d.rec;
+  const steps = proofSteps(rec, d.seq, d.consensus, ctx.cfg.MODE);
+  const hcsUrl = hashscanTopicMessage(ctx, d.seq);
+  const line = h("p", { class: "proof small", "aria-label": "Timed proof line" });
+  steps.forEach((st, i) => {
+    if (i > 0) line.append(" \u00b7 ");
+    line.append(st.text);
+    if (st.tx) line.append(" ", link(hashscanTx(ctx, st.tx), "HashScan"));
+    if (st.hcs && hcsUrl) line.append(" ", link(hcsUrl, "HashScan"));
+  });
+  return line;
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 // "06:48:47 UTC, Dec 6" from the record's own time; the time as stored when it does not parse.
 const recTimeText = (t) => { const ms = Date.parse(t ?? ""); if (!Number.isFinite(ms)) return t ?? ""; const d = new Date(ms); return `${utc(new Date(ms).toISOString())} UTC, ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`; };
@@ -207,41 +221,54 @@ export function renderReceipt(ctx, { detailOnly = false } = {}) {
     ? [pre.text, pre.cut ? h("span", { class: "sub" }, "cut preview, not the whole rule") : null,
        link(`#rules=${rec.m}`, pre.cut ? "Full clause in the rule diff" : "Open the rule diff", { class: "sub" })]
     : ["none"];
-  const left = h("dl", { class: "kv" },
+  const MATCH_WORD = { SAME: "Same event", ADJUSTABLE: "Same event, price adjusted", DIFFERENT: "Different event" };
+  const plainRows = h("dl", { class: "kv" },
+    ...(rec.mc ? field("Same event?", MATCH_WORD[rec.mc] ?? rec.mc) : []),
+    ...field("Fair price", rec.f !== undefined ? cents(rec.f) : "none", rec.u !== undefined ? `give or take ${cents(rec.u)}, half-spread ${cents(rec.d)}` : null),
+    ...(rec.b !== undefined || rec.a !== undefined
+      ? [...(rec.b !== undefined ? field("Our bid", cents(rec.b), rec.s !== undefined ? `size ${rec.s}` : null) : []), ...(rec.a !== undefined ? field("Our ask", cents(rec.a), rec.s !== undefined ? `size ${rec.s}` : null) : [])]
+      : field("Our order", orderAction(rec).line)),
+    ...(plainReason(rec) ? field("Reason", plainReason(rec)) : []),
+    ...field("Log code", rec.code ?? "none"));
+  const techRows = h("dl", { class: "kv" },
     field("Match class", rec.mc ?? "none"),
     h("dt", {}, "Clause"), h("dd", {}, ...clauseDd),
     field("References used", rec.ref?.length ? rec.ref.join(", ") : "none", rec.src1 ? "one source only" : null),
     field("Rejected", rec.rj?.length ? rec.rj.join(", ") : "none", rec.rn !== undefined ? `${rec.rn} reference(s) in total` : null),
-    field("Rule text hashes", rec.rh?.length ? rec.rh.join(" ") : "none", "first 8 hex: venue, then each reference"));
-  const right = h("dl", { class: "kv" },
-    field("Fair price", rec.f !== undefined ? cents(rec.f) : "none", rec.u !== undefined ? `give or take ${cents(rec.u)}, half-spread ${cents(rec.d)}` : null),
-    field("Our order", orderAction(rec).line,
-      rec.s !== undefined ? `size ${rec.s}` : null),
+    field("Rule text hashes", rec.rh?.length ? rec.rh.join(" ") : "none", "first 8 hex: venue, then each reference"),
     field("AI check", rec.rv ? `${rec.rv.v === "hold" ? "held" : "proceed"}` : "not needed", rec.rv?.c ?? null),
     rec.tk ? field("Take target", String(rec.tk.id), `age ${rec.tk.age}s, fair then ${cents(rec.tk.ff)}, price ${cents(rec.tk.p)}`) : [],
     rec.sp !== undefined ? field("Staleness proof", String(rec.sp), rec.sxg !== undefined ? `size times gap USD ${rec.sxg}` : null) : [],
     rec.lat !== undefined ? field("Latency", typeof rec.lat === "object" ? JSON.stringify(rec.lat) : `${rec.lat} ms`) : []);
+  const rawBits = [rec.why ? String(rec.why) : null].filter(Boolean);
   const hc = heldCheck(rec);
   const cfgSum = ctx.run.config?.rec.cfg ?? null, status = ctx.data?.status ?? null;
   const at = status ? Date.parse(status.at) : NaN;
   const nowNote = Number.isFinite(at) ? `Limits are from the config record. "Now" numbers are from the newest status (status ${Math.max(0, Math.round(((ctx.nowMs ?? Date.now()) - at) / 1000))} s old).` : null;
   const safety = safetyRows(rec, cfgSum, Number.isFinite(at) ? status : null);
+  // the orders of ours that stand from an EARLIER record ("Bid: 5.5c stays, waiting since 14:12 (#212)"), by the same rule as the board caption
+  const st = standingOrders(ctx, rec.m, d.seq, Date.parse(rec.t ?? ""));
+  const stays = ["bid", "ask"].map((side) => ({ side, o: st[side] })).filter(({ o }) => o && o.seq !== d.seq && Number.isFinite(o.sinceMs) && !(rec.k === "pull"))
+    .map(({ side, o }) => ({ label: `${side[0].toUpperCase()}${side.slice(1)}`, res: `${cents(o.price)} stays, waiting since ${utc(new Date(o.sinceMs).toISOString()).slice(0, 5)} (#${o.seq})` }));
   const MARK = { held: "\u258c", ok: "\u2713", over: "\u2715", limit: "\u00b7" };
   const head = h("div", { class: "rc-head" },
     detailOnly ? null : flap(kindWord(rec.k), { size: "m", accent: ACCENT_KINDS.has(rec.k), neutral: NEUTRAL_KINDS.has(rec.k) }),
     h("div", { class: "meta" }, h("span", { class: "label" }, `Decision receipt \u00b7 ${ctx.cfg.MODE}${hc ? " \u00b7 stopped by a safety check" : ""}`),
       h("span", { style: "font-size:16px;font-weight:600", title }, row?.title ? shortLine(row.title) : title),
       hc ? h("span", { class: "rc-pill", title: hc.reason ?? null }, hc.banner) : null),
-    h("div", { class: "right" }, h("div", { class: "seq" }, `Record #${d.seq}${ctx.cfg.MODE === "LIVE" ? " on Hedera" : ""}`), h("div", { class: "sub" }, recTimeText(rec.t)), detailOnly ? null : copyLink(ctx, d.seq)));
+    h("div", { class: "right" }, h("div", { class: "seq" }, `Record #${d.seq}${ctx.cfg.MODE === "LIVE" ? " on Hedera" : ""}`), h("div", { class: "sub" }, recTimeText(rec.t)),
+      detailOnly ? link(`#receipts=${d.seq}`, "Open this receipt alone", { class: "sub" }) : copyLink(ctx, d.seq)));
   const el = h("article", { class: "receipt", "aria-label": "Decision receipt", id: "receipt" },
     head,
-    detailOnly ? null : h("p", { class: "rc-why" }, whySentence(rec, title, prevRec(ctx, d))),
-    h("p", { class: "rc-code" }, `Log code: ${rec.code ?? "none"}. ${rec.why ?? ""}`),
+    detailOnly ? null : h("p", { class: "rc-why" }, whySentence(rec, row?.title ? shortLine(row.title) : title, prevRec(ctx, d))), // the short line names the market, as in the Selected block
+    detailOnly ? null : h("div", { class: "rc-sec" }, proofLine(ctx, d)),
     detailOnly ? null : h("div", { class: "rc-sec" }, pipelineBlock(rec, d.seq, ctx)),
     h("div", { class: "rc-cols" },
-      h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Rules and price"), left, right),
+      h("div", {}, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Rules and price"), plainRows, techRows,
+        rawBits.length ? h("details", { class: "rec-text", "data-key": `rc:${d.seq}` }, h("summary", { class: "small" }, "record text"), rawBits.map((x) => h("span", { class: "small mono" }, x))) : null),
       h("div", { class: "rc-safety" }, h("div", { class: "label", style: "border-top:2px solid var(--ink);padding-top:8px;margin-bottom:4px" }, "Safety checks"),
         safety.length ? safety.map((r) => h("div", { class: `chk chk-${r.mark}`, title: r.title ?? null }, h("span", { class: "chk-mark" }, MARK[r.mark]), h("span", {}, r.label), h("span", { class: "chk-res" }, r.res))) : h("p", { class: "small" }, "No limits in the config record."),
+        stays.map((r) => h("div", { class: "chk chk-limit" }, h("span", { class: "chk-mark" }, "\u00b7"), h("span", {}, r.label), h("span", { class: "chk-res" }, r.res))),
         nowNote ? h("p", { class: "small" }, nowNote) : null)),
     h("div", { class: "rc-sec" }, h("div", { class: "label" }, h("span", {}, ctx.cfg.MODE === "LIVE" ? "On Hedera and Prism" : "Recorded locally")),
         h("div", {}, h("span", { class: "m-hcs" }), url ? link(url, `HCS record #${d.seq}, HashScan`) : `${ctx.cfg.MODE === "LIVE" ? "HCS record" : "PAPER log line"} #${d.seq}`,
@@ -355,9 +382,8 @@ function ladderCard(ctx, row, auto) {
   if (past) {
     r = rowAtRecord(row, sel.rec);
     // our orders then: the record's own prices when it has them; else the orders the market's records show standing after that record (none when pulled)
-    const upTo = ctx.run.decisions.filter((x) => x.seq <= sel.seq), states = ctx.run.states.filter((x) => x.seq <= sel.seq);
-    const lines = orderLines(timelinePoints(upTo, states, row.market), Date.parse(sel.rec.t), {});
-    const bid = r.ourBid ?? lines.bid.standing?.price ?? null, ask = r.ourAsk ?? lines.ask.standing?.price ?? null;
+    const standing = standingOrders(ctx, row.market, sel.seq, Date.parse(sel.rec.t));
+    const bid = r.ourBid ?? standing.bid?.price ?? null, ask = r.ourAsk ?? standing.ask?.price ?? null;
     r = { ...r, ourBid: r.pulled ? null : bid, ourAsk: r.pulled ? null : ask };
     ours = r.ourBid !== null || r.ourAsk !== null;
   }

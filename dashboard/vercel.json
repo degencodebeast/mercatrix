@@ -42,6 +42,10 @@
     {
       "source": "/rules/:market",
       "destination": "/board.html"
+    },
+    {
+      "source": "/receipts/:seq",
+      "destination": "/board.html"
     }
   ]
 }

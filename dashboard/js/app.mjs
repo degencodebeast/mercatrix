@@ -3,7 +3,7 @@ import { h, link, keepOpen, redrawKeeping, scrollToNow } from "./dom.mjs";
 import { renderHeader } from "./header.mjs";
 import { createController } from "./controller.mjs";
 import { splitRun, boardRows, parseRec, pickRecord, staleness, parseLocation, redrawKey, needsRedraw } from "./model.mjs";
-import { renderBoard, renderLadders, renderReceiptsList, setLive, refreshTimeline } from "./views_board.mjs";
+import { renderBoard, renderLadders, renderReceiptsList, renderReceipt, setLive, refreshTimeline } from "./views_board.mjs";
 import { createLive } from "./live.mjs";
 import { renderVerify } from "./views_verify.mjs";
 import { renderAsk } from "./views_ask.mjs";
@@ -16,6 +16,7 @@ const STALE_CHECK_MS = 5_000;
 let data = null;
 let view = "board";
 let hashArg = null;
+let cardSeq = null;
 let wantSeq = null;
 let wantRec = parseRec(globalThis.location?.search); // ?rec=<seq> deep link; the #receipt=<seq> hash wins; the first hashchange drops it
 let drawn = false;
@@ -25,6 +26,7 @@ function readHash() {
   const p = parseLocation(location.pathname, location.hash);
   view = p.view;
   hashArg = p.view === "rules" || p.view === "receipts" ? p.arg : null;
+  cardSeq = p.card ?? null; // #receipts=<seq> or /receipts/<seq>: one receipt alone, as a full card
   wantSeq = p.receipt;
 }
 
@@ -44,6 +46,7 @@ function context() {
   const rows = boardRows(data.status, run.decisions, st);
   let selRec = null;
   let recMissing = false;
+  if (view === "receipts" && cardSeq !== null) selRec = run.decisions.find((d) => d.seq === cardSeq) ?? null;
   if (view === "board") {
     // #receipt=<seq> wins over ?rec=<seq>; an unknown #receipt falls back quietly, an unknown ?rec says "no such record"
     const pick = pickRecord(run.decisions, wantSeq ?? wantRec);
@@ -72,6 +75,7 @@ async function render() {
   else if (view === "proves") content = renderProves();
   else if (view === "verify") content = await renderVerify(ctx);
   else if (view === "markets") content = renderLadders(ctx);
+  else if (view === "receipts" && cardSeq !== null) content = ctx.selRec ? h("div", {}, h("p", { class: "small" }, link("#receipts", "All receipts")), renderReceipt(ctx, { detailOnly: false })) : h("p", { class: "banner", role: "status" }, "no such record");
   else if (view === "receipts") content = renderReceiptsList(ctx);
   else content = h("div", {}, renderBoard(ctx), renderAsk(ctx));
   body.append(content, h("footer", { class: "site" }, h("span", {}, "Built on Hedera"), cfg.REPO_URL ? link(cfg.REPO_URL, "Repo") : h("span", {}, "Repo link not set"),
