@@ -15,7 +15,7 @@ const words = (svg) => { const out = []; walk(svg, (n) => { if (n.tag === "text"
 test("axisMarks: only a time inside the axis is marked, with its clock", () => {
   const base = { t0: T0, nowMs: T0 + 18 * 60_000 };
   assert.deepEqual(C.axisMarks({ ...base, openedMs: T0 + 16 * 60_000, startMs: T0 }).map((m) => m.text), ["14:00 start", "14:16 you opened the page"]);
-  assert.deepEqual(C.axisMarks({ ...base, openedMs: T0 - 60_000, startMs: T0 - 5 * 60_000 }), [], "before the axis starts: not marked");
+  assert.deepEqual(C.axisMarks({ ...base, openedMs: T0 - 60_000, startMs: T0 - 5 * 60_000 }).map((m) => [m.kind, m.text, m.ms]), [["start", "\u25c2 13:55 start", T0]], "the run started before the axis: its word is pinned to the left end and says the real time; a page opened before the axis is not marked");
   assert.deepEqual(C.axisMarks({ ...base, openedMs: T0 + 19 * 60_000, startMs: NaN }), [], "after now, or no time: not marked");
   assert.deepEqual(C.axisMarks({ ...base, openedMs: null, startMs: undefined }), []);
 });
@@ -49,4 +49,11 @@ test("the board's timeline takes the page's open time and the run's first record
   const ctx = { cfg: { MODE: "PAPER" }, data: { starting: false, status, rows }, run, rows: M.boardRows(status, run.decisions), selRec: run.decisions[0], nowMs: T0 + 18 * 60_000, openedMs: T0 + 16 * 60_000 };
   const all = []; walk(V.renderTimeline(ctx), (n) => { if (n.tag === "text" && /tl-markword/.test(n.attrs.class ?? "")) all.push(textOf(n)); });
   assert.ok(all.includes("14:00 start") && all.includes("14:16 you opened the page"), all.join("|"));
+});
+
+test("B3: a run that started before the first record on this axis still shows its start, pinned to the left end, in the row under the axis", () => {
+  const svg = C.timelineSvg(pts, {}, null, null, { nowMs: T0 + 18 * 60_000, mode: "PAPER", startMs: T0 - 30 * 60_000, openedMs: T0 + 16 * 60_000 });
+  assert.deepEqual(words(svg).sort(), ["13:30 ◂ start".replace("13:30 ◂ start", "◂ 13:30 start"), "14:16 you opened the page"].sort());
+  const lines = []; walk(svg, (n) => { if (n.tag === "line" && n.attrs.class === "tl-mark") lines.push(Number(n.attrs.x1)); });
+  assert.ok(Math.min(...lines) <= svg.xhGeom.plotL + 0.1, "the start line is at the left end of the plot");
 });

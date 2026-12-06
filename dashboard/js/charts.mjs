@@ -308,6 +308,7 @@ export function axisMarks({ t0, nowMs, openedMs, startMs }) {
   const hhmm = (ms) => utc(new Date(ms).toISOString()).slice(0, 5);
   const out = [];
   if (inside(startMs)) out.push({ kind: "start", ms: startMs, text: `${hhmm(startMs)} start` });
+  else if (Number.isFinite(startMs) && startMs < t0) out.push({ kind: "start", ms: t0, text: `\u25c2 ${hhmm(startMs)} start` }); // before the axis: pinned to the left end, with its real time
   if (inside(openedMs)) out.push({ kind: "opened", ms: openedMs, text: `${hhmm(openedMs)} you opened the page` });
   return out;
 }
