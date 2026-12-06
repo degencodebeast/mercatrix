@@ -361,6 +361,16 @@ export function layoutTiles(tiles, cxOf, { L, R, maxLanes = 3, charW = 7, pad = 
 // Colour roles (design 4d): Quote and Reprice blue, Hold neutral, Pull and Refuse accent.
 const tileRole = (t) => (t.kind === "state" || ACCENT_KINDS.has(t.kind) ? "hot" : t.kind === "quote" || t.kind === "reprice" ? "blue" : "neutral");
 
+// Pure: the pieces of a vertical line x, y1..y2 that stay clear of the boxes {x, y, w, h} it would cross: [[from, to], ...]. A line that meets a tile or a time
+// text breaks there and goes on below it, so it never cuts another marker's words.
+export function lineAround(x, y1, y2, boxes, pad = 1) {
+  const hits = boxes.filter((b) => x >= b.x - pad && x <= b.x + b.w + pad && b.y + b.h > y1 && b.y < y2).sort((a, b) => a.y - b.y);
+  const out = []; let from = y1;
+  for (const b of hits) { if (b.y - pad > from) out.push([from, b.y - pad]); from = Math.max(from, b.y + b.h + pad); }
+  if (from < y2) out.push([from, y2]);
+  return out;
+}
+
 // Timeline of one market (D2): spaced by TIME up to a NOW edge. Word markers per Decision, our orders as labelled lines
 // with their age, ghosts of what a Reprice moved and a Pull took away, and a fair price tag at the right edge.
 // opts: nowMs (default: the newest point), txUrl (HashScan link of a transaction), live ({bid, ask} from /status).
@@ -542,6 +552,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
 
   // Drop lines go in first and tiles and spans after them, so a line (the selected one is solid) runs BEHIND every tile and span and never cuts a tile word.
   const dropLines = [], tileEls = [], spanEls = [];
+  const lineBoxes = mk.flatMap((m) => [{ of: m, x: tileX(m), y: tileY(m), w: m.w, h: 18 }, ...(spanOf(m) ? [{ of: m, x: tileX(m) + m.w / 2 - spanOf(m).length * 2.7, y: tileY(m) + 21, w: spanOf(m).length * 5.4, h: 12 }] : [])]);
   for (const m of mk) {
     const p = m.p, t = m.t;
     const role = tileRole(t), hot = role === "hot";
@@ -562,8 +573,11 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
       s("rect", { x: rx, y: ry, width: m.w, height: 18, "stroke-width": 1, style: `fill:var(--board);stroke:${edgeColour}` }),
       s("text", { x: rx + m.w / 2, y: ry + 13, "text-anchor": "middle", style: `fill:${textColour};font-weight:700` }, word));
     if (onPick) a.addEventListener("click", () => onPick(newest.seq));
-    dropLines.push(s("line", { class: "tile-drop", x1: m.cx, x2: m.cx, y1: ry + (span0(m) ? 34 : 18), y2: B, "stroke-dasharray": "2 3", style: `stroke:${INK2};stroke-opacity:0.5` }));
-    if (sel) dropLines.push(s("line", { class: "tile-sel-line", x1: m.cx, x2: m.cx, y1: ry + (span0(m) ? 34 : 18), y2: B, "stroke-width": 2, style: "stroke:var(--ink)" }));
+    const clear = lineBoxes.filter((b) => b.of !== m); // another marker's tile and time text: the line breaks there
+    for (const [a0, b0] of lineAround(m.cx, ry + (span0(m) ? 34 : 18), B, clear)) {
+      dropLines.push(s("line", { class: "tile-drop", x1: m.cx, x2: m.cx, y1: a0, y2: b0, "stroke-dasharray": "2 3", style: `stroke:${INK2};stroke-opacity:0.5` }));
+      if (sel) dropLines.push(s("line", { class: "tile-sel-line", x1: m.cx, x2: m.cx, y1: a0, y2: b0, "stroke-width": 2, style: "stroke:var(--ink)" }));
+    }
     tileEls.push(a);
     const span = spanOf(m);
     if (span) spanEls.push(s("text", { class: "tl-span", x: rx + m.w / 2, y: ry + 31, "text-anchor": "middle", style: "font-size:10px" }, span));

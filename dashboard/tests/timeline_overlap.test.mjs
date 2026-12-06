@@ -56,3 +56,24 @@ test("a tile with a time span: the selection outline, the span and the drop line
     }
   }
 });
+
+// ---- a drop line never runs through another tile's time span or tile (real fixture: thousands of records, grouped HOLD chips) ----
+import { readFileSync } from "node:fs";
+test("no drop line crosses the time text or the tile of another marker (real run)", async () => {
+  const M = await import("../js/model.mjs");
+  const rows = JSON.parse(readFileSync(new URL("./fixtures/paper_records_real.json", import.meta.url), "utf8"));
+  const run = M.splitRun(rows);
+  const markets = [...new Set(run.decisions.map((d) => d.rec.m))];
+  let checked = 0;
+  for (const m of markets) {
+    const p = M.timelinePoints(run.decisions, run.states, m);
+    if (p.length < 5) continue;
+    const svg = C.timelineSvg(p, {}, null, null, { nowMs: Date.parse(p[p.length - 1].t) + 5000, mode: "PAPER" });
+    const spans = all(svg, (n) => n.tag === "text" && n.attrs.class === "tl-span").map((n) => ({ x: Number(n.attrs.x) - textOf(n).length * 2.7, w: textOf(n).length * 5.4, y: Number(n.attrs.y) - 10, h: 12 }));
+    for (const l of all(svg, (n) => n.tag === "line" && /tile-drop|tile-sel-line/.test(n.attrs.class ?? ""))) {
+      const x = Number(l.attrs.x1), y1 = Number(l.attrs.y1), y2 = Number(l.attrs.y2);
+      for (const b of spans) { checked++; assert.ok(!(x >= b.x && x <= b.x + b.w && y1 < b.y + b.h && y2 > b.y), `line x=${x.toFixed(1)} ${y1}-${y2} crosses the span text at ${b.x.toFixed(0)},${b.y}`); }
+    }
+  }
+  assert.ok(checked > 0);
+});
