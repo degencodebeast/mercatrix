@@ -3,6 +3,7 @@ import { h, link, flap, counterFlap } from "./dom.mjs";
 import { createController } from "./controller.mjs";
 import { renderRunPanel } from "./run_panel.mjs";
 import { renderFooter } from "./footer.mjs";
+import { judgeCard } from "./judge_cards.mjs";
 import { splitRun, hashscanBase, pipelineFor, PIPELINE, staleness } from "./model.mjs";
 
 const cfg = window.MX_CONFIG;
@@ -29,13 +30,13 @@ function view(data) {
   );
   const holder = counter.firstChild?.tagName === "A" ? counter.firstChild : counter;
   if (data.count !== null) holder.append(counterFlap(data.count, "s"), counterLabel);
-  let checkStep;
+  let checkDetail;
   if (live && pick) {
     const url = pick.rec.tx ? `${hs}/transaction/${encodeURIComponent(pick.rec.tx)}` : pick.consensus ? `${hs}/transaction/${encodeURIComponent(pick.consensus)}` : null;
-    checkStep = url ? h("li", {}, h("b", {}, "Check it on Hedera. "), link(url, pick.rec.tx ? "The on-chain cancel on HashScan" : `HCS record #${pick.seq} on HashScan`), pick.rec.tx ? `, and HCS record #${pick.seq}.` : ".")
-      : h("li", {}, h("b", {}, "Check it on Hedera. "), "No HashScan link for this record yet.");
+    checkDetail = url ? [link(url, pick.rec.tx ? "The on-chain cancel on HashScan" : `HCS record #${pick.seq} on HashScan`), pick.rec.tx ? `, and HCS record #${pick.seq}.` : "."]
+      : ["No HashScan link for this record yet."];
   } else {
-    checkStep = h("li", {}, h("b", {}, "Check it on Hedera. "), live ? "No decision record yet." : "Not available in PAPER mode: this log is local and not on Hedera.");
+    checkDetail = [live ? "No decision record yet." : "Not available in PAPER mode: this log is local and not on Hedera."];
   }
   const halted = data.status?.trading_state === "HALTED" && !staleness(data.status, Date.now()).stale;
   const pipe = pick ? pipelineFor(pick.rec, pick.seq, cfg.MODE) : PIPELINE.map(([step, tag], i) => ({ step: i === 6 && !live ? "Record" : step, tag, status: "skipped", result: "" }));
@@ -53,10 +54,10 @@ function view(data) {
       h("div", { class: "cta" }, h("a", { class: "btn", href: "/board" }, "Enter the live board")),
       h("div", { class: "grid" },
         h("section", { "aria-label": "Judge path" }, h("div", { class: "label" }, "Judge path, 2 minutes"),
-          h("ol", { class: "steps" },
-            h("li", {}, h("b", {}, "Watch a live decision. "), pick ? link(`/board#receipt=${pick.seq}`, `Open /board with ${pick.rec.k === "reprice" ? "the latest Reprice" : "the latest decision"} selected`) : link("/board", "Open /board (no decision yet)")),
-            checkStep,
-            h("li", {}, h("b", {}, "Try to trick it. "), link("/board#try", "Give it a planted rule text")))),
+          h("ol", { class: "judge" },
+            judgeCard(1, pick ? link(`/board#receipt=${pick.seq}`, `Open /board with ${pick.rec.k === "reprice" ? "the latest Reprice" : "the latest decision"} selected`) : link("/board", "Open /board (no decision yet)")),
+            judgeCard(2, ...checkDetail),
+            judgeCard(3, link("/board#try", "Give it a planted rule text")))),
         h("section", { "aria-label": "How it decides" }, h("div", { class: "label" }, pick ? `How it decides: record #${pick.seq}` : "How it decides"),
           h("div", { class: "pipe-mini", style: "margin-top:8px" }, pipe.map((c, i) => h("div", { class: c.status },
             h("small", {}, `${i + 1} ${c.tag}`), c.step, c.result ? h("small", {}, `${MARK[c.status]} ${c.result}`) : null))))),
