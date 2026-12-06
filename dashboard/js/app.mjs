@@ -1,5 +1,6 @@
 // /board: header on every view, then the view the hash names. Polls the agent every 10 s (the default tick).
 import { h, link, keepOpen, redrawKeeping, scrollToNow } from "./dom.mjs";
+import { isTourOpen } from "./tour.mjs";
 import { renderHeader } from "./header.mjs";
 import { renderFooter } from "./footer.mjs";
 import { createController } from "./controller.mjs";
@@ -103,7 +104,7 @@ const ctl = createController({
       try { data.topicCount = await topicCount(cfg); data.topicError = null; } catch (e) { data.topicCount = null; data.topicError = String(e.message ?? e); }
     }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? "");
-    const reading = drawn && holdRedraw({ scrollY: globalThis.window?.scrollY ?? 0, typing });
+    const reading = drawn && holdRedraw({ scrollY: globalThis.window?.scrollY ?? 0, typing, tour: isTourOpen() });
     if (!reading && needsRedraw({ drawn, view, lastKey, data, stale: isStale() })) { drawn = true; await render(); }
     else await keepOpen(document.getElementById("app"), async () => document.querySelector("#app .hdr")?.replaceWith(headerEl(context()))); // same data: the page stays, the header stays true
     document.documentElement.setAttribute("data-ready", "1");

@@ -537,7 +537,8 @@ export function redrawKey(_view, d, stale = false) {
 // A poll must not rebuild the page under a reader: scrolled down past the board, or typing in a box, the body waits (the header still
 // updates). The key stays stale, so the next poll redraws as soon as the reader is back near the top and not typing.
 export const READING_SCROLL_PX = 300;
-export const holdRedraw = ({ scrollY = 0, typing = false } = {}) => typing || scrollY > READING_SCROLL_PX;
+// The board tour (tour.mjs) holds the page too while it is open: a redraw would pull its lit part from under it.
+export const holdRedraw = ({ scrollY = 0, typing = false, tour = false } = {}) => tour || typing || scrollY > READING_SCROLL_PX;
 export const needsRedraw = ({ drawn, view, lastKey, data, stale = false }) => !drawn || (redrawsOnPoll(view) && redrawKey(view, data, stale) !== lastKey);
 
 // One row per market: /status gives the live book facts, the latest decision record of the run gives the choice.

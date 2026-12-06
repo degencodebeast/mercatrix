@@ -445,3 +445,19 @@ svg .day-sel { fill: none; stroke: var(--ink); stroke-width: 2; }
 .home .jnum { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 38px; background: var(--tile); border: 1px solid var(--tile-edge); color: var(--flap-ch); font-size: 22px; font-weight: 600; font-stretch: 75%; }
 .home .jtitle { font-size: 17px; } .home .jsub { font-size: 13px; color: var(--ink2); margin-top: 2px; overflow-wrap: anywhere; }
 @media (max-width: 800px) { .home .judge { grid-template-columns: minmax(0, 1fr); } }
+/* The board tour: a banner, then a spotlight on the real part with a small card (design, Follow-up 4) */
+.tour-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; border: 1px solid var(--rule); background: var(--paper); padding: 6px 12px; margin: 10px 0; font-size: 13px; }
+.tour-banner[hidden] { display: none; } .tour-new { font-size: 11px; letter-spacing: 0.08em; color: var(--ink2); }
+.tour-banner .tour-take { padding: 3px 10px; font-size: 13px; } .tour-desc { color: var(--ink2); flex: 1 1 220px; }
+.tour-x { margin-left: auto; background: none; border: 0; font-size: 20px; line-height: 1; cursor: pointer; color: var(--ink2); }
+.tour-overlay { position: fixed; inset: 0; z-index: 50; }
+.tour-hole { position: fixed; border-radius: 2px; box-shadow: 0 0 0 9999px rgba(10, 11, 12, 0.66); outline: 2px solid var(--paper); pointer-events: none; }
+.tour-card { position: fixed; box-sizing: border-box; background: var(--paper); color: var(--ink); border: 2px solid var(--ink); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.tour-head { display: flex; justify-content: space-between; align-items: baseline; } .tour-n { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--ink2); }
+.tour-skip { background: none; border: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; cursor: pointer; color: var(--ink2); }
+.tour-title { font-size: 12px; letter-spacing: 0.08em; } .tour-text { margin: 0; font-size: 15px; line-height: 1.35; }
+.tour-foot { display: flex; align-items: center; gap: 8px; margin-top: 4px; } .tour-dots { display: inline-flex; gap: 5px; margin-right: auto; }
+.tour-dots i { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--ink); } .tour-dots i.on { background: var(--ink); }
+.tour-card button:focus-visible, .tour-banner button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.tour-card .btn { padding: 3px 12px; font-size: 13px; } .tour-card .btn[disabled] { opacity: 0.4; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .tour-overlay, .tour-hole, .tour-card { transition: none; animation: none; } }
