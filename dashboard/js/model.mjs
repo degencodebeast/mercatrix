@@ -472,6 +472,7 @@ export function boardRows(status, decisions, st = { stale: false, asOf: null }) 
       ourBid: microsToCents(m?.our_bid ?? null),
       ourAsk: microsToCents(m?.our_ask ?? null),
       foreign: foreign.map(([p, usd, seed]) => ({ price: microsToCents(p), usd, seed })),
+      books: status?.books?.[id] ?? null, // /status books: the public levels per side, [YES cents, USD]; names the side of an other order
       last,
       hasStatus: m !== null,
       hasBook: m !== null,

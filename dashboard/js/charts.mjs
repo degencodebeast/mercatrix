@@ -31,7 +31,7 @@ function ladderRange(row, auto) {
   if (!auto) return [0, 100];
   const vals = [];
   if (typeof row.fair === "number") vals.push(row.fair + (row.u ?? 0), row.fair - (row.u ?? 0));
-  for (const v of [row.ourBid, row.ourAsk, row.cancelled?.price, ...(row.held ?? []).map((x) => x.price), ...(row.foreign ?? []).map((o) => o.price)]) if (typeof v === "number") vals.push(v);
+  for (const v of [row.ourBid, row.ourAsk, row.cancelled?.price, ...(row.held ?? []).map((x) => x.price), ...otherMarks(row).shown.map((o) => o.price)]) if (typeof v === "number") vals.push(v);
   if (!vals.length) return [0, 100];
   let lo = Math.max(0, Math.floor(Math.min(...vals) - 3));
   let hi = Math.min(100, Math.ceil(Math.max(...vals) + 3));
@@ -39,11 +39,41 @@ function ladderRange(row, auto) {
   return [lo, hi];
 }
 
-const orderWord = (price, row) => {
+// The side of another trader's order. /status foreign gives no side; the books levels do (bids and asks by YES cents), else the live
+// best bid and ask decide. A price no source can place gets "order".
+const r2 = (x) => Math.round(x * 100) / 100;
+const sideOf = (price, row) => {
+  const inBids = (row.books?.bids ?? []).some(([c]) => r2(c) === r2(price));
+  const inAsks = (row.books?.asks ?? []).some(([c]) => r2(c) === r2(price));
+  if (inBids !== inAsks) return inBids ? "bid" : "ask";
   if (typeof row.venueBid === "number" && price <= row.venueBid) return "bid";
   if (typeof row.venueAsk === "number" && price >= row.venueAsk) return "ask";
   return "order";
 };
+const usdText = (x) => `${+Number(x).toFixed(2)}`;
+
+// Other traders' orders as marks: one per side and price, USD summed (the same R129 exposure /status books carry). The Seed is its own
+// mark and never joins a sum. At most `cap` marks, the nearest to the fair price; the rest count as "+N more".
+export const OTHER_CAP = 8;
+export function otherMarks(row, cap = OTHER_CAP) {
+  const groups = new Map();
+  for (const o of row.foreign ?? []) {
+    if (typeof o.price !== "number") continue;
+    const side = sideOf(o.price, row), key = `${side}|${o.price}|${o.seed ? "seed" : "other"}`;
+    const g = groups.get(key) ?? { side, price: o.price, n: 0, usd: 0, seed: Boolean(o.seed) };
+    g.n += 1;
+    g.usd += typeof o.usd === "number" ? o.usd : 0;
+    groups.set(key, g);
+  }
+  const ref = typeof row.fair === "number" ? row.fair : typeof row.venueBid === "number" && typeof row.venueAsk === "number" ? (row.venueBid + row.venueAsk) / 2 : 50;
+  const all = [...groups.values()].map((g) => ({ ...g, usd: r2(g.usd), dist: Math.abs(g.price - ref) })).sort((a, b) => a.dist - b.dist || a.price - b.price);
+  const shown = all.slice(0, cap), hidden = all.slice(cap);
+  return { shown, hiddenN: hidden.reduce((a, g) => a + g.n, 0), hiddenUsd: r2(hidden.reduce((a, g) => a + g.usd, 0)), hiddenDist: hidden.map((g) => g.dist) };
+}
+const sideWord = (side, n) => (side === "order" ? (n === 1 ? "order" : "orders") : n === 1 ? side : `${side}s`);
+const groupText = (g) => (g.seed
+  ? `${g.n > 1 ? `${g.n} Seed ${sideWord(g.side, g.n)}` : `Seed ${g.side}`} ${cents(g.price)}${g.n > 1 ? ` · USD ${usdText(g.usd)}` : ""}`
+  : `${g.n} ${sideWord(g.side, g.n)} ${cents(g.price)} · USD ${usdText(g.usd)}`);
 
 // What the ladder draws, from the row alone: { lo, hi, marks, labels }. Mark kinds: band, fair, ours, held, cancelled, ring.
 function ladderMarks(row, [lo, hi], W = LW) {
@@ -62,8 +92,17 @@ function ladderMarks(row, [lo, hi], W = LW) {
   if (row.cancelled && typeof row.cancelled.price === "number" && ![row.ourBid, row.ourAsk].includes(row.cancelled.price)) {
     add("cancelled", row.cancelled.price, `${row.cancelled.side} ${cents(row.cancelled.price)} cancelled`);
   }
-  for (const o of row.foreign ?? []) if (typeof o.price === "number") add("ring", o.price, `${o.seed ? "Seed " : "other "}${orderWord(o.price, row)} ${cents(o.price)}`, { seed: Boolean(o.seed), usd: o.usd });
+  for (const g of otherMarks(row).shown) add("ring", g.price, groupText(g), { seed: g.seed, usd: g.usd, side: g.side, n: g.n });
   return { marks, labels, x };
+}
+
+// Bid: ring on the lower row. Ask: diamond on the upper row. Side unknown: square. Seed marks are filled. Shape carries the side; colour does not.
+function otherShape(m, axisY) {
+  const cls = `ld-ring${m.seed ? " seed" : ""}`;
+  const tip = s("title", {}, `${m.seed ? "Seed order" : "other traders"}: ${m.n} ${sideWord(m.side, m.n)}, USD ${usdText(m.usd)}`);
+  if (m.side === "ask") { const cy = axisY - 26, r = m.seed ? 4.5 : 7; return s("polygon", { class: `${cls} ld-diamond`, points: `${m.x},${cy - r} ${m.x + r},${cy} ${m.x},${cy + r} ${m.x - r},${cy}` }, tip); }
+  if (m.side === "order") return s("rect", { class: `${cls} ld-square`, x: m.x - (m.seed ? 3 : 5.5), y: axisY - (m.seed ? 15 : 17.5), width: m.seed ? 6 : 11, height: m.seed ? 6 : 11 }, tip);
+  return s("circle", { class: cls, cx: m.x, cy: axisY - 12, r: m.seed ? 3.8 : 6 }, tip); // the Seed is a small filled dot: it sits inside a ring of other bids at the same price, never hidden by it
 }
 
 const tickStep = (range) => [1, 2, 5, 10, 20, 25].find((st) => range / st <= 7) ?? 25;
@@ -84,12 +123,12 @@ export function ladderSvg(row, { auto = false, wide = false } = {}) {
     g.push(s("line", { class: "ld-tick", x1: x(t), x2: x(t), y1: axisY, y2: axisY + 5 }));
     g.push(s("text", { class: "ld-tl", x: x(t), y: axisY + 20, "text-anchor": "middle" }, `${t}c`));
   }
-  for (const m of marks) {
+  for (const m of [...marks].sort((a, b) => Number(Boolean(a.seed)) - Number(Boolean(b.seed)))) { // Seed marks draw last, on top
     if (m.kind === "fair") g.push(s("line", { class: "ld-fair", x1: m.x, x2: m.x, y1: top, y2: axisY }));
     else if (m.kind === "ours") g.push(s("rect", { class: "ld-ours", x: m.x - 3, y: top + 8, width: 6, height: axisY - top - 8 }));
     else if (m.kind === "held") g.push(s("rect", { class: "ld-held", x: m.x - 8, y: top + 8, width: 16, height: axisY - top - 8 }));
     else if (m.kind === "cancelled") g.push(s("line", { class: "ld-cx", x1: m.x, x2: m.x, y1: axisY - 18, y2: axisY }), s("line", { class: "ld-cx", x1: m.x - 5, x2: m.x + 5, y1: axisY - 17, y2: axisY - 7 }), s("line", { class: "ld-cx", x1: m.x - 5, x2: m.x + 5, y1: axisY - 7, y2: axisY - 17 }));
-    else if (m.kind === "ring") g.push(s("circle", { class: m.seed ? "ld-ring seed" : "ld-ring", cx: m.x, cy: axisY - 12, r: 6 }, s("title", {}, `${m.seed ? "Seed order" : "other order"}, USD ${m.usd}`)));
+    else if (m.kind === "ring") g.push(otherShape(m, axisY));
   }
   // all leader lines first, then the texts with a page-colour halo: a leader that runs behind another label is cut by the halo
   const yOf = (p) => 6 + (Math.max(1, lanes) - 1 - p.lane) * LANE_H + 13;
@@ -119,11 +158,14 @@ export function ladderView(row, { auto = false, wide = false } = {}) {
     const why = plainReason({ code: hd.code });
     return why ? h("p", { class: "ld-note" }, `${hd.side ? `${hd.side} ` : ""}held: ${why}`) : null;
   });
-  const legend = [...LEGEND, ...((row.foreign ?? []).some((o) => !o.seed) ? [["ring", "another trader\u2019s order"]] : [])];
+  const others = otherMarks(row);
+  const has = (side, seed) => others.shown.some((g) => g.side === side && g.seed === seed);
+  const legend = [...LEGEND, ...(has("bid", false) ? [["ring", "other bids (ring)"]] : []), ...(has("ask", false) ? [["diamond", "other asks (diamond)"]] : []), ...(others.shown.some((g) => g.side === "order" && !g.seed) ? [["square", "other orders, side unknown (square)"]] : [])];
+  const more = others.hiddenN ? h("p", { class: "ld-note" }, `+${others.hiddenN} more other orders, farther from the fair price (USD ${usdText(others.hiddenUsd)})`) : null;
   return h("div", { class: "ld" },
     h("p", { class: "ld-line small" }, ladderLine(row, auto)),
     ...(wide ? [withClass(ladderSvg(row, { auto, wide: true }), "ld-wide"), withClass(ladderSvg(row, { auto }), "ld-narrow")] : [ladderSvg(row, { auto })]),
-    notes,
+    notes, more,
     h("ul", { class: "ld-legend" }, legend.map(([k, t]) => h("li", {}, h("span", { class: `sw ${k}` }), t))));
 }
 

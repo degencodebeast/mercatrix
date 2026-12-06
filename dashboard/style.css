@@ -113,12 +113,13 @@ h1, h2, h3, p { margin: 0; }
 .sw { display: inline-block; width: 14px; height: 10px; box-sizing: border-box; }
 .sw.fair { height: 0; border-top: 2px dashed var(--fair); } .sw.band { background: var(--fair-band); } .sw.ours { background: var(--ours); width: 6px; }
 .sw.held { border: 2px dashed var(--ours); } .sw.cancelled { height: 0; border-top: 2px solid var(--ink2); }
-.sw.ring, .sw.ring.seed { width: 11px; height: 11px; border: 2px solid var(--book); border-radius: 50%; } .sw.ring.seed { background: var(--fair-band); }
+.sw.diamond { width: 9px; height: 9px; border: 2px solid var(--book); transform: rotate(45deg); } .sw.square { width: 10px; height: 10px; border: 2px solid var(--book); }
+.sw.ring, .sw.ring.seed { width: 11px; height: 11px; border: 2px solid var(--book); border-radius: 50%; } .sw.ring.seed { background: var(--book); }
 svg .ld-band { fill: var(--fair-band); } svg .ld-axis { stroke: var(--ink); stroke-width: 1.5; } svg .ld-tick { stroke: var(--ink2); }
 svg .ld-fair { stroke: var(--fair); stroke-width: 2; stroke-dasharray: 5 4; } svg .ld-ours { fill: var(--ours); }
 svg .ld-held { fill: none; stroke: var(--ours); stroke-width: 2; stroke-dasharray: 4 3; }
 svg .ld-cx { stroke: var(--ink2); stroke-width: 2; fill: none; }
-svg .ld-ring { fill: var(--paper); stroke: var(--book); stroke-width: 2.2; } svg .ld-ring.seed { fill: var(--fair-band); }
+svg .ld-ring { fill: var(--paper); stroke: var(--book); stroke-width: 2.2; } svg .ld-ring.seed { fill: var(--book); }
 svg .ld-lead { stroke: var(--ink2); stroke-opacity: 0.35; stroke-width: 1; }
 svg .ld-l { font-size: 14px; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--page); stroke-width: 4px; stroke-linejoin: round; } svg .ld-l.fair { fill: var(--fair); } svg .ld-l.ours, svg .ld-l.held { fill: var(--ours); }
 svg .ld-l.cancelled, svg .ld-l.band { fill: var(--ink2); font-weight: 500; } svg .ld-l.ring { fill: var(--book); }
