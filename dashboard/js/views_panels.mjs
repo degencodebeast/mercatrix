@@ -171,12 +171,12 @@ export async function renderAudit(ctx) {
   const top = ctx.cfg.HCS_TOPIC_ID;
   const hs = hashscanBase(ctx.cfg.MIRROR_BASE_URL);
   let count = ctx.run.total;
-  let countNote = live ? "from the mirror node" : "lines in the local PAPER log";
+  let countNote = live ? "Counted by the mirror node." : "Lines in the local PAPER log.";
   if (live && ctx.data.topicCount !== undefined) {
-    if (ctx.data.topicCount !== null) { count = ctx.data.topicCount; countNote = "topic sequence number on the mirror node"; }
+    if (ctx.data.topicCount !== null) { count = ctx.data.topicCount; countNote = "This is the newest record number the mirror node reports for our topic."; }
     else if (ctx.data.topicError) countNote = `mirror node count failed (${ctx.data.topicError}); showing records read`;
   } else if (live) {
-    try { const n = await topicCount(ctx.cfg); if (n !== null) { count = n; countNote = "topic sequence number on the mirror node"; } } catch (e) { countNote = `mirror node count failed (${e.message}); showing records read`; }
+    try { const n = await topicCount(ctx.cfg); if (n !== null) { count = n; countNote = "This is the newest record number the mirror node reports for our topic."; } } catch (e) { countNote = `mirror node count failed (${e.message}); showing records read`; }
   }
   const badge = policyBadge(ctx.run.config, ctx.data.status);
   const uaid = ctx.run.identity?.rec.id ?? ctx.data.status?.uaid ?? null;
@@ -187,21 +187,21 @@ export async function renderAudit(ctx) {
 
   root.append(h("div", { class: "sec-head" }, h("h2", {}, "HCS audit"), h("span", { class: "small" }, "No edge is proven. This page shows decisions, not profit.")));
   root.append(h("div", { class: "scroll" }, h("table", { class: "t" }, h("tbody", {},
-    h("tr", {}, h("th", {}, "Records"), h("td", {}, h("b", { style: "font-size:20px" }, String(count)), ` ${live ? "messages on Hedera" : "records, PAPER log, not on Hedera"} (${countNote})`)),
-    h("tr", {}, h("th", {}, "Topic"), h("td", {}, live && top ? [link(`${hs}/topic/${top}`, `HashScan topic ${top}`), " · ", link(`${ctx.cfg.MIRROR_BASE_URL}/api/v1/topics/${top}/messages`, "mirror node messages")] : "none in PAPER mode")),
+    h("tr", {}, h("th", {}, "Records"), h("td", {}, h("b", { style: "font-size:20px" }, String(count)), ` ${live ? "records on Hedera" : "records, PAPER log, not on Hedera"}. ${countNote}`)),
+    h("tr", {}, h("th", {}, "Topic"), h("td", {}, live && top ? [link(`${hs}/topic/${top}`, `Our topic on HashScan: ${top}`), " · ", link(`${ctx.cfg.MIRROR_BASE_URL}/api/v1/topics/${top}/messages`, "the same records on the mirror node")] : "none in PAPER mode")),
     h("tr", {}, h("th", {}, "Repo"), h("td", {}, ctx.cfg.REPO_URL ? link(ctx.cfg.REPO_URL, ctx.cfg.REPO_URL) : "not set")),
     h("tr", {}, h("th", {}, "Policy hash"), h("td", {}, h("span", { class: `badge${badge.state === "changed" ? " changed" : ""}` }, badge.state === "match" ? "MATCH" : badge.state === "changed" ? "CHANGED" : "NO DATA"),
-      h("div", { class: "small" }, badge.text), badge.config ? h("div", { class: "mono" }, `config record: ${badge.config}`) : null, badge.status ? h("div", { class: "mono" }, `/status:       ${badge.status}`) : null)),
-    h("tr", {}, h("th", {}, "Agent ID (UAID)"), h("td", {}, h("div", { class: "mono" }, uaid ?? "unknown"),
+      h("div", { class: "small" }, badge.text), badge.config ? h("div", { class: "mono" }, `In the config record: ${badge.config}`) : null, badge.status ? h("div", { class: "mono" }, `In the running agent: ${badge.status}`) : null)),
+    h("tr", {}, h("th", {}, "Agent ID"), h("td", {}, h("div", { class: "small" }, "UAID, the HCS-14 identifier"), h("div", { class: "mono" }, uaid ?? "unknown"),
       uaid ? h("button", { class: "btn ghost", type: "button", style: "margin-top:6px;padding:3px 10px", onclick: () => navigator.clipboard?.writeText(uaid) }, "Copy") : null,
       ctx.run.identity ? null : h("div", { class: "small" }, live ? "No identity record read yet." : "PAPER: the id comes from /status. A PAPER id is never an HCS-14 id.")))))));
-  root.append(h("div", { class: "sec" }, h("div", { class: "sec-head" }, h("h2", {}, "Verify a record's short id")),
+  root.append(h("div", { class: "sec" }, h("div", { class: "sec-head" }, h("h2", {}, "Check a record's short id yourself")),
     h("ol", { class: "steps" },
-      h("li", {}, "Each record carries `id`: the first 8 hex characters of sha256 of the agent's UAID text."),
-      h("li", {}, `Read the UAID above. In a terminal: printf '%s' '<UAID>' | shasum -a 256, then keep the first 8 characters.`),
-      h("li", {}, "Compare with the `id` of any record on HashScan or in the table below.")),
+      h("li", {}, "Every record carries a short `id`. It is the first 8 characters of the SHA-256 hash of the agent ID above."),
+      h("li", {}, `In a terminal, run printf '%s' '<agent ID>' | shasum -a 256. Keep the first 8 characters.`),
+      h("li", {}, "Compare them with the `id` of any record on HashScan or in the table below.")),
     h("div", { class: "box" }, h("div", { class: "label" }, "Checked in this page"),
-      h("p", {}, `sha256(UAID) first 8 hex: `, h("span", { class: "mono" }, computed ?? "n/a"), ` · id on the latest record: `, h("span", { class: "mono" }, recId ?? "n/a"), ` · `, h("b", { class: verdict === "MISMATCH" ? "accent" : "" }, verdict)))));
+      h("p", {}, `This page ran the same check. First 8 characters of the hash: `, h("span", { class: "mono" }, computed ?? "n/a"), ` · id on the latest record: `, h("span", { class: "mono" }, recId ?? "n/a"), ` · `, h("b", { class: verdict === "MISMATCH" ? "accent" : "" }, verdict)))));
   const recent = ctx.run.decisions.slice(-20).reverse();
   root.append(h("div", { class: "sec" }, h("div", { class: "sec-head" }, h("h2", {}, "Latest records"), h("span", { class: "small" }, `${recent.length} shown`)),
     h("div", { class: "scroll" }, h("table", { class: "t" }, h("thead", {}, h("tr", {}, ["Record", "Time UTC", "Decision", "Market", "id", "HashScan"].map((c) => h("th", {}, c)))),
