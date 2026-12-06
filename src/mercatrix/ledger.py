@@ -168,10 +168,17 @@ def _ms(later: datetime, earlier: datetime | None) -> int | None:
     return None if earlier is None else round((later - earlier).total_seconds() * 1000)
 
 
+EXPIRY_SLACK_S = 30.0  # a vanish up to this long before the signed deadline still counts as the deadline (clock and read lag)
+
+
 class OrderLedger:
-    def __init__(self, policy: Policy, store: Store) -> None:
+    def __init__(self, policy: Policy, store: Store, order_ttl_s: float | None = None) -> None:
         self.policy = policy
         self.store = store
+        # Ticket 39: the lifetime the order wire signs into each order (LIVE: Prism removes the order at its deadline).
+        # None (PAPER, tests): orders do not expire. The deadline is created_at + this, also after a restart rebuild.
+        self.order_ttl_s = order_ttl_s
+        self._expired: list[IntentId] = []  # orders that ended at their deadline, drained by the agent for a line
         self._orders: dict[IntentId, OwnOrder] = {}  # every order of this run, finished ones too (R15)
         self._fills: dict[str, FillEvent] = {}  # by fill id, in Store order (R19)
         self._inv: dict[MarketId, int] = {}  # net YES-equivalent micro-shares
@@ -585,6 +592,16 @@ class OrderLedger:
                                                         "micro-shares with no order to explain it")))
                 self._absorb(key, now)
 
+    def _expired_at_deadline(self, o: OwnOrder, now: datetime) -> bool:
+        """Ticket 39: no cancel sent, a known baseline, and the read is at or after the signed deadline (less slack)."""
+        return (self.order_ttl_s is not None and o.state != OrderState.PENDING_CANCEL and o.intent not in self._blind
+                and (now - o.created_at).total_seconds() >= self.order_ttl_s - EXPIRY_SLACK_S)
+
+    def take_expired(self) -> list[IntentId]:
+        """Orders that ended at their deadline since the last call (drained once)."""
+        out, self._expired = self._expired, []
+        return out
+
     def _placed_during_cancel(self, o: OwnOrder) -> bool:
         """R23, asserted where R128 relies on it: no order of the market was placed after o's first cancel."""
         first = self._cancel_first.get(o.intent)
@@ -605,6 +622,11 @@ class OrderLedger:
           is a HALT; for a PENDING_CANCEL order it is the normal fill-then-cancel case.
         A HALT absorbs growth it did not attribute, so no later order on the key can claim it."""
         growth = self._unattributed(key)
+        if growth <= SHARE_TOL and all(self._expired_at_deadline(o, now) for o in orders):
+            for o in orders:  # ticket 39: the venue removed them at their signed deadline; no fill, no problem
+                self._set(o, state=OrderState.CANCELED, gone_at=now)
+                self._expired.append(o.intent)
+            return
         if len(orders) >= 2:
             for o in orders:
                 self._set(o, state=OrderState.CANCELED, gone_at=now)
@@ -713,5 +735,5 @@ class OrderLedger:
         self._orders[o.intent] = new
 
 
-def make_ledger(p: Policy, store: Store) -> OrderLedger:
-    return OrderLedger(p, store)
+def make_ledger(p: Policy, store: Store, order_ttl_s: float | None = None) -> OrderLedger:
+    return OrderLedger(p, store, order_ttl_s)

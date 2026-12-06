@@ -89,6 +89,7 @@ from mercatrix.store import Store, StoreEvent
 from mercatrix.termlog import TermPrinter, color_enabled
 from mercatrix.venue.book import BookTracker
 from mercatrix.venue.chain import Chain
+from mercatrix.venue.prism_order_wire import DEFAULT_TTL_S
 from mercatrix.venue.prism_read import PrismRead, PrismReadError
 from mercatrix.venue.signer import AllowlistSigner
 
@@ -506,6 +507,8 @@ class Agent:
             raise
         for mk, rid in ready.items():
             self.ledger.reprice_finished(mk, rid, self._reprice_outcome(mk, decisions, final, sent), now)
+        for _ in getattr(self.ledger, "take_expired", list)():  # ticket 39: ended at its signed deadline: no problem
+            self._emit_note("order expired at its deadline, no fill")
         for line in getattr(self.ex, "take_place_lines", list)():  # ticket 35: why a place was REJECTED
             self._emit_note(line)
         for cause, detail in self.ex.take_halts():  # R13 (gate M1): a failed cancel after a leg error
@@ -932,7 +935,7 @@ def build(rt: RuntimeConfig, secrets: Secrets, commit_policy: bool = False) -> A
     reviewer = review_mod.make_reviewer(p, veto, store)
     prices = pricer_mod.make_pricer(p)
     strat = strategy_mod.make_strategy(p)
-    ledger = ledger_mod.make_ledger(p, store)
+    ledger = ledger_mod.make_ledger(p, store, DEFAULT_TTL_S if p.mode == "LIVE" else None)  # LIVE orders expire
     risk = risk_mod.make_risk(p, store)
     ex = executor_mod.make_executor(p, orders, read, ledger, store)
     run_id = new_run_id(datetime.now(UTC))
