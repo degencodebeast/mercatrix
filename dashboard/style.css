@@ -371,3 +371,11 @@ table.t .flap { vertical-align: middle; }
 }
 .why, .rc-why, .rc-code, .ai-read p, .sec p, .receipt p { overflow-wrap: anywhere; } /* a long unbroken word breaks inside its box at every width */
 @media (max-width: 639px) { .pipe { grid-template-columns: repeat(2, minmax(0, 1fr)); } } /* after the auto-fit rule above: 2 columns at 390 px */
+
+/* 390 px, tables (the feed, Receipts): the table keeps its own scroll box, and its cells break only at spaces, so a short word (a record number, a ticker, a time) never splits.
+   The long Why cell may still break inside a very long word. */
+@media (max-width: 639px) {
+  .scroll table.t th, .scroll table.t td { overflow-wrap: normal; word-break: normal; }
+  .scroll table.t td:not(.whycell) { white-space: nowrap; }
+  .scroll table.t td.whycell { overflow-wrap: anywhere; }
+}

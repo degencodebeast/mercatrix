@@ -58,7 +58,7 @@ test("tables: code cells never break mid-word", () => {
 test("390: Receipts hides the code column, keeps the time on one line, and the table fits without a min-width", () => {
   assert.match(rule("table.t .codecol"), /display:\s*none/);
   assert.equal(rule("table.t"), "");
-  assert.equal(rule("table.t td.whycell"), "");
+  assert.ok(!/width/.test(rule("table.t td.whycell")), "no width rule on the Why cell here (it only breaks long words)");
   assert.match(/table\.t td\.mono, table\.t td\.nw\s*\{([^}]*)\}/.exec(css)?.[1] ?? "", /white-space:\s*nowrap/);
   const src = readFileSync(new URL("../js/views_board.mjs", import.meta.url), "utf8");
   assert.match(src, /h\("td", \{ class: "nw" \}, fmtTime\(x\.rec\.t\)\)/);
@@ -80,4 +80,13 @@ test("390: the steps grid really is 2 columns: the last narrow rule wins over th
   const rules = [...css.matchAll(/(?:^|\n)(@media \(max-width: 639px\) \{ )?\.pipe \{ grid-template-columns: ([^;]*);/g)].map((m) => [Boolean(m[1]), m[2]]);
   const last = rules[rules.length - 1];
   assert.deepEqual(last, [true, "repeat(2, minmax(0, 1fr))"], JSON.stringify(rules));
+});
+
+test("390: feed and Receipts cells break only at spaces and keep their short columns whole (the table scrolls in its own box)", () => {
+  const block = [...css.matchAll(/@media \(max-width: 639px\) \{\n  \.scroll table\.t th, \.scroll table\.t td \{([^}]*)\}\n  \.scroll table\.t td:not\(\.whycell\) \{([^}]*)\}\n  \.scroll table\.t td\.whycell \{([^}]*)\}/g)][0];
+  assert.ok(block, "the narrow table rules exist");
+  assert.match(block[1], /overflow-wrap:\s*normal/);
+  assert.match(block[1], /word-break:\s*normal/);
+  assert.match(block[2], /white-space:\s*nowrap/);
+  assert.match(block[3], /overflow-wrap:\s*anywhere/);
 });

@@ -3,7 +3,7 @@
     python .claude/skills/verify/overflow.py [--port 8097]
 
 Loads dashboard/tests/harness/measure.html (a 390 px frame round the real views on the real-size PAPER fixture, plain and stressed with long
-unbroken words) and fails when the page is wider than 390 px (document scrollWidth). A deliberate scroll box may be wider inside; the page may not.
+unbroken words) and fails when the page is wider than 390 px (document scrollWidth) or when a table cell breaks inside a word shorter than 12 characters. A deliberate scroll box may be wider inside; the page may not.
 """
 
 from __future__ import annotations
@@ -47,6 +47,8 @@ def check(port: int) -> list[str]:
                     continue
                 if out["elements"] < 200:
                     failures.append(f"{name}: the views did not draw ({out['elements']} elements)")
+                if out.get("wordBreaks"):
+                    failures.append(f"{name}: a table cell breaks inside a short word at {WIDTH} px: {out['wordBreaks'][:4]}")
                 if out["scrollWidth"] > WIDTH:
                     failures.append(f"{name}: the page is {out['scrollWidth']} px wide at {WIDTH} px; wider: {out['leaks'][:3]}")
     finally:

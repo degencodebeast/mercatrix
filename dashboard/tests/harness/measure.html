@@ -9,6 +9,20 @@ f.onload = () => setTimeout(() => {
   const d = f.contentDocument, w = f.contentWindow, e = d.documentElement;
   const leaks = [...d.querySelectorAll("body *")].filter((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1 && w.getComputedStyle(el).overflowX === "visible" && !/^(svg|path|g|text)$/i.test(el.tagName))
     .map((el) => `${el.tagName}.${String(el.className.baseVal ?? el.className).split(" ")[0]} sw=${el.scrollWidth} cw=${el.clientWidth} :: ${el.textContent.trim().slice(0, 40).replace(/\s+/g, " ")}`);
-  document.getElementById("out").textContent = JSON.stringify({ scrollWidth: e.scrollWidth, clientWidth: e.clientWidth, elements: d.querySelectorAll("body *").length, leaks });
+  // a table cell whose text breaks inside a short word (under 12 characters): the cell's content box is narrower than the word
+  const ctx = document.createElement("canvas").getContext("2d");
+  const wordBreaks = [];
+  for (const cell of d.querySelectorAll("table th, table td")) {
+    if (cell.clientWidth === 0) continue; // a hidden column (the code column at 390 px)
+    const cs = w.getComputedStyle(cell);
+    ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const inner = cell.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    for (const word of (cell.textContent || "").split(/\s+/)) {
+      if (word.length < 2 || word.length >= 12) continue;
+      // an auto-layout cell grows to fit its longest unbreakable word, so a word wider than the cell is a word that was allowed to break
+      if (ctx.measureText(word).width > inner + 1) wordBreaks.push(`${cell.tagName} "${word}" inner=${Math.round(inner)}`);
+    }
+  }
+  document.getElementById("out").textContent = JSON.stringify({ scrollWidth: e.scrollWidth, clientWidth: e.clientWidth, elements: d.querySelectorAll("body *").length, leaks, wordBreaks: wordBreaks.slice(0, 12) });
 }, 800);
 </script></body></html>
