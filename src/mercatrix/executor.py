@@ -58,6 +58,7 @@ if TYPE_CHECKING:
     from mercatrix.store import Store, StoreEvent
     from mercatrix.venue.prism_read import PrismRead
 
+_NOTE_MAX = 60  # chars of a cancel reason kept in the record `why`
 MIN_ORDER_USD = Usd(1.0)  # Prism MacroMetadata.min_order_size_usd [E research 01]
 ONE_SIDED_CODES = frozenset({"would_cross", "outside_tick_band"})  # R13: the only reasons a pair may go one-sided
 
@@ -102,6 +103,7 @@ class Executor:
         self.sleep: Callable[[float], None] = sleep or time.sleep
         self._sent: list[tuple[Decision, Decision]] = []  # (as decided, as sent) for as_sent()
         self._halts: list[tuple[CauseTag, str]] = []
+        self._cancel_note: str | None = None  # the first unconfirmed cancel of this apply(): status and reason
 
     # --- decisions ----------------------------------------------------------------------------
 
@@ -111,10 +113,14 @@ class Executor:
         if d.reprice_phase == "cancel":  # a Reprice cancel phase, or a Refuse/Hold carrying R134 cancels (F1)
             ids = self.ledger.cancel_all_ids(d.market)
             tag = d.reprice_id or (min(ids) if ids else None)
+            self._cancel_note = None
             self._cancel(ids, tag)
+            self._note_cancel(d)
             return []
         if d.kind == DecisionKind.PULL:
+            self._cancel_note = None
             self.cancel_intents(self.ledger.cancel_all_ids(d.market))
+            self._note_cancel(d)
             return []
         if d.kind == DecisionKind.TAKE:
             self._remember(d, _hold(d, "take_not_live"))  # below the cut line: no Take is sent (take_live off)
@@ -127,6 +133,13 @@ class Executor:
                 del self._sent[i]
                 return sent
         return d
+
+    def _note_cancel(self, d: Decision) -> None:
+        """An unconfirmed cancel puts its status and reason first in the record's `why`. The encoder already cuts
+        `why` to its fixed budget (R6), so the record never grows; the note is cut short so the reason still shows."""
+        note, self._cancel_note = self._cancel_note, None
+        if note:
+            self._remember(d, dataclasses.replace(d, reason=f"{note}; {d.reason}"))
 
     def _remember(self, d: Decision, sent: Decision) -> None:
         if sent != d:
@@ -262,7 +275,10 @@ class Executor:
                                OrderState.PARTIAL):
                 continue  # finished, or already PENDING_CANCEL (resends are R106)
             self.ledger.before_cancel(i, self.clock(), tag)
-            self.ledger.on_cancel_result(i, self._cancel_send(i, o.market), self.clock())
+            r = self._cancel_send(i, o.market)
+            if r.reason and r.status != "ACCEPTED" and self._cancel_note is None:
+                self._cancel_note = f"cancel {r.status}: {r.reason[:_NOTE_MAX]}"
+            self.ledger.on_cancel_result(i, r, self.clock())
 
     def cancel_intents(self, intents: Sequence[IntentId]) -> None:
         self._cancel(intents, None)

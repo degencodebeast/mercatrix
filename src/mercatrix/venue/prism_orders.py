@@ -12,6 +12,7 @@ CancelPredictionIntent. The off-chain step goes out only after the on-chain step
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
 from urllib.parse import unquote
@@ -122,10 +123,18 @@ _UNKNOWN_GRPC = frozenset({"2", "4", "13", "14"})  # UNKNOWN, DEADLINE_EXCEEDED,
 _REASON_MAX = 200
 
 
+_BEARER = re.compile(r"(?i)\bbearer\s+\S+")
+_JWT = re.compile(r"[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
+_LONG_RUN = re.compile(r"[A-Za-z0-9+/_=-]{32,}")  # hex, base64 and base64url runs: a key, signature or token
+
+
 def _clean(text: str) -> str:
-    """Printable ASCII only, one line, cut short: safe to log and to print."""
-    out = "".join(ch if 32 <= ord(ch) < 127 else " " for ch in unquote(text))
-    return " ".join(out.split())[:_REASON_MAX]
+    """Printable ASCII only, one line, token-shaped runs replaced by [redacted], cut short: safe to log and print.
+    The scrub runs before the cut, so a token is never half shown."""
+    out = " ".join("".join(ch if 32 <= ord(ch) < 127 else " " for ch in unquote(text)).split())
+    for rx in (_BEARER, _JWT, _LONG_RUN):
+        out = rx.sub("[redacted]", out)
+    return out[:_REASON_MAX]
 
 
 def classify_with_reason(r: httpx.Response) -> tuple[str, w.StdResponse | None, str | None]:
@@ -148,7 +157,7 @@ def classify_with_reason(r: httpx.Response) -> tuple[str, w.StdResponse | None, 
     status = next((st for st in statuses if st != "0"), "0")
     if status != "0":
         msg = _clean(trailers.get("grpc-message") or r.headers.get("grpc-message") or "")
-        reason = f"{http} grpc-status={_clean(status)[:8]}" + (f" grpc-message={msg}" if msg else "")
+        reason = f"{http} grpc-status={status if status.isdigit() and len(status) <= 3 else 'invalid'}" + (f" grpc-message={msg}" if msg else "")
         return ("UNKNOWN" if status in _UNKNOWN_GRPC else "REJECTED"), None, reason
     try:
         std = w.decode_std(data[0] if data else b"")
