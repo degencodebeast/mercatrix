@@ -299,3 +299,10 @@ table.t .flap { vertical-align: middle; }
 .mkt-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 24px; border: 1px solid var(--rule); padding: 12px 14px; align-items: start; }
 @media (max-width: 800px) { .mkt-card { grid-template-columns: 1fr; } }
 .rc-row { cursor: pointer; }
+
+/* "Ask about this agent": a board-token field. The field and the Ask button share one height and radius. */
+.ask-input, .ask-go { box-sizing: border-box; height: 38px; border-radius: 2px; font: inherit; }
+.ask-input { min-width: min(440px, 70vw); padding: 0 12px; background: var(--board); color: var(--flap-ch); border: 1px solid var(--board-edge); }
+.ask-input::placeholder { color: var(--flap-sub); opacity: 1; }
+.ask-input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-color: var(--flap-ch); }
+.ask-go { padding: 0 16px; }

@@ -126,3 +126,20 @@ test("no_record answer shows the plain text with no links and no AI-summary clai
   assert.ok(textOf(root).includes("No record shows this."));
   assert.equal(find(root, (n) => n.tag === "a").length, 0);
 });
+
+test("31: the Ask field is styled by classes only: board tokens, a shared height, a visible focus ring", () => {
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  const root = renderAsk(PAPER, async () => reply(200, {}));
+  let field = null, go = null;
+  walk(root, (n) => { if (n.tag === "input") field = n; if (n.tag === "button" && textOf(n) === "Ask") go = n; });
+  assert.match(field.className, /\bask-input\b/);
+  assert.equal(field.attrs.style, undefined, "no inline style");
+  assert.match(go.className, /\bask-go\b/);
+  const rule = (sel) => new RegExp(`${sel.replace(/[.:()]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+  assert.match(rule(".ask-input"), /background:\s*var\(--board\)/);
+  assert.match(rule(".ask-input"), /border:\s*1px solid/);
+  assert.match(rule(".ask-input::placeholder"), /color:\s*var\(--flap-sub\)/);
+  assert.match(rule(".ask-input:focus-visible"), /outline:\s*3px solid var\(--accent\)/);
+  assert.match(rule(".ask-input, .ask-go"), /height:\s*38px/);
+  assert.match(rule(".ask-input, .ask-go"), /border-radius:\s*2px/);
+});

@@ -33,8 +33,8 @@ export function renderAsk(ctx, fetchFn = fetch) {
   if (panel) { panel.ctx = ctx; return panel.el; }
   const state = { ctx };
   const out = h("div", { id: "ask-out", "aria-live": "polite" });
-  const field = h("input", { id: "ask-q", type: "text", maxlength: String(QUESTION_MAX), placeholder: "Ask about this agent", style: "min-width:min(440px,70vw)", "aria-label": "Your question" });
-  const go = h("button", { class: "btn", type: "button" }, "Ask");
+  const field = h("input", { id: "ask-q", type: "text", maxlength: String(QUESTION_MAX), placeholder: "Ask about this agent", class: "ask-input", "aria-label": "Your question" });
+  const go = h("button", { class: "btn ask-go", type: "button" }, "Ask");
   const run = async () => {
     const question = String(field.value ?? "").trim();
     if (!question) return;
