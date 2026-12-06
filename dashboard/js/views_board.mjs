@@ -2,7 +2,7 @@
 import { h, flap, link, utc } from "./dom.mjs";
 import {
   ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
-  shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps,
+  shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps, orderCaption,
 } from "./model.mjs";
 import { ladderView, timelineSvg, groupMarkers } from "./charts.mjs";
 const withClassName = (el, c) => { el.setAttribute("class", c); return el; };
@@ -48,6 +48,8 @@ function boardRow(ctx, row, selected) {
     : row.ourBid !== null || row.ourAsk !== null ? flapOf(`${row.ourBid !== null ? `B ${row.ourBid}` : ""}${row.ourBid !== null && row.ourAsk !== null ? " " : ""}${row.ourAsk !== null ? `A ${row.ourAsk}` : ""}`, "s", false, `r:${row.market}:o`)
     : row.hasStatus ? h("span", { class: "nodata" }, "no order") : noData;
   const more = ctx.run.decisions.filter((x) => x.rec.m === row.market).length - 1;
+  const nowMs = ctx.nowMs ?? Date.now();
+  const caption = row.pulled ? [] : orderCaption(row, timelinePoints(ctx.run.decisions, ctx.run.states, row.market), nowMs);
   const live = (node) => (row.stale ? h("span", { class: "stale" }, node) : node);
   const asOfTxt = row.stale ? ` as of ${row.asOf ?? "unknown"}` : "";
   const el = h("div", {
@@ -64,7 +66,7 @@ function boardRow(ctx, row, selected) {
       row.fair !== null ? live(flapOf(`${row.fair}c`, "s", false, `r:${row.market}:f`)) : h("span", { class: "nodata" }, "no fair price"),
       h("span", { class: "sub" }, row.fair !== null && row.u !== null ? `give or take ${cents(row.u)}${asOfTxt}` : "")),
     h("div", { class: "cell" }, live(ours),
-      h("span", { class: "sub" }, row.ourBid !== null || row.ourAsk !== null ? [h("span", { class: "m-off" }), `off-chain signed order${asOfTxt}`] : "")),
+      h("span", { class: "sub ocap" }, caption.length ? [...caption.flatMap((c, i) => [i ? " \u00b7 " : null, h("span", { class: c.held ? "m-held" : "m-off" }), c.text]), asOfTxt] : "")),
     h("div", { class: "cell" }, flapOf(kind, "s", rec ? ACCENT_KINDS.has(rec.k) : false, `r:${row.market}:d`, rec ? NEUTRAL_KINDS.has(rec.k) : false),
       h("span", { class: "sub" }, rec ? `${rec.code ?? ""}${more > 0 ? `  +${more} earlier` : ""}` : "")),
     h("div", { class: "cell" }, d ? flapOf(fmtTime(rec.t), "xs", false, `r:${row.market}:time`) : null),
@@ -79,6 +81,7 @@ export function renderBoard(ctx) {
     h("span", {}, h("span", { class: "m-on" }), ctx.cfg.MODE === "LIVE" ? "on Hedera (HashScan link)" : "transaction link (LIVE only)"),
     h("span", {}, h("span", { class: "m-off" }), ctx.cfg.MODE === "LIVE" ? "order (signed, not on Hedera)" : "order (signed)"),
     h("span", {}, h("span", { class: "m-hcs" }), ctx.cfg.MODE === "LIVE" ? "record on Hedera" : "record in the PAPER log"),
+    h("span", {}, h("span", { class: "m-held" }), "held by a safety check"),
     h("span", {}, "marks are shapes, not colours")));
   if (ctx.stale.stale && ctx.data.status) {
     root.append(h("div", { class: "banner" }, `The live columns below are greyed: they are from the last status${ctx.stale.asOf ? ` as of ${ctx.stale.asOf} UTC` : ""} and are not current.`));

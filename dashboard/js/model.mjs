@@ -511,6 +511,33 @@ export function timelinePoints(decisions, states, market) {
   return marks;
 }
 
+// Age in words for a caption: "just now", "20 min", "3 h 5 min", "2 h".
+export function ageWords(ms) {
+  const m = Math.floor(Math.max(0, ms) / 60_000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min`;
+  return m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m / 60} h`;
+}
+
+// The caption under the OUR ORDERS flap, from real fields only: each live side with its age (from the record that placed the price it
+// stands at now; no age when no record says so) and each held side with its plain reason (heldOf and the why templates).
+// Returns [{ text, held }]; a side with no live order and no hold gives nothing.
+export function orderCaption(row, points, nowMs) {
+  const lines = orderLines(points, nowMs, { bid: row.ourBid, ask: row.ourAsk });
+  const out = [];
+  for (const [side, price] of [["bid", row.ourBid], ["ask", row.ourAsk]]) {
+    if (price === null || price === undefined) continue;
+    const st = lines[side].standing;
+    const since = st && Math.abs(st.price - price) < 1e-9 && Number.isFinite(st.sinceMs) ? st.sinceMs : null;
+    out.push({ text: since === null ? side : `${side}, ${ageWords(nowMs - since)}`, held: false });
+  }
+  for (const hd of row.held ?? []) {
+    const why = plainReason({ code: hd.code });
+    out.push({ text: `${hd.side ? `${hd.side} ` : ""}held${why ? `: ${why}` : ""}`, held: true });
+  }
+  return out;
+}
+
 export function ageText(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s}s`;

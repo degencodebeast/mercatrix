@@ -87,6 +87,7 @@ h1, h2, h3, p { margin: 0; }
 .board .nodata { color: var(--flap-sub); font-size: 13px; }
 .key { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12px; color: var(--ink2); margin: 10px 0 8px; align-items: center; }
 .m-on, .m-off, .m-hcs { display: inline-block; width: 9px; height: 9px; vertical-align: middle; margin-right: 5px; }
+.m-held { display: inline-block; width: 3px; height: 11px; vertical-align: middle; margin-right: 5px; background: currentColor; }
 .m-on { background: currentColor; } .m-off { border: 1.5px dashed currentColor; } .m-hcs { border: 2px solid currentColor; border-radius: 50%; width: 10px; height: 10px; }
 @media (max-width: 639px) {
   .board-head { display: none; }
@@ -346,3 +347,4 @@ table.t .flap { vertical-align: middle; }
 .tl .tl-read { color: var(--ink); font-weight: 600; }
 .tl .tl-edgerow { font-size: 12px; fill: var(--ink2); }
 .policy .pollive { color: var(--ink2); font-weight: 600; }
+.board-row .sub.ocap { white-space: normal; overflow: visible; text-overflow: clip; } /* the order caption may wrap: it carries a plain reason */
