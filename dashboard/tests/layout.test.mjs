@@ -59,5 +59,5 @@ test("390: Receipts hides the code column, keeps the time on one line, and the t
   assert.match(src, /h\("td", \{ class: "nw" \}, fmtTime\(x\.rec\.t\)\)/);
   assert.match(src, /h\("td", \{ class: "mono codecol" \}, x\.rec\.code/);
   assert.match(src, /h\("th", \{ class: c === "Code" \? "codecol" : null \}, c\)/);
-  assert.match(src, /h\("td", \{ class: "whycell" \}, x\.rec\.why/);
+  assert.match(src, /whyCell\(ctx, x\)/);
 });

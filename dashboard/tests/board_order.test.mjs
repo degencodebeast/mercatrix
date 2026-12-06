@@ -38,7 +38,10 @@ test("25-i1: one why sentence, one pipeline", () => {
   const el = V.renderBoard(ctxFor(4));
   const c4 = ctxFor(4);
   const why = M.whySentence(c4.selRec.rec, "Alpha market", M.previousDecision(c4.run.decisions, 4, "mA", M.hasPrices)?.rec ?? null);
-  assert.equal(textOf(el).split(why).length - 1, 1, "the why sentence shows once");
+  // item 7: the decision feed lists the same plain sentence per row, so the sentence can appear again there; the big why line is still ONE
+  assert.equal(count(el, (n) => n.className === "why"), 1, "one selected-decision why line");
+  let big = null; walk(el, (n) => { if (n.className === "why") big = n; });
+  assert.equal(textOf(big), why);
   assert.equal(count(el, (n) => n.className === "pipe"), 1);
 });
 

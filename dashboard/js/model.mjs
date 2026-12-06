@@ -147,6 +147,15 @@ function repriceStory(rec, prev) {
   return out;
 }
 
+// One plain Hedge line, only from a Hedge clause the record itself stores in `why` (the strategy writes it for HBAR and SAUCE). Never made up.
+export function hedgeLine(rec) {
+  const why = String(rec?.why ?? "");
+  const small = /Hedge: skipped, below minimum \(USD (\d+(?:\.\d+)?)\)/.exec(why);
+  if (small) return `No hedge: too small, under USD ${small[1]}.`;
+  if (/Hedge: skipped, no hedge venue/.test(why)) return "No hedge: no venue to hedge on.";
+  return null;
+}
+
 export function whySentence(rec, title, prev = null) {
   const name = title ? `\u201c${title}\u201d` : `market ${shortMarket(rec.m ?? "")}`;
   const fair = rec.f !== undefined ? `fair ${cents(rec.f)} give or take ${cents(rec.u)}` : "no fair price";

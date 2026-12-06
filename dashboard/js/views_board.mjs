@@ -1,7 +1,7 @@
 // The /board main view: board rows, ladder grid, selected strip with the why sentence, receipt, timeline.
 import { h, flap, link, utc } from "./dom.mjs";
 import {
-  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
+  ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
   shortMarket, timelinePoints, hashscanBase, rowAtRecord, proofSteps,
 } from "./model.mjs";
 import { ladderView, timelineSvg } from "./charts.mjs";
@@ -306,7 +306,7 @@ export function renderFeed(ctx, filter = "all") {
           isState ? h("td", {}, "account") : h("td", {}, ticker(ctx.rows.find((r) => r.market === x.rec.m)?.title, x.rec.m)),
           isState ? h("td", {}, flap(String(x.rec.to ?? "STATE").toUpperCase(), { size: "xs", accent: x.rec.to !== "ACTIVE", neutral: x.rec.to === "ACTIVE" }))
             : h("td", {}, flap(kindWord(x.rec.k), { size: "xs", accent: ACCENT_KINDS.has(x.rec.k), neutral: NEUTRAL_KINDS.has(x.rec.k) })),
-          h("td", { class: "whycell" }, isState ? `Trading state ${x.rec.to ?? "changed"}${x.rec.cz ? `, cause: ${x.rec.cz}` : ""}${x.rec.why ? `. ${x.rec.why}` : ""}` : headline(x.rec), !isState && x.rec.why ? ` ${x.rec.why}` : ""),
+          isState ? h("td", { class: "whycell" }, `Trading state ${x.rec.to ?? "changed"}${x.rec.cz ? `, cause: ${x.rec.cz}` : ""}${x.rec.why ? `. ${x.rec.why}` : ""}`) : whyCell(ctx, x),
           h("td", {}, url ? link(url, "HashScan") : h("span", { class: "sub" }, "PAPER log")));
       })))));
   return section;
@@ -357,6 +357,20 @@ function openReceipt(seq, e) {
   globalThis.location.hash = `#receipt=${seq}`;
 }
 
+// A list row's Why: the plain sentence (as the selected decision shows), a cancel note, one Hedge line when the record stores a Hedge clause,
+// and the record's own text behind a closed disclosure. Every number comes from the record (or the previous record of the market).
+function whyCell(ctx, x) {
+  const rec = x.rec;
+  const title = ctx.rows.find((r) => r.market === rec.m)?.title ?? null;
+  const act = orderAction(rec);
+  const hedge = hedgeLine(rec);
+  return h("td", { class: "whycell" },
+    h("span", { class: "plain-why" }, whySentence(rec, title, prevRec(ctx, x))),
+    act.kind === "cancel" ? h("span", { class: "plain-why" }, ` ${act.line[0].toUpperCase()}${act.line.slice(1)}.`) : null,
+    hedge ? h("span", { class: "plain-hedge small" }, ` ${hedge}`) : null,
+    rec.why ? h("details", { class: "rec-text", "data-key": `why:${x.seq}` }, h("summary", { class: "small" }, "record text"), h("span", { class: "small mono" }, String(rec.why))) : null);
+}
+
 export function renderReceiptsList(ctx) {
   const all = ctx.run.decisions.slice(-60).reverse();
   return h("section", { class: "sec", "aria-label": "Receipts" },
@@ -365,7 +379,7 @@ export function renderReceiptsList(ctx) {
       h("thead", {}, h("tr", {}, ["Record", "Time UTC", "Market", "Decision", "Code", "Why"].map((c) => h("th", { class: c === "Code" ? "codecol" : null }, c)))),
       h("tbody", {}, all.map((x) => h("tr", { "data-seq": x.seq, class: "rc-row", onclick: (e) => openReceipt(x.seq, e) }, h("td", {}, h("a", { href: `#receipt=${x.seq}` }, `#${x.seq}`)), h("td", { class: "nw" }, fmtTime(x.rec.t)),
         h("td", {}, ticker(ctx.rows.find((r) => r.market === x.rec.m)?.title, x.rec.m)),
-        h("td", { class: ACCENT_KINDS.has(x.rec.k) ? "accent" : "" }, headline(x.rec)), h("td", { class: "mono codecol" }, x.rec.code ?? ""), h("td", { class: "whycell" }, x.rec.why ?? "")))))));
+        h("td", { class: ACCENT_KINDS.has(x.rec.k) ? "accent" : "" }, headline(x.rec)), h("td", { class: "mono codecol" }, x.rec.code ?? ""), whyCell(ctx, x)))))));
 }
 
 const PMARK = { passed: "\u2713", skipped: "\u25cb", held: "\u258c", tripped: "\u2715", stopped: "\u2715", notreached: "\u00b7" };
