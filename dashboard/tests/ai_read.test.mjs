@@ -109,3 +109,38 @@ test("25-2c: a redraw while /rules is still on its way: the new block gets the l
   assert.match(aiText(first), /^AI read:one Chainlink price/);
   assert.match(aiText(second), /^AI read:one Chainlink price/);
 });
+
+// --- do the rules still match the record? (record `rh`: first 8 hex of the venue text hash, then of each reference text hash) ---
+const SUFFIX = " (rules changed since this record; current read)";
+const HROWS = [
+  { ...ROWS[0], venue_hash8: "437a0fc3", ref_hash8: "aaaa1111" },
+  { ...ROWS[1], venue_hash8: "437a0fc3", ref_hash8: "54d06fa6" },
+];
+const hrec = (rh, extra = {}) => ({ k: "refuse", m: "m1", mc: "DIFFERENT", rj: ["polymarket:698a764a9523"], rh, ...extra });
+
+test("25-2c: the hashes match the record's rh: no suffix on any line", () => {
+  const l = M.aiReadLines(hrec(["437a0fc3", "54d06fa6"]), HROWS);
+  assert.equal(l.length, 2);
+  for (const x of l) assert.equal(x.text.includes("rules changed"), false, x.text);
+});
+
+test("25-2c: the venue hash differs from rh[0]: the venue line carries the suffix, the reference line does not", () => {
+  const l = M.aiReadLines(hrec(["deadbeef", "54d06fa6"]), HROWS);
+  assert.ok(l[0].text.endsWith(SUFFIX), l[0].text);
+  assert.equal(l[1].text.includes("rules changed"), false);
+});
+
+test("25-2c: the reference hash is not among the record's reference hashes: that line carries the suffix", () => {
+  const l = M.aiReadLines(hrec(["437a0fc3", "11112222"]), HROWS);
+  assert.equal(l[0].text.includes("rules changed"), false);
+  assert.ok(l[1].text.endsWith(`${SUFFIX}`), l[1].text);
+  assert.match(l[1].text, /different event \(Polymarket: Will bitcoin dip to 60k in december 2026\)\. \(rules changed since this record; current read\)$/);
+});
+
+test("25-2c: a clause fallback line gets the suffix too; no rh on the record, or no prefix in the row: no claim, no suffix", () => {
+  const noReads = HROWS.map((r) => ({ ...r, venue_read: null, ref_read: null }));
+  const l = M.aiReadLines(hrec(["437a0fc3", "11112222"]), noReads);
+  assert.ok(l[0].text.endsWith(SUFFIX), l[0].text);
+  assert.equal(M.aiReadLines({ k: "refuse", m: "m1", rj: ["x"] }, HROWS).some((x) => x.text.includes("rules changed")), false); // the record has no rh
+  assert.equal(M.aiReadLines(hrec(["deadbeef", "11112222"]), ROWS).some((x) => x.text.includes("rules changed")), false); // the rows have no prefixes (older agent)
+});
