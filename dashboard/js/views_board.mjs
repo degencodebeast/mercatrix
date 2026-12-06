@@ -369,9 +369,11 @@ export function resetRulesCache() { rulesCache.clear(); }
 function rulesFor(ctx, market, onRows) {
   const hit = rulesCache.get(market);
   if (hit) onRows(hit.rows);
-  if (hit && (hit.pending || Date.now() - hit.at < RULES_TTL_MS)) return;
-  const entry = hit ?? { rows: null, at: 0, pending: false };
+  if (hit?.pending) { hit.waiters.push(onRows); return; } // a redraw while the answer is on its way: the new block waits too
+  if (hit && Date.now() - hit.at < RULES_TTL_MS) return;
+  const entry = hit ?? { rows: null, at: 0, pending: false, waiters: [] };
   entry.pending = true;
+  entry.waiters = [onRows];
   rulesCache.set(market, entry);
   const fetchFn = ctx.fetchFn ?? ((u) => globalThis.fetch(u));
   const base = (ctx.cfg?.API_BASE_URL ?? "").replace(/\/+$/, "");
@@ -382,7 +384,9 @@ function rulesFor(ctx, market, onRows) {
     } catch { entry.rows = null; }
     entry.at = Date.now();
     entry.pending = false;
-    onRows(entry.rows);
+    const waiting = entry.waiters;
+    entry.waiters = [];
+    for (const w of waiting) w(entry.rows);
   })();
 }
 
