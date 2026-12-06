@@ -2,7 +2,7 @@
 import { h, flap, link, utc } from "./dom.mjs";
 import {
   shortLine, holdingLine, heldCheck, safetyRows, ACCENT_KINDS, NEUTRAL_KINDS, cents, kindWord, headline, orderAction, whySentence, plainReason, previousDecision, hasPrices, hedgeLine, eventLine, refHeading, pipelineFor, clausePreview, aiReadLines,
-  shortMarket, timelinePoints, addVenueSample, plainRefs, orderLines, hashscanBase, rowAtRecord, proofSteps, orderCaption,
+  shortMarket, timelinePoints, addVenueSample, plainRefs, causeWord, orderLines, hashscanBase, rowAtRecord, proofSteps, orderCaption,
 } from "./model.mjs";
 import { ladderView, timelineSvg, groupMarkers, seedLevelsOf, dayStripSvg, dayLegend } from "./charts.mjs";
 const withClassName = (el, c) => { el.setAttribute("class", c); return el; };
@@ -396,7 +396,7 @@ export function renderFeed(ctx, filter = "all") {
           isState ? h("td", {}, "account") : h("td", {}, ticker(ctx.rows.find((r) => r.market === x.rec.m)?.title, x.rec.m)),
           isState ? h("td", {}, flap(String(x.rec.to ?? "STATE").toUpperCase(), { size: "xs", accent: x.rec.to !== "ACTIVE", neutral: x.rec.to === "ACTIVE" }))
             : h("td", {}, flap(kindWord(x.rec.k), { size: "xs", accent: ACCENT_KINDS.has(x.rec.k), neutral: NEUTRAL_KINDS.has(x.rec.k) })),
-          isState ? h("td", { class: "whycell" }, `Trading state ${x.rec.to ?? "changed"}${x.rec.cz ? `, cause: ${x.rec.cz}` : ""}${x.rec.why ? `. ${plainRefs(x.rec.why)}` : ""}`) : whyCell(ctx, x),
+          isState ? h("td", { class: "whycell" }, `Trading state ${x.rec.to ?? "changed"}${x.rec.cz ? `, cause: ${causeWord(x.rec.cz)}` : ""}${x.rec.why ? `. ${plainRefs(x.rec.why)}` : ""}`) : whyCell(ctx, x),
           h("td", {}, url ? link(url, "HashScan") : h("span", { class: "sub" }, "PAPER log")));
       })))));
   return section;

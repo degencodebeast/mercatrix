@@ -62,6 +62,19 @@ export function clausePreview(cl) {
 const KIND_WORD = { quote: "QUOTE", reprice: "REPRICE", hold: "HOLD", refuse: "REFUSE", pull: "PULL", take: "TAKE" };
 export const kindWord = (k) => KIND_WORD[k] ?? String(k).toUpperCase();
 
+// The cause tags the agent writes (CauseTag in src/mercatrix/domain.py) in plain words. A test reads that list, so a new tag fails until it has a word.
+export const CAUSE_WORDS = {
+  operator_stop: "the operator stopped trading", stop_endpoint: "trading was stopped from the stop endpoint", session_loss: "the loss limit for this session was reached",
+  daily_loss: "the daily loss limit was reached", stale_reference: "a price source went stale", reconcile_mismatch: "our records and Prism's did not agree",
+  inventory_limit: "the most we may hold was reached", breaker_escalation: "safety checks tripped again and again", preflight_fail: "a check before start-up failed",
+  balance_mismatch: "our balance did not match Prism's", unknown_submit: "the result of an order was not known", shutdown: "the agent was shut down",
+  rearm: "the operator started trading again", store_missing: "the saved state was missing", take_rested: "an order we took was left resting",
+  leave_orders: "orders were left resting on purpose", resting_after_cancel_all: "orders were still resting after a cancel of all", cancel_not_working: "a cancel did not take",
+  hcs_config_failed: "the Hedera log could not be set up", orders_left_at_exit: "orders were left resting when the agent exited",
+  startup_read_failed: "the agent could not read Prism at start-up", region_blocked: "Prism is not available in this region", venue_refused: "Prism refused us with HTTP 403 or 429",
+};
+export const causeWord = (tag) => (tag === undefined || tag === null ? "none" : CAUSE_WORDS[tag] ?? String(tag));
+
 // A reference id in plain words: "price_model:SAUCE:SAUCE-USD@2026-12-16T18:00Z" reads "SAUCE price model". Text layer only: the record and the mirror keep the id.
 export const plainRefs = (text) => String(text ?? "").replace(/price_model:([A-Za-z0-9._-]+):[^\s,;()]*/g, "$1 price model");
 
@@ -405,7 +418,7 @@ export function stateReadout(status, starting, nowMs) {
   if (st.stale) {
     return { word: "UNKNOWN (stale)", line: st.asOf ? `Last status as of ${st.asOf} UTC. The agent is not ticking.` : "The status has no valid time.", accent: true, flap: false };
   }
-  return { word: status.trading_state, line: STATE_LINE[status.trading_state] ?? "", accent: status.trading_state !== "ACTIVE", flap: true, cause: status.cause ?? "none" };
+  return { word: status.trading_state, line: STATE_LINE[status.trading_state] ?? "", accent: status.trading_state !== "ACTIVE", flap: true, cause: causeWord(status.cause) };
 }
 
 // L1: the hash names the view. A bad escape (/board#%) never throws.
