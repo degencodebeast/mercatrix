@@ -412,11 +412,19 @@ def cancel_all_and_wait(
                     if o.intent in targets:
                         showing.add(o.intent)
                         where[o.intent] = m.market
+            before = set(getattr(ex.orders, "awaiting_step2", list)())
+            ex.poll_step2_waits()  # ticket 30: step 2 for orders whose on-chain cancel the mirror now shows
+            # still waiting: their step 2 is the poll's job; just sent by the poll: not sent again this round
+            waiting = set(getattr(ex.orders, "awaiting_step2", list)()) | before
             # A slow cancel still shows in a book: send again only while the venue lists the intent as open.
             for i in sorted(listed | (showing - sent.keys())):
+                if i in waiting:
+                    continue
                 if sent.get(i, 0) <= ex.policy.cancel_resend_max:
                     sent[i] = sent.get(i, 0) + 1
                     _cancel_one(ex, i, where.get(i))
+                    if i in set(getattr(ex.orders, "awaiting_step2", list)()):
+                        sent[i] -= 1  # a wait for the mirror or a NOT-YET reply is not a used send
             last_left = len(showing)
             if not targets:
                 return 0  # the venue lists no own order: nothing to cancel or wait for
