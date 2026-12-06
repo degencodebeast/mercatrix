@@ -17,10 +17,10 @@ test("home example line: the real Prism and Polymarket 60k pair, with the Dec 16
   assert.ok(home.includes("Prism and Polymarket both list a Bitcoin 60k market for December. Prism's settles on the price at 18:00 UTC on Dec 16. Polymarket's pays if Bitcoin dips to 60k at any minute in December. Mercatrix reads both rules and refuses to copy the price."));
 });
 
-test("home keeps the exact tokens and the one-line subline", () => {
+test("home has no experimental tokens and keeps the one-line subline", () => {
   const dom = readFileSync(new URL("../js/dom.mjs", import.meta.url), "utf8");
-  assert.ok(dom.includes('TOKENS = "EXPERIMENTAL \\u00b7 NOT_PROVEN_EDGE"'), "the exact tokens live in one place");
-  assert.ok(home.includes("tokenPills()") && home.includes("renderFooter"), "the home header and footer use them");
+  assert.ok(!/TOKENS|tokenPills|EXPERIMENTAL|NOT_PROVEN_EDGE/.test(dom + home), "the tokens are gone from the home and its helpers");
+  assert.ok(home.includes("renderFooter"), "the home still has its footer");
   assert.ok(home.includes("It prices Prism markets from bigger markets, places or refuses orders on its own, and records every decision"));
   assert.ok(home.includes("record count unavailable"));
 });

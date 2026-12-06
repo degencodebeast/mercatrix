@@ -31,20 +31,19 @@ test("three rows, whatever the view", () => {
   }
 });
 
-test("the exact tokens 'EXPERIMENTAL · NOT_PROVEN_EDGE' are on every header, as two boxed pills as in the design (D1)", () => {
+test("no EXPERIMENTAL or NOT_PROVEN_EDGE tag on any header; the mode pill and the run id stay (D1)", () => {
   for (const view of ["board", "audit", "try", "rules", "proof", "policy"]) {
     const el = renderHeader(mkCtx(), view, NOW, NOW);
     const t = textOf(el);
-    assert.ok(t.includes("EXPERIMENTAL · NOT_PROVEN_EDGE"), view);
-    const pills = all(el, (n) => /\btag\b/.test(n.className ?? "") && /EXPERIMENTAL|NOT_PROVEN/.test(textOf(n)));
-    assert.deepEqual(pills.map(textOf), ["EXPERIMENTAL", "NOT_PROVEN_EDGE"], view);
+    assert.ok(!/EXPERIMENTAL|NOT_PROVEN/.test(t), view);
+    assert.ok(t.includes("PAPER"), view);
   }
 });
 
-test("boxed pills as the design: the mode (LIVE or PAPER, never both), EXPERIMENTAL, NOT_PROVEN_EDGE", () => {
+test("boxed pills as the design: only the mode (LIVE or PAPER, never both)", () => {
   const el = renderHeader(mkCtx(), "board", NOW, NOW);
   const tags = all(el, (n) => /\btag\b/.test(n.className ?? ""));
-  assert.deepEqual(tags.map(textOf), ["PAPER", "EXPERIMENTAL", "NOT_PROVEN_EDGE"]);
+  assert.deepEqual(tags.map(textOf), ["PAPER"]);
   assert.ok(!tags.some((n) => textOf(n) === "LIVE"));
 });
 

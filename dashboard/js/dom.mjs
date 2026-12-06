@@ -16,13 +16,6 @@ export function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
-// The two header tags as boxed pills (the design). The text between them is read as "EXPERIMENTAL · NOT_PROVEN_EDGE" (the exact tokens) by readers and tests.
-export const TOKENS = "EXPERIMENTAL \u00b7 NOT_PROVEN_EDGE";
-export function tokenPills() {
-  const [a, b] = TOKENS.split(" \u00b7 ");
-  return h("span", { class: "tags" }, h("span", { class: "tag outline" }, a), h("span", { class: "sr-only" }, " \u00b7 "), h("span", { class: "tag outline" }, b));
-}
-
 const SVGNS = "http://www.w3.org/2000/svg";
 export function s(tag, attrs = {}, ...kids) {
   const el = document.createElementNS(SVGNS, tag);

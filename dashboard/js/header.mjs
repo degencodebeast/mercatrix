@@ -1,6 +1,6 @@
-// The header, three rows (R3): 1 name, mode badge, quiet tokens, clock and record count, then the role sentence;
+// The header, three rows (R3): 1 name, mode badge, clock and record count, then the role sentence;
 // 2 navigation; 3 the status strip. The run id and the full Agent ID are on Proof and identity, not here.
-import { h, flap, counterFlap, tokenPills } from "./dom.mjs";
+import { h, flap, counterFlap } from "./dom.mjs";
 import { pulse, stateReadout, ROLE_SENTENCE, sourceAges, usd2 } from "./model.mjs";
 
 export const NAV = [
@@ -35,7 +35,6 @@ export function renderHeader(ctx, view, startedAtMs, nowMs) {
     h("div", { class: "line" },
       h("a", { class: "wordmark", href: "/" }, "MERCATRIX"),
       h("span", { class: `tag ${live ? "solid" : "dashed"}` }, live ? "LIVE" : "PAPER"),
-      tokenPills(),
       h("span", { class: "right small" },
         "UTC ", h("b", { id: "clock", class: "mono" }, new Date(nowMs).toISOString().slice(11, 19)),
         runId ? h("span", { class: "runid" }, " run ", h("span", { class: "mono", "data-run-id": "1" }, runId)) : null,

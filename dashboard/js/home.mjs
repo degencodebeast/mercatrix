@@ -1,5 +1,5 @@
 // Home page at /: one screen. Everything shown is live or links to a real screen. The counter ticks on real reads only.
-import { h, link, flap, counterFlap, tokenPills } from "./dom.mjs";
+import { h, link, flap, counterFlap } from "./dom.mjs";
 import { createController } from "./controller.mjs";
 import { renderRunPanel } from "./run_panel.mjs";
 import { renderFooter } from "./footer.mjs";
@@ -42,7 +42,6 @@ function view(data) {
   return h("div", { class: "wrap" },
     h("header", { class: "hdr home-hdr" }, h("div", { class: "hdr-row r1" }, h("div", { class: "line" },
       h("span", { class: "wordmark" }, "MERCATRIX"), h("span", { class: `tag ${live ? "solid" : "dashed"}` }, live ? "LIVE" : "PAPER"),
-      tokenPills(),
       h("span", { class: "right small" }, "UTC ", h("b", { id: "clock", class: "mono" }, new Date().toISOString().slice(11, 19)), counter)))),
     h("main", { class: "home" },
       h("h1", { "aria-label": HEADLINE }, h("span", { class: "h1-line", "aria-hidden": "true" }, "The market maker that"),

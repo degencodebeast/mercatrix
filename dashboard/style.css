@@ -42,8 +42,6 @@ h1, h2, h3, p { margin: 0; }
 .tag.solid { background: var(--ink); color: var(--paper); }
 .tag.dashed { border-style: dashed; color: var(--ink2); border-color: var(--ink2); }
 .tag.hot { border-color: var(--accent); color: var(--accent); }
-.tag.outline { background: transparent; color: var(--ink); }
-.tags { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .runid { margin-left: 10px; color: var(--ink2); }
 .role { font-size: 14px; line-height: 1.35; font-weight: 500; margin: 8px 0 6px; max-width: 1200px; }
