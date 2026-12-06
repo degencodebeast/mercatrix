@@ -337,6 +337,14 @@ table.t .flap { vertical-align: middle; }
 .event-card .event-line { margin: 0; font-weight: 600; }
 .event-card .event-actions { display: flex; align-items: center; gap: 10px; }
 .mkt-cards { display: grid; gap: 18px; }
+/* Markets cards read like the board: each card has a firm top rule, its labels are ink and bold, its values larger. */
+.mkt-card { border: 1px solid var(--rule); border-top: 3px solid var(--ink); }
+.mkt-card dl.kv dt { color: var(--ink); font-size: 13.5px; font-weight: 700; }
+.mkt-card dl.kv dd { font-size: 15.5px; font-weight: 600; }
+.mkt-card dl.kv dd .sub { font-size: 13px; font-weight: 400; color: var(--ink2); }
+.mkt-card .ladder h3 { font-size: 17px; }
+.mkt-card svg .ld-l.ring { fill: var(--ink); font-weight: 600; }
+.mkt-card svg text { fill: var(--ink); }
 .mkt-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 24px; border: 1px solid var(--rule); padding: 12px 14px; align-items: start; }
 @media (max-width: 800px) { .mkt-card { grid-template-columns: 1fr; } }
 .rc-row { cursor: pointer; }

@@ -54,3 +54,11 @@ test("25-8: each card still has its ladder, and a link to the last record", () =
   assert.equal(ladders, 2);
   assert.deepEqual(links.sort(), ["#receipt=2", "#receipt=3"]);
 });
+
+test("Markets cards are easy to read: ink labels in bold, larger values, a firm top rule", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  assert.match(css, /\.mkt-card dl\.kv dt\s*\{[^}]*color:\s*var\(--ink\)[^}]*font-weight:\s*700/);
+  assert.match(css, /\.mkt-card dl\.kv dd\s*\{[^}]*font-size:\s*15\.5px/);
+  assert.match(css, /\.mkt-card\s*\{[^}]*border-top:\s*3px solid var\(--ink\)/);
+});
