@@ -67,3 +67,36 @@ test("merge: tiles that fit no lane merge into the nearest tile as +N (pure layo
   const boxes = placed.map((p) => ({ x: p.left, y: p.lane * 22, w: p.w, h: 18 }));
   for (const a of boxes) for (const b of boxes) if (a !== b) assert.ok(!C.boxesHit(a, b, 0));
 });
+
+// A property test (deterministic generator): random tile sets, wide and narrow, with big Hold counts. No two tiles of a lane overlap, every tile stays
+// inside the plot, at most 3 lanes, and every record is counted once.
+test("property: +N merging never overlaps or leaves the plot (400 random sets per width, up to 600 tiles, Hold counts up to 3000)", () => {
+  let seed = 12345;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+  const hit = (a, b) => a.left < b.left + b.w && b.left < a.left + a.w;
+  for (const [L, R] of [[44, 800], [36, 424]]) {
+    for (let k = 0; k < 400; k++) {
+      const n = 3 + Math.floor(rnd() * 600);
+      const tiles = Array.from({ length: n }, (_, i) => {
+        const kind = rnd() < 0.5 ? "hold" : ["reprice", "pull", "refuse", "quote"][Math.floor(rnd() * 4)];
+        const cnt = kind === "hold" ? 1 + Math.floor(rnd() * 3000) : 1;
+        return { first: { seq: i }, last: { seq: i + cnt }, n: cnt, kind, code: "c", codeCount: new Map([["c", cnt]]) };
+      });
+      const clustered = rnd() < 0.5;
+      const xs = tiles.map(() => (clustered ? L + rnd() * 120 : L + rnd() * (R - L))).sort((a, b) => a - b);
+      const idx = new Map(tiles.map((tt, i) => [tt, xs[i]]));
+      const { placed, lanes } = C.layoutTiles(tiles, (tt) => idx.get(tt), { L, R });
+      assert.ok(lanes <= 3, `lanes ${lanes}`);
+      assert.equal(placed.reduce((s, p) => s + p.tile.n + p.extra, 0), tiles.reduce((s, x) => s + x.n, 0), "every record is counted once");
+      for (const p of placed) assert.ok(p.left >= L - 0.01 && p.left + p.w <= R + 0.01, `inside the plot (L=${L}, left=${p.left}, w=${p.w})`);
+      for (let i = 0; i < placed.length; i++) for (let j = i + 1; j < placed.length; j++) if (placed[i].lane === placed[j].lane) assert.ok(!hit(placed[i], placed[j]), `overlap in a lane (L=${L}, n=${n}, clustered=${clustered})`);
+    }
+  }
+});
+
+test("a big +N is abbreviated: +1.7k, +999, +12k", () => {
+  assert.equal(C.plusText(1720), "+1.7k");
+  assert.equal(C.plusText(999), "+999");
+  assert.equal(C.plusText(12000), "+12k");
+  assert.equal(C.plusText(1000), "+1k");
+});

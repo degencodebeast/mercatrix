@@ -235,7 +235,9 @@ export function groupMarkers(points) {
 }
 // The codes of a tile with their counts, most frequent first: "would_cross x5, venue_seed x3".
 export const codeList = (t) => [...t.codeCount].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]))).map(([c, n]) => `${c || "no code"} x${n}`).join(", ");
-const tileWord = (t, extra = 0) => `${t.kind === "state" ? "STATE" : kindWord(t.kind)} ${t.n > 1 ? `x${t.n}` : `#${t.last.seq}`}${extra ? ` +${extra}` : ""}`;
+// A big +N is abbreviated ("+1.7k"), so a tile that stands for thousands of records stays narrow.
+export const plusText = (n) => (n >= 1000 ? `+${+(n / 1000).toFixed(1)}k` : `+${n}`);
+const tileWord = (t, extra = 0) => `${t.kind === "state" ? "STATE" : kindWord(t.kind)} ${t.n > 1 ? `x${t.n}` : `#${t.last.seq}`}${extra ? ` ${plusText(extra)}` : ""}`;
 
 // Pure: tile lanes, at most `maxLanes`. A tile takes the first lane whose last tile ends before it starts; one that fits in no lane merges into the nearest
 // tile that closes its lane, which then reads "... +N" (N records). Returns { placed: [{ tile, cx, w, lane, extra, merged }], lanes }.
@@ -247,17 +249,21 @@ export function layoutTiles(tiles, cxOf, { L, R, maxLanes = 3, charW = 7, pad = 
     const cx = cxOf(t), w = widthOf(t, 0), left = leftOf(cx, w);
     let lane = laneEnd.findIndex((e) => e <= left);
     if (lane < 0 && laneEnd.length < maxLanes) lane = laneEnd.length;
-    if (lane >= 0) { laneEnd[lane] = left + w + 4; placed.push({ tile: t, cx, w, left, lane, extra: 0, merged: [] }); continue; }
+    if (lane >= 0) { placed.push({ tile: t, cx, w, left, lane, extra: 0, merged: [], prevEnd: laneEnd[lane] ?? L, textless: false }); laneEnd[lane] = left + w + 4; continue; }
     // the nearest tile that is the last of its lane (growing it cannot run into a later tile of that lane)
     const closers = placed.filter((p) => placed.every((q) => q === p || q.lane !== p.lane || q.cx < p.cx));
-    // prefer one with room to grow to the right (a tile at the NOW edge cannot grow without running into the tile before it)
-    const roomy = closers.filter((p) => p.left + widthOf(p.tile, p.extra + t.n) <= R);
-    const pool = roomy.length ? roomy : closers;
-    const near = pool.reduce((b, p) => (Math.abs(p.cx - cx) < Math.abs(b.cx - cx) ? p : b), pool[0]);
+    // A tile grows to the right to say "+N". It may be pushed left only as far as the end of the tile before it in its lane; one that cannot grow
+    // that way is not chosen. If none can, the nearest tile takes the records without growing: its "+N" stays in its title and click, not in its word.
+    const grows = (p) => Math.min(p.left, R - widthOf(p.tile, p.extra + t.n)) >= p.prevEnd;
+    const nearest = (pool) => pool.reduce((b, p) => (Math.abs(p.cx - cx) < Math.abs(b.cx - cx) ? p : b), pool[0]);
+    const roomy = closers.filter(grows);
+    const near = nearest(roomy.length ? roomy : closers);
     near.extra += t.n; near.merged.push(t);
-    near.w = widthOf(near.tile, near.extra);
-    near.left = Math.min(near.left, R - near.w); // grows to the right: its left edge stays, so it never runs into the tile before it
-    laneEnd[near.lane] = Math.max(laneEnd[near.lane], near.left + near.w + 4);
+    if (roomy.length) {
+      near.w = widthOf(near.tile, near.extra);
+      near.left = Math.min(near.left, R - near.w);
+      laneEnd[near.lane] = Math.max(laneEnd[near.lane], near.left + near.w + 4);
+    } else near.textless = true;
   }
   return { placed, lanes: Math.max(1, laneEnd.length) };
 }
@@ -284,7 +290,7 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   // marker lanes: a word marker is as wide as its word; overlapping ones stack
   // at most 3 lanes: a tile that fits in none merges into the nearest tile as "+N" (real runs hold thousands of records)
   const laid = layoutTiles(groupMarkers(points), (t) => px(t.last), { L, R });
-  const mk = laid.placed.map((q) => ({ t: q.tile, p: q.tile.last, w: q.w, cx: q.cx, left: q.left, lane: q.lane, extra: q.extra, merged: q.merged }));
+  const mk = laid.placed.map((q) => ({ t: q.tile, p: q.tile.last, w: q.w, cx: q.cx, left: q.left, lane: q.lane, extra: q.extra, textless: q.textless, merged: q.merged }));
   const lanes = laid.lanes;
   const TOP = 14 + lanes * 22 + 8, H = 96, B = TOP + H, AX = B + 32;
   const tileX = (m) => m.left, tileY = (m) => 8 + m.lane * 22;
@@ -424,11 +430,11 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
   for (const m of mk) {
     const p = m.p, t = m.t;
     const role = tileRole(t), hot = role === "hot";
-    const word = tileWord(t, m.extra);
+    const word = tileWord(t, m.textless ? 0 : m.extra);
     const group = t.n > 1;
     const clock = (q) => utc(q.t);
     const newest = m.merged.length ? m.merged[m.merged.length - 1].last : p; // a click opens the newest record the tile stands for
-    const tail = m.extra ? `, +${m.extra} more records up to #${newest.seq}` : "";
+    const tail = m.extra ? `, ${plusText(m.extra)} more records (${m.extra}) up to #${newest.seq}` : "";
     const label = group ? `${t.n} holds (${codeList(t)}), ${clock(t.first)} to ${clock(t.last)}, newest #${p.seq}${tail}` : `${p.kind === "state" ? `state to ${p.to}` : kindWord(p.kind)} #${p.seq}${tail}`;
     const sel = selSeq !== null && selSeq >= t.first.seq && selSeq <= newest.seq;
     const edgeColour = hot ? "var(--flap-accent)" : role === "blue" ? "var(--flap-blue)" : "var(--board-edge)";
