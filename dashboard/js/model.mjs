@@ -679,6 +679,15 @@ export function orderLines(points, nowMs, live = {}) {
   return { bid: side("b", "bid"), ask: side("a", "ask") };
 }
 
+// The venue's best buy offer as this page has read it: the records do not keep the venue's book, so the only history is what the page itself saw while open.
+// Adds a sample [{ ms, price (cents), seed }] when it is at least 5 s after the last one; keeps the newest 120. No price adds nothing.
+export function addVenueSample(list, sample, minGapMs = 5000, cap = 120) {
+  if (typeof sample?.price !== "number" || !Number.isFinite(sample.ms)) return list;
+  const last = list[list.length - 1];
+  if (last && sample.ms - last.ms < minGapMs) return list;
+  return [...list, { ms: sample.ms, price: sample.price, seed: Boolean(sample.seed) }].slice(-cap);
+}
+
 export const hashscanBase = (mirrorBase) => `https://hashscan.io/${/testnet/.test(mirrorBase ?? "") ? "testnet" : "mainnet"}`;
 
 // --- the AI's reading of the rules (receipt step 1, ticket 25 item 2c) ----------------------------------------

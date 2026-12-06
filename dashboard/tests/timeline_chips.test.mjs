@@ -52,3 +52,82 @@ test("A3: the chip is brown (our order's colour) with dark text; the age chip is
   assert.match(css, /svg \.tl-chip-ours \{[^}]*fill: var\(--ours\)/);
   assert.match(css, /svg \.tl-chip-age \{[^}]*stroke: var\(--ours\)/);
 });
+
+// ---- A4: the venue's best buy offer as a line of purple rings over time, with a dashed SEED BID chip; "OTHER BUYERS" says what the rings are ----
+const M = await import("../js/model.mjs");
+const seen = (n, price = 64) => Array.from({ length: n }, (_, i) => ({ ms: T0 + (14 + i * 2) * 60_000, price, seed: true }));
+const drawV = (o = {}, venue = { venueBid: 64, venueAsk: null, seed: true }) => C.timelineSvg(pts, venue, null, null, { nowMs: NOW, mode: "PAPER", venueSeries: seen(10), ...o });
+const yOf = (svg, c) => { const g = svg.xhGeom; return g.TOP + ((g.lo + g.range - c) / g.range) * g.H; };
+
+test("A4: one purple ring per sample this page read, on the best bid's price, in time order", () => {
+  const svg = drawV();
+  const rings = all(svg, (n) => n.tag === "circle" && /tl-other-ring/.test(n.attrs.class ?? ""));
+  assert.equal(rings.length, 10);
+  for (const r of rings) assert.ok(Math.abs(Number(r.attrs.cy) - yOf(svg, 64)) < 0.6);
+  const xs = rings.map((r) => Number(r.attrs.cx));
+  assert.deepEqual(xs, [...xs].sort((a, b) => a - b));
+  assert.ok(xs.every((x) => x <= svg.xhGeom.R + 0.1));
+  assert.equal(all(svg, (n) => n.tag === "polyline" && /tl-other-line/.test(n.attrs.class ?? "")).length, 1);
+});
+
+test("A4: the chip says SEED BID 64c for the Seed's order, BEST BID 64c for another trader's; it is dashed and sits below the rings", () => {
+  const svg = drawV();
+  const texts = all(svg, (n) => n.tag === "text").map(textOf);
+  assert.ok(texts.includes("SEED BID 64c") && texts.includes("OTHER BUYERS"), texts.join("|"));
+  const chip = all(svg, (n) => n.tag === "rect" && /tl-seedchip/.test(n.attrs.class ?? ""))[0];
+  assert.ok(Number(chip.attrs.y) > yOf(svg, 64) + 4, "below the ring line");
+  const other = all(drawV({ venueSeries: seen(10).map((s) => ({ ...s, seed: false })) }, { venueBid: 64, seed: false }), (n) => n.tag === "text").map(textOf);
+  assert.ok(other.includes("BEST BID 64c") && !other.includes("SEED BID 64c"));
+  assert.match(css, /svg \.tl-seedchip \{[^}]*stroke-dasharray/);
+});
+
+test("A4: the old grey venue line and its edge text are gone from the wide drawing (they touched the rings); the narrow rows keep the words", () => {
+  assert.ok(!all(drawV(), (n) => n.tag === "text").map(textOf).some((t) => /^venue best bid/.test(t)));
+  const narrow = all(drawV({ narrow: true }), (n) => n.tag === "text").map(textOf);
+  assert.ok(narrow.some((t) => /^venue best bid 64c \(seed\)/.test(t)));
+});
+
+test("A4: no ring or chip covers any text", () => {
+  const svg = drawV(), g = svg.xhGeom;
+  const rings = all(svg, (n) => n.tag === "circle" && /tl-other-ring/.test(n.attrs.class ?? "")).map((r) => ({ x: Number(r.attrs.cx) - 5, y: Number(r.attrs.cy) - 5, w: 10, h: 10 }));
+  const chip = all(svg, (n) => n.tag === "rect" && /tl-seedchip/.test(n.attrs.class ?? "")).map((r) => ({ x: Number(r.attrs.x), y: Number(r.attrs.y), w: Number(r.attrs.width), h: Number(r.attrs.height) }));
+  const words = all(svg, (n) => n.tag === "text" && !/tl-chip|tl-seedchip|tl-other|tl-span/.test(n.attrs.class ?? "")).map((t) => ({ t: textOf(t), x: Number(t.attrs.x) - (t.attrs["text-anchor"] === "middle" ? textOf(t).length * 3 : 0), y: Number(t.attrs.y) - 10, w: textOf(t).length * 6, h: 12 }))
+    .filter((w) => w.x < g.R && w.y > g.TOP - 8 && w.y < g.B);
+  for (const w of words) for (const b of [...rings, ...chip]) assert.ok(!(w.x < b.x + b.w && b.x < w.x + w.w && w.y < b.y + b.h && b.y < w.y + w.h), `"${w.t}" is covered`);
+});
+
+test("A4: addVenueSample keeps samples at least 5 s apart, newest last, capped; a price of none adds nothing", () => {
+  let list = [];
+  list = M.addVenueSample(list, { ms: 1000, price: 64, seed: true });
+  list = M.addVenueSample(list, { ms: 3000, price: 64, seed: true });
+  assert.equal(list.length, 1, "closer than 5 s: not added");
+  list = M.addVenueSample(list, { ms: 7000, price: 65, seed: true });
+  assert.deepEqual(list.map((x) => x.ms), [1000, 7000]);
+  assert.equal(M.addVenueSample(list, { ms: 20000, price: null, seed: false }).length, 2);
+  let big = []; for (let i = 0; i < 300; i++) big = M.addVenueSample(big, { ms: i * 6000, price: 50, seed: false });
+  assert.equal(big.length, 120);
+  assert.equal(big[119].ms, 299 * 6000);
+});
+
+test("A4: the board's timeline keeps the best buy offers it read: two polls 10 s apart give two rings, and the note says the book is not kept in the records", async () => {
+  const V = await import("../js/views_board.mjs");
+  const mk = (min, sec) => ({ k: "quote", ri: "r1", m: "mH", t: new Date(T0 + min * 60_000 + sec * 1000).toISOString(), f: 33, u: 5, b: 28, a: 38, code: "quote" });
+  const rows = [{ seq: 1, rec: { k: "config", ri: "r1", t: new Date(T0).toISOString() } }, { seq: 2, rec: mk(1, 0) }];
+  const status = { trading_state: "ACTIVE", at: new Date(T0 + 60_000).toISOString(), markets: [{ market: "mH", title: "T", best_bid: 640000, best_ask: null, fair: 0.33, u: 0.05, our_bid: 280000, our_ask: null, foreign: [[640000, 2, true]] }] };
+  const run = M.splitRun(rows);
+  const ctxAt = (ms) => ({ cfg: { MODE: "PAPER" }, data: { starting: false, status, rows, errors: [] }, run, rows: M.boardRows(status, run.decisions), selRec: run.decisions[0], recMissing: false, stale: { stale: false }, baseUrl: "x", nowMs: ms });
+  V.renderTimeline(ctxAt(T0 + 2 * 60_000));
+  const el = V.renderTimeline(ctxAt(T0 + 2 * 60_000 + 10_000));
+  const rings = []; walk(el, (n) => { if (n.tag === "circle" && /tl-other-ring/.test(n.attrs.class ?? "")) rings.push(n); });
+  assert.equal(rings.length, 2, "one per poll; the wide drawing draws them (the narrow one lists rows)");
+  assert.match(textOf(el), /The purple rings are the best buy offers this page has read since \d\d:\d\d UTC\. The records do not keep the venue's book/);
+});
+
+test("A4: samples that fall on one spot are not a smear of rings: rings are at least 14 units apart; the newest is always drawn", () => {
+  const dense = Array.from({ length: 200 }, (_, i) => ({ ms: NOW - 200_000 + i * 1000, price: 64, seed: true }));
+  const svg = drawV({ venueSeries: dense });
+  const xs = all(svg, (n) => n.tag === "circle" && /tl-other-ring/.test(n.attrs.class ?? "")).map((r) => Number(r.attrs.cx));
+  assert.ok(xs.length >= 1 && xs.length < 40);
+  for (let i = 1; i < xs.length - 1; i++) assert.ok(xs[i] - xs[i - 1] >= 14 - 0.01);
+  assert.ok(svg.xhGeom.R - xs[xs.length - 1] < 2, "the newest ring is at the NOW edge");
+});

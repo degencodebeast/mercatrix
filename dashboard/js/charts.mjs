@@ -508,9 +508,25 @@ export function timelineSvg(points, venue, onPick, selSeq = null, opts = {}) {
     obst.push({ x: ox, y: cy, w: R - 4 - ox, h: CHIP_H });
   }
   if (typeof venue?.venueBid === "number") {
-    g.push(s("line", { x1: L, x2: R, y1: y(venue.venueBid), y2: y(venue.venueBid), "stroke-width": 1.5, style: `stroke:${INK2}` }));
-    obst.push({ x: L, y: y(venue.venueBid) - 1.5, w: R - L, h: 3 });
-    edge.push({ y: y(venue.venueBid) + 4, text: `venue best bid ${cents(venue.venueBid)}${venue.seed ? " (seed)" : ""}${venue.stale ? ` as of ${venue.asOf}` : ""}` });
+    const venueWord = `venue best bid ${cents(venue.venueBid)}${venue.seed ? " (seed)" : ""}${venue.stale ? ` as of ${venue.asOf}` : ""}`;
+    const series = (opts.venueSeries ?? [{ ms: nowMs, price: venue.venueBid, seed: venue.seed }]).filter((q) => q.ms >= t0 && q.ms <= nowMs);
+    if (narrow || !series.length) edge.push({ y: y(venue.venueBid) + 4, text: venueWord });
+    else {
+      // rings over time at the price the page read, joined by a thin purple line (a step where the price moved); the chip names the first one
+      const own = [...series];
+      g.push(s("polyline", { class: "tl-other-line", points: own.flatMap((q, i) => [...(i ? [`${x(q.ms)},${y(own[i - 1].price)}`] : []), `${x(q.ms)},${y(q.price)}`]).join(" "), fill: "none" }));
+      // a ring only where the last drawn one is at least 14 units away (a short stay on a long axis would melt into one smear); the newest is always drawn
+      let lastX = -Infinity;
+      own.forEach((q, i) => { if (x(q.ms) - lastX >= 14 || i === own.length - 1) { lastX = x(q.ms); g.push(s("circle", { class: "tl-other-ring", cx: lastX, cy: y(q.price), r: 4 }, s("title", {}, `${q.seed ? "Seed" : "best"} bid ${cents(q.price)} at ${utc(new Date(q.ms).toISOString())}`))); } });
+      obst.push({ x: L, y: y(own[0].price) - 5, w: R - L, h: 10 });
+      const first = own[0], word = `${first.seed ? "SEED" : "BEST"} BID ${cents(first.price)}`, cw = word.length * 7.2 + 12;
+      const cx0 = Math.min(Math.max(x(first.ms) - 6, L), R - cw - 4), cy0 = y(first.price) + 8;
+      g.push(s("rect", { class: "tl-seedchip", x: cx0, y: cy0, width: cw, height: 18, rx: 1 }, s("title", {}, venueWord)), s("text", { class: "tl-seedchip-text", x: cx0 + cw / 2, y: cy0 + 13, "text-anchor": "middle" }, word));
+      obst.push({ x: cx0, y: cy0, w: cw, h: 18 });
+      const ow = "OTHER BUYERS".length * 7.4;
+      g.push(s("text", { class: "tl-other-label", x: R - 4 - ow, y: y(own[own.length - 1].price) - 10 }, "OTHER BUYERS"));
+      obst.push({ x: R - 4 - ow, y: y(own[own.length - 1].price) - 20, w: ow, h: 12 });
+    }
   }
   edge.push({ y: B - 2, text: `venue best ask: ${typeof venue?.venueAsk === "number" ? cents(venue.venueAsk) : "none"}` });
   if (lastF) edge.push({ y: y(lastF.f) + 4, text: `FAIR ${cents(lastF.f)}${lastF.u !== undefined ? ` ± ${cents(lastF.u)}` : ""}`, style: `fill:${INK};font-weight:700` });

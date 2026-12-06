@@ -37,7 +37,7 @@ test("S1: our bid 6c and venue best ask: none do not overlap", () => {
 test("S1: bid, ask, venue bid and venue ask all at nearly the same price stay apart", () => {
   const svg = timelineSvg([pt(1, { b: 6, a: 7 }), pt(2, { b: 6, a: 7 })], { venueBid: 6, venueAsk: 7 }, null);
   const labels = rightLabels(svg);
-  assert.equal(labels.length, 3); // the fair tag, venue best bid, venue best ask (our bid and ask are chips on their lines now)
+  assert.equal(labels.length, 2); // the fair tag, venue best ask (our bid and ask, and the venue best bid, are chips and rings now)
   assertNoOverlap(labels);
 });
 
